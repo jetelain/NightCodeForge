@@ -46,7 +46,7 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
     private readonly IContainerRuntimeDetector _runtimeDetector;
     private readonly IHostUserIdentityResolver _userIdentityResolver;
     private readonly IContainerStackImageBuilder _stackImageBuilder;
-    private readonly IContainerAcpProvisioner _acpProvisioner;
+    private readonly IContainerToolchainProvisioner _toolchainProvisioner;
     private readonly IProcessRunner _processRunner;
     private readonly IWslMetadataService _wslMetadataService;
     private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
@@ -57,7 +57,7 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
         IContainerRuntimeDetector runtimeDetector,
         IHostUserIdentityResolver userIdentityResolver,
         IContainerStackImageBuilder stackImageBuilder,
-        IContainerAcpProvisioner acpProvisioner,
+        IContainerToolchainProvisioner toolchainProvisioner,
         IProcessRunner processRunner,
         IWslMetadataService wslMetadataService,
         IOptionsMonitor<SecurityOptions> securityOptions,
@@ -67,7 +67,7 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
         _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
         _userIdentityResolver = userIdentityResolver ?? throw new ArgumentNullException(nameof(userIdentityResolver));
         _stackImageBuilder = stackImageBuilder ?? throw new ArgumentNullException(nameof(stackImageBuilder));
-        _acpProvisioner = acpProvisioner ?? throw new ArgumentNullException(nameof(acpProvisioner));
+        _toolchainProvisioner = toolchainProvisioner ?? throw new ArgumentNullException(nameof(toolchainProvisioner));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
         _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
@@ -99,8 +99,9 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
         var errors = new List<string>();
 
         var images = await LoadImagesAsync(targetOpts, runtime, errors, cancellationToken);
-        var agyVersion = await _acpProvisioner.ProbeAgyVersionAsync(runtime, useWsl, wslDistribution, wslExecutable, cancellationToken);
-        var volumes = await LoadVolumesAsync(targetOpts, runtime, agyVersion, errors, cancellationToken);
+        var agyVersion = await _toolchainProvisioner.Acp.ProbeAgyVersionAsync(runtime, useWsl, wslDistribution, wslExecutable, cancellationToken);
+        var androidStatus = await _toolchainProvisioner.AndroidSdk.ProbeAndroidSdkAsync(runtime, useWsl, wslDistribution, wslExecutable, platform: null, cancellationToken);
+        var volumes = await LoadVolumesAsync(targetOpts, runtime, agyVersion, androidStatus, errors, cancellationToken);
         var tools = await ProbeContainerCompanionToolsAsync(targetOpts, runtime, images, agyVersion, airGapped, cancellationToken);
 
         return new SandboxToolchainSnapshot(
@@ -250,7 +251,7 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
 
         try
         {
-            var result = await _acpProvisioner.EnsureAgyProvisionedAsync(
+            var result = await _toolchainProvisioner.Acp.EnsureAgyProvisionedAsync(
                 runtime,
                 useWsl,
                 wslDistribution,
@@ -271,6 +272,77 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
             _logger.LogError(ex, "Failed to provision Antigravity ACP (agy).");
             return new ToolchainActionResult(false, $"Failed to provision agy: {ex.Message}");
         }
+    }
+
+    public async Task<ToolchainActionResult> ProvisionAndroidSdkAsync(CancellationToken cancellationToken = default)
+    {
+        var airGapped = _securityOptions.CurrentValue.AirGappedMode;
+        if (airGapped)
+        {
+            return new ToolchainActionResult(
+                false,
+                "AirGappedMode is enabled. Provisioning the Android SDK requires network access or pre-populating the ncf-android-sdk-{arch} volume offline.");
+        }
+
+        var (useWsl, wslDistribution, wslExecutable) = ResolveTargetEnvironment();
+        var runtime = await _runtimeDetector.DetectAsync(useWsl, wslDistribution, wslExecutable, cancellationToken);
+
+        try
+        {
+            var result = await _toolchainProvisioner.AndroidSdk.EnsureAndroidSdkProvisionedAsync(
+                runtime,
+                useWsl,
+                wslDistribution,
+                wslExecutable,
+                platform: null,
+                apiLevels: null,
+                bootstrapImageTag: null,
+                airGappedMode: false,
+                cancellationToken);
+
+            if (!result.Succeeded)
+            {
+                return new ToolchainActionResult(
+                    false,
+                    result.DiagnosticMessage ?? $"Failed to provision Android SDK in {result.VolumeName}.");
+            }
+
+            var platforms = result.Status.InstalledPlatforms.Count > 0
+                ? string.Join(", ", result.Status.InstalledPlatforms)
+                : "ready";
+            return new ToolchainActionResult(true, $"Provisioned Android SDK ({platforms}) in {result.VolumeName}.");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to provision Android SDK volume.");
+            return new ToolchainActionResult(false, $"Failed to provision Android SDK: {ex.Message}");
+        }
+    }
+
+    public Task<ToolchainActionResult> ReprovisionVolumeAsync(
+        string volumeName,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(volumeName);
+        var trimmed = volumeName.Trim();
+
+        if (trimmed.StartsWith(ContainerExecutorOptions.AcpToolsVolumePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return ProvisionAgyAsync(cancellationToken);
+        }
+
+        if (trimmed.StartsWith(ContainerExecutorOptions.AndroidSdkVolumePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return ProvisionAndroidSdkAsync(cancellationToken);
+        }
+
+        return Task.FromResult(new ToolchainActionResult(
+            false,
+            $"Volume '{trimmed}' does not support automated re-provisioning."));
     }
 
     private (bool UseWsl, string? WslDistribution, string WslExecutable) ResolveTargetEnvironment()
@@ -504,6 +576,7 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
         ContainerExecutorOptions targetOpts,
         ContainerRuntimeCapabilities runtime,
         string? agyVersion,
+        ContainerAndroidSdkStatus? androidStatus,
         List<string> errors,
         CancellationToken cancellationToken)
     {
@@ -544,7 +617,9 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
                 ? VolumeStatus.Unknown
                 : (existingVolumes.Contains(name) ? VolumeStatus.Present : VolumeStatus.Missing);
 
-        var acpVolumeName = _acpProvisioner.GetAcpToolsVolumeName(arch);
+        var acpVolumeName = _toolchainProvisioner.Acp.GetAcpToolsVolumeName(arch);
+        var androidVolumeName = _toolchainProvisioner.AndroidSdk.GetAndroidSdkVolumeName(arch);
+        var androidDetail = FormatAndroidSdkDetail(androidStatus);
         var volumes = new List<NamedVolumeInfo>
         {
             new(
@@ -555,12 +630,12 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
                 CanReprovision: false,
                 Detail: "Browser binaries cache"),
             new(
-                $"{ContainerExecutorOptions.AndroidSdkVolumePrefix}{arch}",
+                androidVolumeName,
                 ContainerExecutorOptions.ContainerAndroidSdkPath,
                 "Toolchain",
-                GetStatus($"{ContainerExecutorOptions.AndroidSdkVolumePrefix}{arch}"),
-                CanReprovision: false,
-                Detail: "Android SDK & platform tools"),
+                GetStatus(androidVolumeName),
+                CanReprovision: true,
+                Detail: androidDetail),
             new(
                 acpVolumeName,
                 ContainerExecutorOptions.HostAgyContainerDirectory,
@@ -658,7 +733,7 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
             ? $"{ContainerExecutorOptions.HostAgyContainerBinaryPath} ({agyVersion})"
             : (airGappedMode
                 ? "AirGappedMode is enabled; pre-populate the ncf-acp-tools volume offline."
-                : $"Not provisioned in {_acpProvisioner.GetAcpToolsVolumeName(runtime.ContainerArchitecture)}.");
+                : $"Not provisioned in {_toolchainProvisioner.Acp.GetAcpToolsVolumeName(runtime.ContainerArchitecture)}.");
 
         results.Add(new ContainerCompanionToolStatus(
             Command: AgyCommand,
@@ -794,6 +869,33 @@ public sealed class SandboxToolchainManagementService : ISandboxToolchainManagem
         }
 
         return false;
+    }
+
+    private static string FormatAndroidSdkDetail(ContainerAndroidSdkStatus? status)
+    {
+        if (status is null)
+        {
+            return "Android SDK & platform tools";
+        }
+
+        if (status.IsReady)
+        {
+            var plats = status.InstalledPlatforms.Count > 0
+                ? string.Join(", ", status.InstalledPlatforms)
+                : "none";
+            return $"cmdline-tools ✓ · platform-tools ✓ · platforms: {plats} · licenses ✓";
+        }
+
+        var parts = new List<string>
+        {
+            $"cmdline-tools {(status.HasCmdlineTools ? "✓" : "✗")}",
+            $"platform-tools {(status.HasPlatformTools ? "✓" : "✗")}",
+            status.InstalledPlatforms.Count > 0
+                ? $"platforms: {string.Join(", ", status.InstalledPlatforms)}"
+                : "platforms: none",
+            $"licenses {(status.HasAcceptedLicenses ? "✓" : "✗")}"
+        };
+        return string.Join(" · ", parts);
     }
 
     private static ContainerExecutorOptions BuildTargetOptions(

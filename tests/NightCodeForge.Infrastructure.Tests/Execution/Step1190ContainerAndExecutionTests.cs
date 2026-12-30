@@ -234,7 +234,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
-            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultToolchainProvisioner(),
             identityResolverMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
@@ -316,7 +316,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
-            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultToolchainProvisioner(),
             identityResolverMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance)

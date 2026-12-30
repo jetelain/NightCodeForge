@@ -200,7 +200,8 @@
                                 {
                                     <button type="button"
                                             class="forge-btn forge-btn-outline ct-btn-sm"
-                                            @onclick="ProvisionAgyAsync"
+                                            data-reprovision-volume="@vol.VolumeName"
+                                            @onclick="() => ReprovisionVolumeAsync(vol.VolumeName)"
                                             disabled="@(_isBusy || _snapshot.AirGappedMode)">
                                         Re-provision
                                     </button>
@@ -257,7 +258,7 @@
                 @if (_snapshot.AirGappedMode)
                 {
                     <div class="ct-alert-banner ct-alert-info" id="ct-airgap-guidance">
-                        🔒 Air-Gapped Mode is enabled. Online <code>agy</code> provisioning is disabled; pre-populate the <code>ncf-acp-tools-@_snapshot.Runtime.ContainerArchitecture</code> volume offline before running ACP agents.
+                        🔒 Air-Gapped Mode is enabled. Online <code>agy</code> and Android SDK provisioning are disabled; pre-populate <code>ncf-acp-tools-@_snapshot.Runtime.ContainerArchitecture</code> and <code>ncf-android-sdk-@_snapshot.Runtime.ContainerArchitecture</code> offline before running dependent agents or builds.
                     </div>
                 }
 
@@ -343,6 +344,11 @@
     private async Task ProvisionAgyAsync()
     {
         await RunActionAsync("Provision Antigravity ACP", () => ToolchainService.ProvisionAgyAsync());
+    }
+
+    private async Task ReprovisionVolumeAsync(string volumeName)
+    {
+        await RunActionAsync($"Re-provision {volumeName}", () => ToolchainService.ReprovisionVolumeAsync(volumeName));
     }
 
     private async Task RunActionAsync(string title, Func<Task<ToolchainActionResult>> action)

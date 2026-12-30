@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using NightCodeForge.Core.Domain;
 
 namespace NightCodeForge.Core.Services;
@@ -16,17 +17,43 @@ public sealed record ContainerImagePreview(
     IReadOnlyList<string> Stacks);
 
 /// <summary>
+/// Warning returned when a workspace's persisted <c>ContainerImage</c> is pinned to a stock managed image
+/// while <c>.nightcodeforge/config.json</c> or repository auto-detection resolves to a different managed image.
+/// </summary>
+public sealed record PinnedStockImageOverrideWarning(
+    string PinnedImage,
+    string AutoResolvedImage,
+    string AutoResolvedSummary);
+
+/// <summary>
 /// Reads, merges, persists, and previews <see cref="WorkspaceContainerConfig"/> entries in
 /// <c>&lt;repo&gt;/.nightcodeforge/config.json</c> without clobbering unrelated keys.
 /// </summary>
-public static class WorkspaceContainerConfigStore
+public static partial class WorkspaceContainerConfigStore
 {
     public const string ConfigDirectoryName = ".nightcodeforge";
     public const string ConfigFileName = "config.json";
     public const string CustomDockerfileFileName = "Dockerfile";
     public const string ContainerJsonPropertyName = "container";
     public const string BaseImageTagV7 = "ncf-agent-base:v7";
+    public const string AlternateBaseImageTagV7 = "nightcodeforge-agent:v7";
     public const string StackImageVersionTag = "v7";
+    public const string DefaultAndroidApiLevel = "android-36";
+    public const int MarkerScanMaxDepth = 4;
+
+    private const string AndroidApiPrefix = "android-";
+
+    [GeneratedRegex(@"\A(?:android-)?([0-9]+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AndroidApiLevelRegex();
+
+    [GeneratedRegex(@"<UseMaui(?:\s+[^>]*)?>\s*true\s*</UseMaui>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex UseMauiRegex();
+
+    [GeneratedRegex(@"net\d+\.\d+-android", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AndroidTfmRegex();
+
+    [GeneratedRegex(@"\A(?:amd64|arm64)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BaseArchSuffixRegex();
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -140,6 +167,49 @@ public static class WorkspaceContainerConfigStore
     }
 
     /// <summary>
+    /// Validates and normalizes Android API level tokens (e.g. <c>"36"</c> or <c>"android-36"</c>) to
+    /// deduplicated, sorted <c>android-{N}</c> identifiers. Returns <c>["android-36"]</c> when null or empty.
+    /// Throws <see cref="ArgumentException"/> on invalid entries.
+    /// </summary>
+    public static IReadOnlyList<string> NormalizeAndValidateAndroidApiLevels(IEnumerable<string>? apiLevels)
+    {
+        if (apiLevels is null)
+        {
+            return [DefaultAndroidApiLevel];
+        }
+
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in apiLevels)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                throw new ArgumentException("Android API level entries must not be null or whitespace.", nameof(apiLevels));
+            }
+
+            var trimmed = raw.Trim();
+            var match = AndroidApiLevelRegex().Match(trimmed);
+            if (!match.Success)
+            {
+                throw new ArgumentException(
+                    $"Invalid Android API level '{trimmed}'. Expected pattern '^[0-9]+$' or '^android-[0-9]+$'.",
+                    nameof(apiLevels));
+            }
+
+            normalized.Add($"{AndroidApiPrefix}{match.Groups[1].Value}");
+        }
+
+        if (normalized.Count == 0)
+        {
+            return [DefaultAndroidApiLevel];
+        }
+
+        return normalized
+            .OrderBy(static level => int.Parse(level[AndroidApiPrefix.Length..], System.Globalization.CultureInfo.InvariantCulture))
+            .ThenBy(static level => level, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
     /// Returns <see langword="true"/> when <paramref name="config"/> specifies any explicit container override.
     /// </summary>
     public static bool HasExplicitOverrides(WorkspaceContainerConfig? config)
@@ -154,6 +224,7 @@ public static class WorkspaceContainerConfigStore
                (config.DotnetWorkloads is { Count: > 0 }) ||
                config.IncludePlaywrightDeps.HasValue ||
                config.IncludeAndroidSdk.HasValue ||
+               (config.AndroidApiLevels is { Count: > 0 }) ||
                !string.IsNullOrWhiteSpace(config.Platform) ||
                !string.IsNullOrWhiteSpace(config.CustomDockerfile);
     }
@@ -210,9 +281,87 @@ public static class WorkspaceContainerConfigStore
             DotnetWorkloads = workloads.Count > 0 ? workloads : null,
             IncludePlaywrightDeps = includePlaywrightDeps ? true : existing?.IncludePlaywrightDeps == false ? false : null,
             IncludeAndroidSdk = includeAndroidSdk ? true : existing?.IncludeAndroidSdk == false ? false : null,
+            AndroidApiLevels = existing?.AndroidApiLevels is { Count: > 0 } ? [.. existing.AndroidApiLevels] : null,
             Platform = trimmedPlatform,
             CustomDockerfile = existing?.CustomDockerfile
         };
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="configuredContainerImage"/> names a stock managed v7 image
+    /// (<c>ncf-agent-base:v7</c>, <c>nightcodeforge-agent:v7</c>, <c>ncf-agent-base-{arch}:v7</c>, or <c>ncf-agent-{stack}:v7</c>)
+    /// rather than a composed <c>ncf-stack-*</c> image, legacy alias, or custom external image.
+    /// </summary>
+    public static bool IsPinnedStockManagedImage(string? configuredContainerImage)
+    {
+        if (string.IsNullOrWhiteSpace(configuredContainerImage))
+        {
+            return false;
+        }
+
+        var trimmed = configuredContainerImage.Trim();
+        if (LegacyManagedAliases.Contains(trimmed) ||
+            trimmed.StartsWith("ncf-stack-", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.Equals(trimmed, BaseImageTagV7, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, AlternateBaseImageTagV7, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var versionSuffix = $":{StackImageVersionTag}";
+        if (!trimmed.EndsWith(versionSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (trimmed.StartsWith("ncf-agent-base-", StringComparison.OrdinalIgnoreCase))
+        {
+            var archToken = trimmed["ncf-agent-base-".Length..^versionSuffix.Length];
+            return BaseArchSuffixRegex().IsMatch(archToken);
+        }
+
+        if (trimmed.StartsWith("ncf-agent-", StringComparison.OrdinalIgnoreCase))
+        {
+            var stackToken = trimmed["ncf-agent-".Length..^versionSuffix.Length];
+            var normalizedStack = CodeStack.NormalizeStack(stackToken);
+            return !string.Equals(normalizedStack, CodeStack.Universal, StringComparison.OrdinalIgnoreCase) &&
+                   CodeStack.All.Contains(normalizedStack, StringComparer.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns a warning when <paramref name="configuredContainerImage"/> is pinned to a stock managed image
+    /// while auto-resolution (from <c>.nightcodeforge/config.json</c> or repo markers) resolves to a different managed image.
+    /// </summary>
+    public static PinnedStockImageOverrideWarning? EvaluatePinnedStockImageOverride(
+        string? repositoryPath,
+        string? configuredContainerImage,
+        WorkspaceContainerConfig? containerConfig)
+    {
+        if (!IsPinnedStockManagedImage(configuredContainerImage))
+        {
+            return null;
+        }
+
+        var trimmed = configuredContainerImage!.Trim();
+        var autoPreview = ResolvePreview(repositoryPath, configuredContainerImage: null, containerConfig);
+        if (!autoPreview.IsAutoResolved ||
+            string.Equals(autoPreview.ImageTag, trimmed, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(autoPreview.ImageTag, BaseImageTagV7, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return new PinnedStockImageOverrideWarning(
+            PinnedImage: trimmed,
+            AutoResolvedImage: autoPreview.ImageTag,
+            AutoResolvedSummary: autoPreview.Summary);
     }
 
     /// <summary>
@@ -236,6 +385,9 @@ public static class WorkspaceContainerConfigStore
         }
 
         var hasCustomDockerfile = false;
+        var hasDotnetMauiOrAndroid = false;
+        var requiresMauiWorkload = false;
+        var hasJvmAndroid = false;
         if (!string.IsNullOrWhiteSpace(repositoryPath) && Directory.Exists(repositoryPath))
         {
             var customRel = !string.IsNullOrWhiteSpace(containerConfig?.CustomDockerfile)
@@ -243,14 +395,44 @@ public static class WorkspaceContainerConfigStore
                 : Path.Combine(ConfigDirectoryName, CustomDockerfileFileName);
             var candidate = Path.Combine(repositoryPath, customRel);
             hasCustomDockerfile = File.Exists(candidate);
+            DetectAndroidMarkersForPreview(repositoryPath, out hasDotnetMauiOrAndroid, out requiresMauiWorkload, out hasJvmAndroid);
         }
 
-        var stacks = ResolvePreviewStacks(repositoryPath, containerConfig);
-        var workloads = containerConfig?.DotnetWorkloads?.Where(w => !string.IsNullOrWhiteSpace(w)).ToList() ?? [];
+        var stacks = ResolvePreviewStacks(repositoryPath, containerConfig, hasJvmAndroid);
+        var workloads = (containerConfig?.DotnetWorkloads ?? [])
+            .Where(w => !string.IsNullOrWhiteSpace(w))
+            .Select(w => w.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(w => w, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var explicitAndroidWorkload = workloads.Any(w => w.Contains("android", StringComparison.OrdinalIgnoreCase));
+        if (hasDotnetMauiOrAndroid && !explicitAndroidWorkload)
+        {
+            var autoWorkload = requiresMauiWorkload ? "maui-android" : "android";
+            if (!workloads.Contains(autoWorkload, StringComparer.OrdinalIgnoreCase))
+            {
+                workloads.Add(autoWorkload);
+                workloads.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
         var hasPlaywright = containerConfig?.IncludePlaywrightDeps == true;
         var hasAndroid = containerConfig?.IncludeAndroidSdk == true ||
-                         workloads.Any(w => w.Contains("android", StringComparison.OrdinalIgnoreCase));
+                         explicitAndroidWorkload ||
+                         hasDotnetMauiOrAndroid ||
+                         hasJvmAndroid;
+        var includeJdk = hasAndroid && !stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase);
         var hasPlatform = !string.IsNullOrWhiteSpace(containerConfig?.Platform);
+
+        if (workloads.Count > 0 && !stacks.Contains(CodeStack.DotNet, StringComparer.OrdinalIgnoreCase))
+        {
+            stacks.Add(CodeStack.DotNet);
+            stacks = stacks
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
 
         if (hasCustomDockerfile)
         {
@@ -262,7 +444,7 @@ public static class WorkspaceContainerConfigStore
                 Stacks: stacks);
         }
 
-        var hasCompositionExtras = workloads.Count > 0 || hasPlaywright || hasAndroid || hasPlatform || stacks.Count > 1;
+        var hasCompositionExtras = workloads.Count > 0 || hasPlaywright || hasAndroid || includeJdk || hasPlatform || stacks.Count > 1;
         if (stacks.Count == 0 && !hasCompositionExtras)
         {
             return new ContainerImagePreview(
@@ -287,6 +469,7 @@ public static class WorkspaceContainerConfigStore
         if (stacks.Count > 0) extras.Add(string.Join("+", stacks));
         if (workloads.Count > 0) extras.Add($"workloads: {string.Join(", ", workloads)}");
         if (hasPlaywright) extras.Add("Playwright deps");
+        if (includeJdk) extras.Add("JDK");
         if (hasAndroid) extras.Add("Android SDK");
         if (hasPlatform) extras.Add($"platform: {containerConfig!.Platform!.Trim()}");
 
@@ -298,7 +481,7 @@ public static class WorkspaceContainerConfigStore
             Stacks: stacks);
     }
 
-    private static List<string> ResolvePreviewStacks(string? repositoryPath, WorkspaceContainerConfig? containerConfig)
+    private static List<string> ResolvePreviewStacks(string? repositoryPath, WorkspaceContainerConfig? containerConfig, bool hasJvmAndroid)
     {
         var stacks = new List<string>();
         if (containerConfig?.Stacks is { Count: > 0 })
@@ -321,9 +504,7 @@ public static class WorkspaceContainerConfigStore
             }
         }
 
-        var hasAndroid = containerConfig?.IncludeAndroidSdk == true ||
-                         (containerConfig?.DotnetWorkloads?.Any(w => w.Contains("android", StringComparison.OrdinalIgnoreCase)) == true);
-        if (hasAndroid && !stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
+        if (hasJvmAndroid && !stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
         {
             stacks.Add(CodeStack.Jvm);
         }
@@ -339,8 +520,106 @@ public static class WorkspaceContainerConfigStore
             .ToList();
     }
 
+    private static void DetectAndroidMarkersForPreview(
+        string workspaceDir,
+        out bool hasDotnetMauiOrAndroid,
+        out bool requiresMauiWorkload,
+        out bool hasJvmAndroid)
+    {
+        hasDotnetMauiOrAndroid = false;
+        requiresMauiWorkload = false;
+        hasJvmAndroid = false;
+
+        try
+        {
+            var msbuildFiles = new List<string>();
+            CollectPreviewFiles(workspaceDir, "*.csproj", 0, MarkerScanMaxDepth, msbuildFiles);
+            CollectPreviewFiles(workspaceDir, "Directory.Build.props", 0, MarkerScanMaxDepth, msbuildFiles);
+            CollectPreviewFiles(workspaceDir, "Directory.Packages.props", 0, MarkerScanMaxDepth, msbuildFiles);
+
+            foreach (var file in msbuildFiles)
+            {
+                var content = File.ReadAllText(file);
+                if (UseMauiRegex().IsMatch(content))
+                {
+                    requiresMauiWorkload = true;
+                    hasDotnetMauiOrAndroid = true;
+                }
+                else if (AndroidTfmRegex().IsMatch(content))
+                {
+                    hasDotnetMauiOrAndroid = true;
+                }
+            }
+
+            if (!hasDotnetMauiOrAndroid)
+            {
+                var manifests = new List<string>();
+                CollectPreviewFiles(workspaceDir, "AndroidManifest.xml", 0, MarkerScanMaxDepth, manifests);
+                if (manifests.Count > 0)
+                {
+                    hasJvmAndroid = true;
+                }
+            }
+
+            var gradleFiles = new List<string>();
+            CollectPreviewFiles(workspaceDir, "build.gradle*", 0, MarkerScanMaxDepth, gradleFiles);
+            foreach (var gradle in gradleFiles)
+            {
+                var content = File.ReadAllText(gradle);
+                if (content.Contains("com.android.application", StringComparison.OrdinalIgnoreCase) ||
+                    content.Contains("com.android.library", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasJvmAndroid = true;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Ignore unreadable project files during preview detection
+        }
+    }
+
+    private static void CollectPreviewFiles(string dir, string pattern, int depth, int maxDepth, List<string> results)
+    {
+        if (depth > maxDepth)
+        {
+            return;
+        }
+
+        try
+        {
+            results.AddRange(Directory.EnumerateFiles(dir, pattern));
+            if (depth == maxDepth)
+            {
+                return;
+            }
+
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                var name = Path.GetFileName(sub);
+                if (name.StartsWith('.') ||
+                    name.Equals("bin", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("node_modules", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                CollectPreviewFiles(sub, pattern, depth + 1, maxDepth, results);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Skip inaccessible subdirectories
+        }
+    }
+
     private static WorkspaceContainerConfig BuildCleanPayload(WorkspaceContainerConfig source)
     {
+        List<string>? normalizedApiLevels = source.AndroidApiLevels is { Count: > 0 }
+            ? NormalizeAndValidateAndroidApiLevels(source.AndroidApiLevels).ToList()
+            : null;
+
         var clean = new WorkspaceContainerConfig
         {
             Stacks = source.Stacks is { Count: > 0 } ? [.. source.Stacks] : null,
@@ -348,6 +627,7 @@ public static class WorkspaceContainerConfigStore
             DotnetWorkloads = source.DotnetWorkloads is { Count: > 0 } ? [.. source.DotnetWorkloads] : null,
             IncludePlaywrightDeps = source.IncludePlaywrightDeps,
             IncludeAndroidSdk = source.IncludeAndroidSdk,
+            AndroidApiLevels = normalizedApiLevels,
             Platform = string.IsNullOrWhiteSpace(source.Platform) ? null : source.Platform.Trim(),
             CustomDockerfile = string.IsNullOrWhiteSpace(source.CustomDockerfile) ? null : source.CustomDockerfile.Trim()
         };

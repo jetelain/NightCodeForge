@@ -111,7 +111,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
-            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultToolchainProvisioner(),
             identityMock.Object,
             telemetryMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
@@ -444,7 +444,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
-            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultToolchainProvisioner(),
             identityMock.Object,
             telemetryMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)

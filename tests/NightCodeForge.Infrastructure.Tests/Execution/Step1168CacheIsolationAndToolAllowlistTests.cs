@@ -487,7 +487,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
                 pathResolver.Object,
                 runtimeDetector.Object,
                 stackImageBuilder.Object,
-                Mock.Of<IContainerAcpProvisioner>(),
+                Mock.Of<IContainerToolchainProvisioner>(),
                 identityResolver.Object,
                 Mock.Of<IOperationsTelemetryService>(),
                 NullLogger<NightCodeForgeContainerExecutor>.Instance)
@@ -641,7 +641,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
                 pathResolver.Object,
                 runtimeDetector.Object,
                 stackImageBuilder.Object,
-                Mock.Of<IContainerAcpProvisioner>(),
+                Mock.Of<IContainerToolchainProvisioner>(),
                 identityResolver.Object,
                 Mock.Of<IOperationsTelemetryService>(),
                 NullLogger<NightCodeForgeContainerExecutor>.Instance)

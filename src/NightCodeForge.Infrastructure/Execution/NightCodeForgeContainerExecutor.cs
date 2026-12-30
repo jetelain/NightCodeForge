@@ -167,6 +167,28 @@ RUN for attempt in 1 2 3; do \
             fontconfig \
             fonts-liberation \
             fonts-dejavu-core \
+            fonts-noto-color-emoji \
+            libglib2.0-0t64 \
+            libnss3 \
+            libnspr4 \
+            libdbus-1-3 \
+            libatk1.0-0t64 \
+            libatk-bridge2.0-0t64 \
+            libatspi2.0-0t64 \
+            libcups2t64 \
+            libdrm2 \
+            libgbm1 \
+            libxkbcommon0 \
+            libx11-6 \
+            libxcomposite1 \
+            libxdamage1 \
+            libxext6 \
+            libxfixes3 \
+            libxrandr2 \
+            libxcb1 \
+            libpango-1.0-0 \
+            libcairo2 \
+            libasound2t64 \
         && break; \
         rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/partial/*; \
         [ "$attempt" -eq 3 ] && exit 1; \

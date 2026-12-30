@@ -210,7 +210,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             pathResolverMock.Object,
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
             NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
-            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultToolchainProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)

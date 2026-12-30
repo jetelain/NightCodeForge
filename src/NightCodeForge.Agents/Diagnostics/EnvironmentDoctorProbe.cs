@@ -279,6 +279,21 @@ internal static partial class EnvironmentDoctorProbe
             sb.AppendLine("  aloc=$(command -v \"$acmd\" 2>/dev/null || true)");
             sb.AppendLine("  echo \"TOOL|$acmd|$aloc\"");
             sb.AppendLine("done");
+            sb.AppendLine("SDK_DIR=\"${ANDROID_HOME:-/opt/android-sdk}\"");
+            sb.AppendLine("[ -x \"$SDK_DIR/cmdline-tools/latest/bin/sdkmanager\" ] && echo \"ANDROID_SDKMANAGER=1\" || echo \"ANDROID_SDKMANAGER=0\"");
+            sb.AppendLine("[ -x \"$SDK_DIR/platform-tools/adb\" ] && echo \"ANDROID_ADB=1\" || echo \"ANDROID_ADB=0\"");
+            sb.AppendLine("if [ -d \"$SDK_DIR/licenses\" ] && [ -n \"$(ls -A \"$SDK_DIR/licenses\" 2>/dev/null)\" ]; then echo \"ANDROID_LICENSES=1\"; else echo \"ANDROID_LICENSES=0\"; fi");
+            sb.AppendLine("android_plats=$(ls -1d \"$SDK_DIR/platforms\"/android-* 2>/dev/null | xargs -r -n1 basename | tr '\\n' ',' | sed 's/,$//')");
+            sb.AppendLine("echo \"ANDROID_PLATFORMS=${android_plats}\"");
+            var wsDirQuoted = ShellQuoting.QuotePosix(scope.DefaultWorkingDirectory);
+            var findExpr = $"find {wsDirQuoted} -maxdepth 4 \\( -name bin -o -name obj -o -name .git -o -name node_modules \\) -prune -o \\( -name '*.csproj' -o -name 'Directory.Build.props' \\) -type f -print0 2>/dev/null";
+            sb.AppendLine("MAUI_HAS_USE=0; MAUI_HAS_ANDROID=0; MAUI_HAS_PLAIN=0");
+            sb.AppendLine($"if [ -d {wsDirQuoted} ]; then");
+            sb.AppendLine($"  {findExpr} | xargs -0 -r grep -Eil '<UseMaui([^>]*)?>[[:space:]]*true[[:space:]]*</UseMaui>' | grep -q . && MAUI_HAS_USE=1");
+            sb.AppendLine($"  {findExpr} | xargs -0 -r grep -Eil '<TargetFrameworks?([^>]*)?>[^<]*net[0-9]+\\.[0-9]+-android' | grep -q . && MAUI_HAS_ANDROID=1");
+            sb.AppendLine($"  {findExpr} | xargs -0 -r grep -Eil '<TargetFrameworks?([^>]*)?>[^<]*net[0-9]+\\.[0-9]+([[:space:]]*[;<]|$)' | grep -q . && MAUI_HAS_PLAIN=1");
+            sb.AppendLine("fi");
+            sb.AppendLine("if [ \"$MAUI_HAS_USE\" = \"1\" ] && [ \"$MAUI_HAS_ANDROID\" = \"1\" ] && [ \"$MAUI_HAS_PLAIN\" = \"1\" ]; then echo \"MAUI_MULTI_TFM_PLAIN_NET=1\"; else echo \"MAUI_MULTI_TFM_PLAIN_NET=0\"; fi");
         }
 
         // 6. libicu & globalization readiness
@@ -876,15 +891,32 @@ internal static partial class EnvironmentDoctorProbe
                 }
             }
 
+            if (kv.TryGetValue("ANDROID_SDKMANAGER", out var sdkMgrOk) && sdkMgrOk == "0")
+            {
+                androidWarnings.Add("Android SDK cmdline-tools missing");
+            }
+            if (kv.TryGetValue("ANDROID_ADB", out var adbOk) && adbOk == "0")
+            {
+                androidWarnings.Add("Android SDK platform-tools/adb missing");
+            }
+            if (kv.TryGetValue("ANDROID_LICENSES", out var licensesOk) && licensesOk == "0")
+            {
+                androidWarnings.Add("Android SDK licenses missing");
+            }
+            if (kv.TryGetValue("ANDROID_PLATFORMS", out var platformsRaw) && string.IsNullOrWhiteSpace(platformsRaw))
+            {
+                androidWarnings.Add("Android SDK platforms/android-* missing");
+            }
+
+            var beginIdx = lines.FindIndex(l => string.Equals(l.Trim(), "WORKLOADS_BEGIN", StringComparison.Ordinal));
+            var endIdx = lines.FindIndex(l => string.Equals(l.Trim(), "WORKLOADS_END", StringComparison.Ordinal));
+            var workloadsText = beginIdx >= 0 && endIdx > beginIdx
+                ? string.Join('\n', lines.Skip(beginIdx + 1).Take(endIdx - beginIdx - 1))
+                : string.Empty;
+
             if (kv.TryGetValue("REQUESTED_WORKLOADS", out var reqWorkloadsRaw) &&
                 !string.IsNullOrWhiteSpace(reqWorkloadsRaw))
             {
-                var beginIdx = lines.FindIndex(l => string.Equals(l.Trim(), "WORKLOADS_BEGIN", StringComparison.Ordinal));
-                var endIdx = lines.FindIndex(l => string.Equals(l.Trim(), "WORKLOADS_END", StringComparison.Ordinal));
-                var workloadsText = beginIdx >= 0 && endIdx > beginIdx
-                    ? string.Join('\n', lines.Skip(beginIdx + 1).Take(endIdx - beginIdx - 1))
-                    : string.Empty;
-
                 foreach (var workload in reqWorkloadsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
                     if (!workloadsText.Contains(workload, StringComparison.OrdinalIgnoreCase))
@@ -892,6 +924,12 @@ internal static partial class EnvironmentDoctorProbe
                         androidWarnings.Add($"workload '{workload}' missing");
                     }
                 }
+            }
+
+            if (kv.GetValueOrDefault("MAUI_MULTI_TFM_PLAIN_NET") == "1" &&
+                !workloadsText.Contains("maui-tizen", StringComparison.OrdinalIgnoreCase))
+            {
+                androidWarnings.Add("multi-targeted MAUI uses plain net* alongside net*-android without 'maui-tizen' workload (to resolve NETSDK1147 on Linux, add \"maui-tizen\" to container.dotnetWorkloads in .nightcodeforge/config.json)");
             }
         }
 

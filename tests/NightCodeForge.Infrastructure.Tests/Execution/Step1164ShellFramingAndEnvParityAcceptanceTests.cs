@@ -85,10 +85,12 @@ public sealed class Step1164ShellFramingAndEnvParityAcceptanceTests : IDisposabl
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
         var runtimeDetector = new ContainerRuntimeDetector(processRunner, providerOptions, NullLogger<ContainerRuntimeDetector>.Instance);
-        var stackBuilder = new ContainerStackImageBuilder(processRunner, providerOptions, NullLogger<ContainerStackImageBuilder>.Instance);
-        var acpProvisioner = new ContainerAcpProvisioner(processRunner, stackBuilder, providerOptions, NullLogger<ContainerAcpProvisioner>.Instance);
-        var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
         var pathResolver = new WorkspacePathResolver(wslMetadata, providerOptions);
+        var stackBuilder = new ContainerStackImageBuilder(processRunner, providerOptions, pathResolver, NullLogger<ContainerStackImageBuilder>.Instance);
+        var acpProvisioner = new ContainerAcpProvisioner(processRunner, stackBuilder, providerOptions, NullLogger<ContainerAcpProvisioner>.Instance);
+        var androidSdkProvisioner = new ContainerAndroidSdkProvisioner(processRunner, stackBuilder, providerOptions, NullLogger<ContainerAndroidSdkProvisioner>.Instance);
+        var toolchainProvisioner = new ContainerToolchainProvisioner(acpProvisioner, androidSdkProvisioner);
+        var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
         var factory = new ContainerEnvironmentFactory(
             processRunner,
             providerOptions,
@@ -96,7 +98,7 @@ public sealed class Step1164ShellFramingAndEnvParityAcceptanceTests : IDisposabl
             pathResolver,
             runtimeDetector,
             stackBuilder,
-            acpProvisioner,
+            toolchainProvisioner,
             identityResolver,
             new Mock<IOperationsTelemetryService>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);

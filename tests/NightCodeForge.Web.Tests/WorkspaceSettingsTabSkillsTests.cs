@@ -187,4 +187,43 @@ public class WorkspaceSettingsTabSkillsTests : BunitContext, IDisposable
 
         Assert.Contains("Malformed JSON", cut.Find("#ws-container-config-error").TextContent);
     }
+
+    [Fact]
+    public void WorkspaceSettingsTab_PinnedStockImageBypassingComposedStack_ShowsWarningAndClearsOnClick()
+    {
+        var mobileDir = Path.Combine(_tempWorkspaceDir, "src", "Mobile");
+        Directory.CreateDirectory(mobileDir);
+        File.WriteAllText(Path.Combine(mobileDir, "Mobile.csproj"),
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <UseMaui Condition="'$(CI)' == 'false'">true</UseMaui>
+                <TargetFrameworks>net10.0;net10.0-android</TargetFrameworks>
+              </PropertyGroup>
+            </Project>
+            """);
+
+        var ws = new Workspace
+        {
+            Id = 6,
+            Name = "PinnedMauiRepo",
+            RepositoryPath = _tempWorkspaceDir,
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            ContainerImage = "ncf-agent-dotnet:v7"
+        };
+        _workspaceState.SetActiveWorkspace(ws);
+
+        var cut = Render<WorkspaceSettingsTab>(ps => ps.Add(p => p.IsWindowsOverride, false));
+
+        var warning = cut.Find("#ws-pinned-image-warning");
+        Assert.Contains("ncf-agent-dotnet:v7", warning.TextContent);
+        Assert.Contains("ncf-stack-<composed>:v7", warning.TextContent);
+        Assert.Contains("maui-tizen", cut.Markup);
+
+        cut.Find("#ws-use-auto-resolved-image-btn").Click();
+
+        Assert.Null(ws.ContainerImage);
+        Assert.Empty(cut.FindAll("#ws-pinned-image-warning"));
+        Assert.Contains("ncf-stack-<composed>:v7", cut.Find("#ws-stack-image-preview").TextContent);
+    }
 }

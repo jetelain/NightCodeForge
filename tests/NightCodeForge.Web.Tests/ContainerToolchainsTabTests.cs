@@ -36,7 +36,7 @@ public sealed class ContainerToolchainsTabTests : BunitContext
         var volumes = new List<NamedVolumeInfo>
         {
             new("ncf-ms-playwright-amd64", "/cache/ms-playwright", "Toolchain", VolumeStatus.Present, CanReprovision: false, Detail: "Browser binaries cache"),
-            new("ncf-android-sdk-amd64", "/opt/android-sdk", "Toolchain", VolumeStatus.Missing, CanReprovision: false, Detail: "Android SDK"),
+            new("ncf-android-sdk-amd64", "/opt/android-sdk", "Toolchain", VolumeStatus.Missing, CanReprovision: true, Detail: "cmdline-tools ✗ · platform-tools ✗ · platforms: none · licenses ✗"),
             new("ncf-acp-tools-amd64", "/opt/ncf-acp", "Toolchain", VolumeStatus.Present, CanReprovision: true, Detail: agyVersion is null ? "agy not provisioned" : $"agy {agyVersion}"),
             new("ncf-cache-cargo-amd64", "/cache/cargo", "Package Cache", VolumeStatus.Present, CanReprovision: false, Detail: "Cargo registry & git cache")
         };
@@ -122,6 +122,10 @@ public sealed class ContainerToolchainsTabTests : BunitContext
             .ReturnsAsync(new ToolchainActionResult(true, "Cleared."));
         _serviceMock.Setup(s => s.ProvisionAgyAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ToolchainActionResult(true, "Provisioned."));
+        _serviceMock.Setup(s => s.ReprovisionVolumeAsync("ncf-android-sdk-amd64", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ToolchainActionResult(true, "Provisioned Android SDK."));
+        _serviceMock.Setup(s => s.ReprovisionVolumeAsync("ncf-acp-tools-amd64", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ToolchainActionResult(true, "Provisioned agy."));
 
         var cut = Render<ContainerToolchainsTab>();
 
@@ -140,6 +144,12 @@ public sealed class ContainerToolchainsTabTests : BunitContext
 
         cut.Find("[data-confirm-clear='ncf-ms-playwright-amd64']").Click();
         _serviceMock.Verify(s => s.ClearVolumeAsync("ncf-ms-playwright-amd64", It.IsAny<CancellationToken>()), Times.Once);
+
+        cut.Find("[data-reprovision-volume='ncf-android-sdk-amd64']").Click();
+        _serviceMock.Verify(s => s.ReprovisionVolumeAsync("ncf-android-sdk-amd64", It.IsAny<CancellationToken>()), Times.Once);
+
+        cut.Find("[data-reprovision-volume='ncf-acp-tools-amd64']").Click();
+        _serviceMock.Verify(s => s.ReprovisionVolumeAsync("ncf-acp-tools-amd64", It.IsAny<CancellationToken>()), Times.Once);
 
         cut.Find("#btn-provision-agy").Click();
         _serviceMock.Verify(s => s.ProvisionAgyAsync(It.IsAny<CancellationToken>()), Times.Once);

@@ -64,7 +64,7 @@ public class EnvironmentDiagnosticShellServiceTests
             pathResolver ?? resolverMock.Object,
             runtimeMock.Object,
             stackBuilderMock.Object,
-            acpProvMock.Object,
+            new ContainerToolchainProvisioner(acpProvMock.Object, Mock.Of<IContainerAndroidSdkProvisioner>()),
             identityMock.Object,
             telemetryService,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
@@ -1037,5 +1037,65 @@ public class EnvironmentDiagnosticShellServiceTests
         var inspectedUtc = await executor.InspectImageCreatedUtcAsync();
         Assert.NotNull(inspectedUtc);
         Assert.True((DateTimeOffset.UtcNow - inspectedUtc.Value).TotalDays > 30);
+    }
+
+    [Fact]
+    public void EnvironmentDoctorProbe_ReportsAndroidSdkGapsAndMauiTizenHint()
+    {
+        var table = new SandboxMountTable("/workspace", [new VirtualMountEntry("workspace", "/workspace", "/repo", "/repo", isReadOnly: false)]);
+        var scope = new SandboxScopeDescriptor(SandboxScopeKind.WorkspaceClone, ExecutionMode.ContainerSandbox, SandboxSecurityTier.Standard, table, workspaceId: 1);
+
+        var ctx = new EnvironmentDoctorContext(
+            RuntimeFlavor: ContainerRuntimeFlavor.DockerRootfulLinux,
+            ContainerArchitecture: "amd64",
+            IsRootless: false,
+            IsSelinuxEnforcing: false,
+            ContainerImage: "ncf-stack-abc123:v7",
+            Stacks: ["dotnet"],
+            DotnetWorkloads: ["maui-android"],
+            IncludeAndroidSdk: true,
+            IncludePlaywrightDeps: false,
+            IncludeAcpTools: false);
+
+        var script = EnvironmentDoctorProbe.BuildScript(scope, [], ExecutionTier.ContainerSandbox, ctx, isWindowsOverride: false);
+        Assert.Contains("ANDROID_SDKMANAGER=", script);
+        Assert.Contains("ANDROID_ADB=", script);
+        Assert.Contains("ANDROID_LICENSES=", script);
+        Assert.Contains("ANDROID_PLATFORMS=", script);
+        Assert.Contains("MAUI_MULTI_TFM_PLAIN_NET=", script);
+        Assert.Contains("| grep -q . && MAUI_HAS_USE=1", script);
+        Assert.DoesNotContain("xargs -0 -r grep -Eiq", script);
+
+        var doctorOut = """
+            ===NCF_DOC:TOOLS===
+            IMAGE=ncf-stack-abc123:v7
+            IMAGE_FRESHNESS=Fresh
+            TOOL|git|/usr/bin/git
+            TOOL|rg|/usr/bin/rg
+            TOOL|dotnet|/usr/share/dotnet/dotnet
+            ANDROID_CHECK=1
+            REQUESTED_WORKLOADS=maui-android
+            JAVA_HOME=/opt/java/openjdk
+            ANDROID_HOME=/opt/android-sdk
+            ANDROID_SDKMANAGER=0
+            ANDROID_ADB=0
+            ANDROID_LICENSES=0
+            ANDROID_PLATFORMS=
+            MAUI_MULTI_TFM_PLAIN_NET=1
+            WORKLOADS_BEGIN
+            Installed Workload Id      Manifest Version
+            maui-android               10.0.0
+            WORKLOADS_END
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(doctorOut, string.Empty, 0, scope, ExecutionTier.ContainerSandbox);
+        var tools = Assert.Single(items, c => c.Category == "Toolchains");
+        Assert.Equal(DoctorCheckStatus.Warning, tools.Status);
+        Assert.Contains("Android SDK cmdline-tools missing", tools.Summary);
+        Assert.Contains("Android SDK platform-tools/adb missing", tools.Summary);
+        Assert.Contains("Android SDK licenses missing", tools.Summary);
+        Assert.Contains("Android SDK platforms/android-* missing", tools.Summary);
+        Assert.Contains("maui-tizen", tools.Summary);
+        Assert.Contains("NETSDK1147", tools.Summary);
     }
 }

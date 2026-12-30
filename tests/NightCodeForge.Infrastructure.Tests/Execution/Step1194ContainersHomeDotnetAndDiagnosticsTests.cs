@@ -65,7 +65,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
                 pathResolverMock.Object,
                 NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
                 NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
-                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultToolchainProvisioner(),
                 identityMock.Object,
                 Mock.Of<IOperationsTelemetryService>(),
                 NullLogger<NightCodeForgeContainerExecutor>.Instance)

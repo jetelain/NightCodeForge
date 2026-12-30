@@ -3,11 +3,14 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Services;
+using NightCodeForge.Infrastructure.Git;
 
 namespace NightCodeForge.Infrastructure.Execution;
 
@@ -21,6 +24,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
     public const string DotnetImageTag = "ncf-agent-dotnet:v7";
     public const string AlternateBaseImageTag = "nightcodeforge-agent:v7";
     public const string StackImageVersionTag = "v7";
+    public const string DockerfileHashLabelName = "ncf.dockerfile.sha12";
+    public const string DotnetWorkloadsLabelName = "ncf.dotnet.workloads";
     public const string DefaultDotnetVersion = "10.0";
     public const string DefaultNodeVersion = "22";
     public const string DefaultRustVersion = "1";
@@ -103,8 +108,18 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         "too many failed login attempts"
     ];
 
+    private const int MarkerScanMaxDepth = 4;
+
+    private const string ExtraPlaywrightDepsPackages =
+        "xvfb libxshmfence1 libgtk-3-0t64 libgdk-pixbuf-2.0-0 libxslt1.1 " +
+        "libwoff1 libopus0 libwebp7 libwebpdemux2 libenchant-2-2 " +
+        "libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libgles2";
+
     [GeneratedRegex(@"net\d+\.\d+-android", RegexOptions.IgnoreCase)]
     private static partial Regex AndroidTfmRegex();
+
+    [GeneratedRegex(@"<UseMaui(?:\s+[^>]*)?>\s*true\s*</UseMaui>", RegexOptions.IgnoreCase)]
+    private static partial Regex UseMauiRegex();
 
     [GeneratedRegex(@"^[0-9]+(\.[0-9]+){0,2}(-[a-zA-Z0-9._-]+)?$")]
     private static partial Regex SdkVersionValidationRegex();
@@ -117,16 +132,19 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
 
     private readonly IProcessRunner _processRunner;
     private readonly ExecutionEnvironmentProviderOptions _options;
+    private readonly IWorkspacePathResolver _pathResolver;
     private readonly ILogger<ContainerStackImageBuilder> _logger;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _buildLocks = new(StringComparer.OrdinalIgnoreCase);
 
     public ContainerStackImageBuilder(
         IProcessRunner processRunner,
         IOptions<ExecutionEnvironmentProviderOptions> options,
+        IWorkspacePathResolver pathResolver,
         ILogger<ContainerStackImageBuilder> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value ?? new ExecutionEnvironmentProviderOptions();
+        _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -236,8 +254,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                     TargetArchitecture: nativeArch,
                     CustomDockerfilePath: null,
                     IsBaseImage: false,
-                    ExtraPathDirectories: ComputeStackExtraPaths(stacks, includeAndroidSdk: false),
-                    StackEnvironmentVariables: ComputeStackEnvironmentVariables(stacks, includeAndroidSdk: false));
+                    ExtraPathDirectories: ComputeStackExtraPaths(stacks, includeAndroidSdk: false, includeJdk: false),
+                    StackEnvironmentVariables: ComputeStackEnvironmentVariables(stacks, includeAndroidSdk: false, includeJdk: false));
             }
         }
 
@@ -303,6 +321,10 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         var explicitAndroidWorkload = workloads.Any(w => w.Contains("android", StringComparison.OrdinalIgnoreCase));
         var includeAndroidSdk = containerCfg?.IncludeAndroidSdk == true || explicitAndroidWorkload || hasDotnetMauiOrAndroid || hasJvmAndroid;
 
+        IReadOnlyList<string> androidApiLevels = containerCfg?.AndroidApiLevels is { Count: > 0 }
+            ? WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels(containerCfg.AndroidApiLevels)
+            : [];
+
         if (hasDotnetMauiOrAndroid && !explicitAndroidWorkload)
         {
             var autoWorkload = requiresMauiWorkload ? "maui-android" : "android";
@@ -313,7 +335,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             }
         }
 
-        if ((includeAndroidSdk || hasJvmAndroid) && !stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
+        if (hasJvmAndroid && !stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
         {
             stacks.Add(CodeStack.Jvm);
         }
@@ -329,8 +351,11 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var includePlaywrightDeps = containerCfg?.IncludePlaywrightDeps
-            ?? (!string.IsNullOrWhiteSpace(workspaceDir) && DetectPlaywrightMarkers(workspaceDir));
+        // Only emit JDK-only layer when Android SDK is needed without full Maven/Gradle CodeStack.Jvm.
+        var includeJdk = includeAndroidSdk && !stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase);
+
+        // Chromium runtime libs and emoji fonts are baked into ncf-agent-base:v7; only set IncludePlaywrightDeps when explicitly requested.
+        var includePlaywrightDeps = containerCfg?.IncludePlaywrightDeps == true;
 
         var platform = !string.IsNullOrWhiteSpace(containerCfg?.Platform)
             ? containerCfg.Platform.Trim()
@@ -342,8 +367,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             customDockerfilePath = ResolveValidatedCustomDockerfilePath(workspaceDir, containerCfg?.CustomDockerfile);
         }
 
-        var extraPaths = ComputeStackExtraPaths(stacks, includeAndroidSdk);
-        var stackEnv = ComputeStackEnvironmentVariables(stacks, includeAndroidSdk);
+        var extraPaths = ComputeStackExtraPaths(stacks, includeAndroidSdk, includeJdk);
+        var stackEnv = ComputeStackEnvironmentVariables(stacks, includeAndroidSdk, includeJdk);
 
         bool hasCustomSdkVersion = sdkVersions.Any(kvp =>
             !DefaultSdkVersions.TryGetValue(kvp.Key, out var defaultVer) ||
@@ -353,6 +378,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                            workloads.Count == 0 &&
                            !includePlaywrightDeps &&
                            !includeAndroidSdk &&
+                           !includeJdk &&
                            platform == null &&
                            customDockerfilePath == null;
 
@@ -366,6 +392,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                                     workloads.Count == 0 &&
                                     !includePlaywrightDeps &&
                                     !includeAndroidSdk &&
+                                    !includeJdk &&
                                     platform == null &&
                                     customDockerfilePath == null;
 
@@ -381,7 +408,11 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             CustomDockerfilePath: customDockerfilePath,
             IsBaseImage: false,
             ExtraPathDirectories: extraPaths,
-            StackEnvironmentVariables: stackEnv);
+            StackEnvironmentVariables: stackEnv)
+        {
+            IncludeJdk = includeJdk,
+            AndroidApiLevels = androidApiLevels
+        };
 
         string imageTag;
         if (isDefaultSingleStack)
@@ -399,23 +430,112 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         return provisionalSpec with { ImageTag = imageTag };
     }
 
+    /// <summary>
+    /// Computes the canonical 12-character hex SHA-256 hash of <see cref="ContainerExecutorOptions.DefaultAgentBaseDockerfile"/>.
+    /// </summary>
+    public static string ComputeBaseDockerfileHash() =>
+        ComputeSha12(NormalizeLineEndings(ContainerExecutorOptions.DefaultAgentBaseDockerfile).TrimEnd('\n'));
+
+    /// <summary>
+    /// Appends the <c>ncf.dockerfile.sha12</c> OCI label to the base Dockerfile content.
+    /// </summary>
+    public static string AppendBaseDockerfileHashLabel(string baseDockerfile)
+    {
+        ArgumentNullException.ThrowIfNull(baseDockerfile);
+        var normalized = NormalizeLineEndings(baseDockerfile).TrimEnd('\n');
+        var sha12 = ComputeSha12(normalized);
+        return $"{normalized}\nLABEL {DockerfileHashLabelName}=\"{sha12}\"\n";
+    }
+
+    /// <summary>
+    /// Computes the canonical expected <c>ncf.dockerfile.sha12</c> hash for <paramref name="spec"/>.
+    /// For derived managed images, incorporates the base Dockerfile hash so base updates cascade automatically.
+    /// </summary>
+    public static string ComputeDockerfileHash(ContainerStackImageSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        var baseSha12 = ComputeBaseDockerfileHash();
+        if (IsBaseSpec(spec))
+        {
+            return baseSha12;
+        }
+
+        if (TryReadStandaloneCustomDockerfile(spec, out var customContent))
+        {
+            return ComputeSha12(customContent);
+        }
+
+        var derivedBody = GenerateManagedDerivedDockerfileBody(spec, offlineNuGetPackagesContextRelativePath: null);
+        return ComputeSha12($"{baseSha12}\n{derivedBody}");
+    }
+
     public string GenerateDockerfile(ContainerStackImageSpec spec, string? offlineNuGetPackagesContextRelativePath = null)
     {
         ArgumentNullException.ThrowIfNull(spec);
 
-        if (spec.IsBaseImage || (spec.Stacks.Count == 0 && !spec.IncludePlaywrightDeps && string.IsNullOrWhiteSpace(spec.CustomDockerfilePath)))
+        if (IsBaseSpec(spec))
         {
-            return NormalizeLineEndings(ContainerExecutorOptions.DefaultAgentBaseDockerfile);
+            return AppendBaseDockerfileHashLabel(ContainerExecutorOptions.DefaultAgentBaseDockerfile);
         }
 
+        if (TryReadStandaloneCustomDockerfile(spec, out var standaloneCustom))
+        {
+            return standaloneCustom;
+        }
+
+        var canonicalBody = GenerateManagedDerivedDockerfileBody(spec, offlineNuGetPackagesContextRelativePath: null);
+        var bodyToEmit = offlineNuGetPackagesContextRelativePath is null
+            ? canonicalBody
+            : GenerateManagedDerivedDockerfileBody(spec, offlineNuGetPackagesContextRelativePath);
+
+        var baseSha12 = ComputeBaseDockerfileHash();
+        var expectedSha12 = ComputeSha12($"{baseSha12}\n{canonicalBody}");
+
+        var sb = new StringBuilder(bodyToEmit.TrimEnd('\n'));
+        sb.Append('\n');
+        sb.AppendLine($"LABEL {DockerfileHashLabelName}=\"{expectedSha12}\"");
+        if (spec.DotnetWorkloads.Count > 0)
+        {
+            sb.AppendLine($"LABEL {DotnetWorkloadsLabelName}=\"{string.Join(',', spec.DotnetWorkloads)}\"");
+        }
+
+        return NormalizeLineEndings(sb.ToString());
+    }
+
+    private static bool IsBaseSpec(ContainerStackImageSpec spec) =>
+        spec.IsBaseImage ||
+        (spec.Stacks.Count == 0 &&
+         !spec.IncludePlaywrightDeps &&
+         !spec.IncludeAndroidSdk &&
+         !spec.IncludeJdk &&
+         string.IsNullOrWhiteSpace(spec.CustomDockerfilePath));
+
+    private static bool TryReadStandaloneCustomDockerfile(ContainerStackImageSpec spec, out string content)
+    {
+        content = string.Empty;
+        if (string.IsNullOrWhiteSpace(spec.CustomDockerfilePath) || !File.Exists(spec.CustomDockerfilePath))
+        {
+            return false;
+        }
+
+        var normalized = NormalizeLineEndings(File.ReadAllText(spec.CustomDockerfilePath));
+        if (HasFromInstruction(normalized))
+        {
+            content = normalized;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string GenerateManagedDerivedDockerfileBody(
+        ContainerStackImageSpec spec,
+        string? offlineNuGetPackagesContextRelativePath)
+    {
         string? customDockerfileContent = null;
         if (!string.IsNullOrWhiteSpace(spec.CustomDockerfilePath) && File.Exists(spec.CustomDockerfilePath))
         {
             customDockerfileContent = NormalizeLineEndings(File.ReadAllText(spec.CustomDockerfilePath));
-            if (HasFromInstruction(customDockerfileContent))
-            {
-                return customDockerfileContent;
-            }
         }
 
         foreach (var (stack, version) in spec.SdkVersions)
@@ -438,6 +558,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         var hasRust = spec.Stacks.Contains(CodeStack.Rust, StringComparer.OrdinalIgnoreCase);
         var hasGo = spec.Stacks.Contains(CodeStack.Go, StringComparer.OrdinalIgnoreCase);
         var hasJvm = spec.Stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase);
+        var needsJdk = hasJvm || spec.IncludeJdk;
 
         if (hasDotnet)
         {
@@ -483,7 +604,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             sb.AppendLine($"FROM golang:{goVer}-bookworm AS ncf-go-stage");
         }
 
-        if (hasJvm)
+        if (needsJdk)
         {
             var jvmVer = GetSdkVersion(spec, CodeStack.Jvm, DefaultJvmVersion);
             sb.AppendLine($"FROM eclipse-temurin:{jvmVer}-jdk AS ncf-jvm-stage");
@@ -575,11 +696,14 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             pathSegments.Add(GoBinPath);
         }
 
-        if (hasJvm)
+        if (needsJdk)
         {
             sb.AppendLine($"COPY --from=ncf-jvm-stage {JavaHomePath} {JavaHomePath}");
             sb.AppendLine($"ENV JAVA_HOME={JavaHomePath}");
-            sb.AppendLine("RUN apt-get update && apt-get install -y --no-install-recommends maven gradle && rm -rf /var/lib/apt/lists/*");
+            if (hasJvm)
+            {
+                sb.AppendLine("RUN apt-get update && apt-get install -y --no-install-recommends maven gradle && rm -rf /var/lib/apt/lists/*");
+            }
             pathSegments.Add(JavaBinPath);
         }
 
@@ -593,11 +717,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
 
         if (spec.IncludePlaywrightDeps)
         {
-            sb.AppendLine("RUN apt-get update && apt-get install -y --no-install-recommends " +
-                "libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libdbus-1-3 " +
-                "libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 " +
-                "libasound2t64 libpango-1.0-0 libcairo2 libxshmfence1 xvfb " +
-                "&& rm -rf /var/lib/apt/lists/*");
+            sb.AppendLine($"RUN apt-get update && apt-get install -y --no-install-recommends {ExtraPlaywrightDepsPackages} && rm -rf /var/lib/apt/lists/*");
         }
 
         if (pathSegments.Count > 0)
@@ -674,7 +794,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             var maxAge = TimeSpan.FromDays(ImageRefreshMaxAgeDays);
             var expectedArch = ExtractPlatformArchitecture(spec.Platform)
                 ?? ContainerRuntimeDetector.NormalizeArchitecture(spec.TargetArchitecture);
-            var inspect = await InspectImageAsync(spec.ImageTag, targetOptions, maxAge, expectedArch, cancellationToken).ConfigureAwait(false);
+            var expectedSha12 = ComputeDockerfileHash(spec);
+            var inspect = await InspectImageAsync(spec.ImageTag, targetOptions, maxAge, expectedArch, expectedSha12, cancellationToken).ConfigureAwait(false);
 
             if (inspect.Status == ContainerImageInspectionStatus.DockerUnavailable)
             {
@@ -683,6 +804,26 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
 
             if (inspect.Status == ContainerImageInspectionStatus.Fresh)
             {
+                return;
+            }
+
+            if (inspect.Status == ContainerImageInspectionStatus.HashMismatch)
+            {
+                if (airGappedMode)
+                {
+                    _logger.LogWarning(
+                        "AirGappedMode is enabled; preserving existing local image {Image} despite Dockerfile hash mismatch ({Details}). Pre-load or rebuild '{Image}' online to pick up updated base/stack layers.",
+                        spec.ImageTag,
+                        inspect.DiagnosticOutput,
+                        spec.ImageTag);
+                    return;
+                }
+
+                _logger.LogInformation(
+                    "Local image {Image} Dockerfile hash mismatch ({Details}); rebuilding automatically.",
+                    spec.ImageTag,
+                    inspect.DiagnosticOutput);
+                await BuildImageAsync(spec, targetOptions, airGappedMode, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -743,13 +884,15 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         ContainerExecutorOptions targetOptions,
         TimeSpan maxAge,
         string? expectedArchitecture,
+        string expectedSha12,
         CancellationToken cancellationToken)
     {
         try
         {
+            // Quote-free, pipe-free format so WSL2 command forwarding never corrupts label inspection.
             var inspectSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
                 targetOptions,
-                ["image", "inspect", "-f", "{{.Created}},{{.Architecture}}", imageName],
+                ["image", "inspect", "-f", "{{.Created}},{{.Architecture}},{{json .Config.Labels}}", imageName],
                 timeoutSeconds: ImageInspectTimeoutSeconds);
 
             var result = await _processRunner.RunAsync(inspectSpec, cancellationToken).ConfigureAwait(false);
@@ -761,9 +904,10 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             if (result.ExitCode == 0)
             {
                 var rawOutput = result.StandardOutput.Trim();
-                var parts = rawOutput.Split(',', 2);
+                var parts = rawOutput.Split(',', 3);
                 var createdStr = parts[0].Trim();
                 var actualArchRaw = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+                var labelsJson = parts.Length > 2 ? parts[2].Trim() : string.Empty;
 
                 if (!string.IsNullOrWhiteSpace(expectedArchitecture) && !string.IsNullOrWhiteSpace(actualArchRaw))
                 {
@@ -782,10 +926,38 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                     }
                 }
 
-                if (DateTime.TryParse(createdStr, null, DateTimeStyles.RoundtripKind, out var createdDate))
+                Dictionary<string, string>? labels = null;
+                if (!string.IsNullOrWhiteSpace(labelsJson) && !string.Equals(labelsJson, "null", StringComparison.OrdinalIgnoreCase))
                 {
-                    var createdUtc = createdDate.ToUniversalTime();
-                    var age = DateTime.UtcNow - createdUtc;
+                    try
+                    {
+                        labels = JsonSerializer.Deserialize<Dictionary<string, string>>(labelsJson);
+                    }
+                    catch (JsonException ex)
+                    {
+                        _logger.LogDebug(ex, "Failed to parse OCI labels JSON for image '{Image}': {LabelsJson}", imageName, labelsJson);
+                    }
+                }
+
+                string? actualSha12 = null;
+                labels?.TryGetValue(DockerfileHashLabelName, out actualSha12);
+
+                DateTime? createdUtc = DateTime.TryParse(createdStr, null, DateTimeStyles.RoundtripKind, out var createdDate)
+                    ? createdDate.ToUniversalTime()
+                    : null;
+
+                if (!string.Equals(actualSha12, expectedSha12, StringComparison.OrdinalIgnoreCase))
+                {
+                    return new ContainerImageInspectionResult(
+                        ContainerImageInspectionStatus.HashMismatch,
+                        CreatedUtc: createdUtc,
+                        DiagnosticOutput: $"actual={actualSha12 ?? "<missing>"}, expected={expectedSha12}",
+                        ExitCode: 0);
+                }
+
+                if (createdUtc.HasValue)
+                {
+                    var age = DateTime.UtcNow - createdUtc.Value;
                     var status = age >= -ImageClockSkewTolerance && age < maxAge
                         ? ContainerImageInspectionStatus.Fresh
                         : ContainerImageInspectionStatus.Expired;
@@ -858,12 +1030,14 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                 }
             }
 
+            var isStandaloneCustom = TryReadStandaloneCustomDockerfile(spec, out _);
+            var expectedSha12 = ComputeDockerfileHash(spec);
             var dockerfile = GenerateDockerfile(spec, offlineRelPath);
             var dockerfilePath = Path.Combine(tempDir, "Dockerfile");
             await File.WriteAllTextAsync(dockerfilePath, dockerfile, Utf8NoBom, cancellationToken).ConfigureAwait(false);
 
             var buildContext = targetOptions.UseWsl
-                ? Git.WslPathConverter.ToWslPath(tempDir)
+                ? WslPathConverter.ToWslPath(tempDir)
                 : tempDir;
 
             var candidates = spec.IsBaseImage
@@ -881,6 +1055,15 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                 if (spec.IsBaseImage && i > 0)
                 {
                     dockerArgs.AddRange(["--build-arg", $"{ContainerExecutorOptions.BaseImageBuildArgName}={candidates[i]}"]);
+                }
+
+                if (isStandaloneCustom)
+                {
+                    dockerArgs.AddRange(["--label", $"{DockerfileHashLabelName}={expectedSha12}"]);
+                    if (spec.DotnetWorkloads.Count > 0)
+                    {
+                        dockerArgs.AddRange(["--label", $"{DotnetWorkloadsLabelName}={string.Join(',', spec.DotnetWorkloads)}"]);
+                    }
                 }
 
                 dockerArgs.AddRange(["-t", spec.ImageTag, buildContext]);
@@ -1059,7 +1242,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         return stacks;
     }
 
-    private static string? FindExistingWorkspaceDirectory(SandboxScopeDescriptor scope)
+    private string? FindExistingWorkspaceDirectory(SandboxScopeDescriptor scope)
     {
         foreach (var candidate in new[] { scope.CanonicalClonePath, scope.Ext4MirrorPath, scope.RepositoryPath, scope.HostWorkspacePath })
         {
@@ -1072,49 +1255,20 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             {
                 return candidate;
             }
+
+            if (WslPathConverter.IsWslPath(candidate))
+            {
+                var hostPath = !string.IsNullOrWhiteSpace(scope.WslDistribution)
+                    ? _pathResolver.ToHostPath(candidate, scope.WslDistribution)
+                    : _pathResolver.ToHostPath(candidate);
+                if (!string.IsNullOrWhiteSpace(hostPath) && Directory.Exists(hostPath))
+                {
+                    return hostPath;
+                }
+            }
         }
 
         return null;
-    }
-
-    private static bool DetectPlaywrightMarkers(string workspaceDir)
-    {
-        try
-        {
-            foreach (var csproj in EnumerateLimitedFiles(workspaceDir, "*.csproj"))
-            {
-                var content = File.ReadAllText(csproj);
-                if (content.Contains("Microsoft.Playwright", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            foreach (var pkg in EnumerateLimitedFiles(workspaceDir, "package.json"))
-            {
-                var content = File.ReadAllText(pkg);
-                if (content.Contains("\"playwright\"", StringComparison.OrdinalIgnoreCase) ||
-                    content.Contains("\"@playwright/", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            foreach (var pyproject in EnumerateLimitedFiles(workspaceDir, "pyproject.toml"))
-            {
-                var content = File.ReadAllText(pyproject);
-                if (content.Contains("playwright", StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Ignore unreadable project files during auto-detection
-        }
-
-        return false;
     }
 
     private static void DetectMauiOrAndroidMarkers(
@@ -1129,10 +1283,14 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
 
         try
         {
-            foreach (var csproj in EnumerateLimitedFiles(workspaceDir, "*.csproj"))
+            var msbuildFiles = EnumerateLimitedFiles(workspaceDir, "*.csproj")
+                .Concat(EnumerateLimitedFiles(workspaceDir, "Directory.Build.props"))
+                .Concat(EnumerateLimitedFiles(workspaceDir, "Directory.Packages.props"));
+
+            foreach (var file in msbuildFiles)
             {
-                var content = File.ReadAllText(csproj);
-                if (content.Contains("<UseMaui>true</UseMaui>", StringComparison.OrdinalIgnoreCase))
+                var content = File.ReadAllText(file);
+                if (UseMauiRegex().IsMatch(content))
                 {
                     requiresMauiWorkload = true;
                     hasDotnetMauiOrAndroid = true;
@@ -1143,7 +1301,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                 }
             }
 
-            if (EnumerateLimitedFiles(workspaceDir, "AndroidManifest.xml").Any())
+            // Only treat AndroidManifest.xml as JVM/Gradle Android when the repo is not .NET MAUI/Android.
+            if (!hasDotnetMauiOrAndroid && EnumerateLimitedFiles(workspaceDir, "AndroidManifest.xml").Any())
             {
                 hasJvmAndroid = true;
             }
@@ -1167,7 +1326,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
     private static IEnumerable<string> EnumerateLimitedFiles(string rootDir, string pattern)
     {
         var results = new List<string>();
-        CollectFiles(rootDir, pattern, depth: 0, maxDepth: 2, results);
+        CollectFiles(rootDir, pattern, depth: 0, maxDepth: MarkerScanMaxDepth, results);
         return results;
     }
 
@@ -1206,7 +1365,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         }
     }
 
-    private static IReadOnlyList<string> ComputeStackExtraPaths(IReadOnlyList<string> stacks, bool includeAndroidSdk)
+    private static IReadOnlyList<string> ComputeStackExtraPaths(IReadOnlyList<string> stacks, bool includeAndroidSdk, bool includeJdk)
     {
         var paths = new List<string>();
         if (stacks.Contains(CodeStack.DotNet, StringComparer.OrdinalIgnoreCase))
@@ -1225,7 +1384,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         {
             paths.Add(GoBinPath);
         }
-        if (stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
+        if (stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase) || includeJdk)
         {
             paths.Add(JavaBinPath);
         }
@@ -1238,7 +1397,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         return paths;
     }
 
-    private static IReadOnlyDictionary<string, string> ComputeStackEnvironmentVariables(IReadOnlyList<string> stacks, bool includeAndroidSdk)
+    private static IReadOnlyDictionary<string, string> ComputeStackEnvironmentVariables(IReadOnlyList<string> stacks, bool includeAndroidSdk, bool includeJdk)
     {
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         if (stacks.Contains(CodeStack.DotNet, StringComparer.OrdinalIgnoreCase))
@@ -1254,7 +1413,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         {
             env["GOROOT"] = GoRootPath;
         }
-        if (stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
+        if (stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase) || includeJdk)
         {
             env[ContainerExecutorOptions.JavaHomeEnvVarName] = JavaHomePath;
         }

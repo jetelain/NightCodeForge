@@ -18,6 +18,17 @@ public sealed record ContainerStackImageSpec(
     IReadOnlyDictionary<string, string> StackEnvironmentVariables)
 {
     /// <summary>
+    /// When <see langword="true"/>, installs only the Temurin JDK and <c>JAVA_HOME</c> without <c>maven</c>/<c>gradle</c>
+    /// (used for .NET MAUI/Android repos that do not use JVM build tools).
+    /// </summary>
+    public bool IncludeJdk { get; init; }
+
+    /// <summary>
+    /// Optional validated Android API platform levels (e.g. <c>["android-36"]</c>) configured for bootstrapping
+    /// the <c>ncf-android-sdk-{arch}</c> named volume.
+    /// </summary>
+    public IReadOnlyList<string> AndroidApiLevels { get; init; } = [];
+    /// <summary>
     /// Gets the normalized architecture token used for named volumes (<c>amd64</c> or <c>arm64</c>),
     /// honoring an explicit <see cref="Platform"/> override when present.
     /// </summary>

@@ -17,6 +17,7 @@ public enum ContainerImageInspectionStatus
     Fresh,
     Expired,
     Missing,
+    HashMismatch,
     DockerUnavailable
 }
 
@@ -2923,7 +2924,9 @@ public partial class ContainerMountAndDriftBuilder
             tempDir = Path.Combine(Path.GetTempPath(), $"ncf-build-{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempDir);
             var dockerfilePath = Path.Combine(tempDir, "Dockerfile");
-            File.WriteAllText(dockerfilePath, ContainerExecutorOptions.DefaultAgentBaseDockerfile.Replace("\r\n", "\n"));
+            var baseDockerfile = ContainerStackImageBuilder.AppendBaseDockerfileHashLabel(
+                ContainerExecutorOptions.DefaultAgentBaseDockerfile);
+            File.WriteAllText(dockerfilePath, baseDockerfile);
 
             var buildContext = options.UseWsl
                 ? Git.WslPathConverter.ToWslPath(tempDir)

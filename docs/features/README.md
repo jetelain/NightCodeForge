@@ -27,7 +27,7 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 ### 🛡️ `v0.2` — Container Infrastructure, Security & Operator CLI
 
 #### Track 2A — Cross-Platform Layered Container Images & Isolated Toolchains
-*(Completed — archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md) (`12.45A`, `12.45B`). Aligned with Bug Fix [Step 11.68: Clean Offline Benchmark Pre-Warm, Isolated Caches & Host Tool/Mount Hardening](../archive/phase-11/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md).)*
+*(Completed — `12.45A`, `12.45B`, and `12.45C` archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md), and aligned fix [`11.68`](../archive/phase-11/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md) archived in [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md).)*
 
 #### Track 2B — Sandbox Customization, Keyring Secrets & Reference Mounts
 
@@ -152,13 +152,13 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 * **12.59:** Ideation Model Catalog Override Picker, Session Rename/Delete Management & Per-Session Draft Persistence (`ncf-cache-v6`).
 * **12.60:** Review Room Diff Ergonomics, Fingerprint-Keyed Viewed Tracking, File/Hunk Navigation & Sticky Actions (`ncf-cache-v7`).
 * **12.61:** Global Command Palette (`Ctrl+K` / `Cmd+K`) with ARIA listbox navigation, workspace switching, smart task routing, and Standby-safe global actions (`ncf-cache-v8`).
-* **12.45A & 12.45B:** Cross-Platform Layered Container Images (`ncf-agent-base:v7`), Multi-Stage Stack Layers, Named Toolchain Volumes, Container-Native `agy`, Runtime Hardening, `ContainerToolchainsTab`, `EnvironmentDoctorProbe` Upgrade & Multi-Distro/macOS Installer Alignment.
+* **12.45A, 12.45B & 12.45C:** Cross-Platform Layered Container Images (`ncf-agent-base:v7` w/ Chromium `t64` libs + `fonts-noto-color-emoji` & `ncf.dockerfile.sha12` auto-rebuild), Multi-Stage Stack Layers (incl. JDK-only MAUI/Android), Named Toolchain Volumes (`ncf-android-sdk-{arch}` auto-bootstrap), Container-Native `agy`, Runtime Hardening, `ContainerToolchainsTab`, `EnvironmentDoctorProbe` Upgrade, Multi-Distro/macOS Installer & Pinned-Image Auto-Resolve UX.
 * **12.66:** `ncf` CLI Server Control (`status`/`start`/`stop`/`restart`/`logs`), context-aware `ncf web` (`ui`/`open`) launcher, `ncf installer`/`ncf upgrade` shortcuts, shared `CliInstanceResolver`, `InstanceLifecycleState.ListeningUrls`, and per-command `--help`.
 
 ---
 
 ## 3. Completed Features Archive
 
-Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.45A`, `12.45B`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`, `12.56`, `12.57`, `12.58A`, `12.58B`, `12.59`, `12.60`, `12.61`, `12.62`, `12.66`) are archived in:
+Completed feature steps (`12.1A`, `12.1B`, `12.2A`, `12.2B`, `12.2C`, `12.2D`, `12.3`, `12.4`, `12.5A`, `12.5B`, `12.6`, `12.7A`, `12.7B`, `12.7C`, `12.8A`, `12.8B`, `12.8C`, `12.11A`, `12.11B`, `12.11C`, `12.11D`, `12.13A`, `12.13B`, `12.14`, `12.16A`, `12.16B`, `12.17`, `12.18A`, `12.18B`, `12.18C`, `12.19`, `12.20A`, `12.22A`, `12.22B`, `12.23A`, `12.23B`, `12.23C`, `12.24`, `12.25A`, `12.25B`, `12.26`, `12.27`, `12.29`, `12.30`, `12.31`, `12.32A`, `12.32B`, `12.33A`, `12.33B`, `12.35A`, `12.36A`, `12.36B`, `12.37`, `12.38`, `12.39`, `12.40`, `12.41`, `12.42`, `12.44`, `12.45A`, `12.45B`, `12.45C`, `12.46A`, `12.46B`, `12.47`, `12.48`, `12.50`, `12.51A`, `12.51B`, `12.52A`, `12.52B`, `12.56`, `12.57`, `12.58A`, `12.58B`, `12.59`, `12.60`, `12.61`, `12.62`, `12.66`) are archived in:
 - **Summary & DoD Record:** [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-12/`](../archive/phase-12/)

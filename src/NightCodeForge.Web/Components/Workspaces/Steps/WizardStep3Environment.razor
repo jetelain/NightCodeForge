@@ -109,9 +109,10 @@
                             <input id="wizard-cap-workloads"
                                    type="text"
                                    class="forge-input font-mono text-sm"
-                                   placeholder="e.g. maui-android, android, wasm-tools"
+                                   placeholder="e.g. maui-android, maui-tizen, wasm-tools"
                                    value="@Model.DotnetWorkloadsText"
                                    @oninput="OnWorkloadsChanged" />
+                            <span class="form-hint">For multi-targeted MAUI projects on Linux, include e.g. <code>maui-android, maui-tizen</code> to avoid <code>NETSDK1147</code>.</span>
                         </div>
                         <div class="mode-cap-row">
                             <label class="mode-sublabel" for="wizard-cap-platform">OCI Platform Override (optional)</label>

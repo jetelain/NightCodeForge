@@ -208,12 +208,27 @@
                     <input id="ws-container-image-input" type="text" class="forge-input font-mono ws-control-full" @bind="ws.ContainerImage" @bind:event="oninput" placeholder="Auto-resolve (e.g. ncf-agent-dotnet:v7)" />
                     @{
                         var preview = GetContainerImagePreview(ws);
+                        var pinnedWarning = GetPinnedStockImageWarning(ws);
                     }
                     <div class="ws-image-preview" id="ws-stack-image-preview">
                         <span class="forge-badge @(preview.IsAutoResolved ? "badge-teal" : "badge-indigo") ws-id-badge">@(preview.IsAutoResolved ? "Auto" : "Override")</span>
                         <code class="font-mono">@preview.ImageTag</code>
                         <span class="ws-image-preview-summary">@preview.Summary</span>
                     </div>
+                    @if (pinnedWarning is not null)
+                    {
+                        <div class="ws-pinned-image-warning" id="ws-pinned-image-warning" role="alert">
+                            <span class="ws-pinned-image-warning-text">
+                                ⚠️ Pinned image <code class="font-mono">@pinnedWarning.PinnedImage</code> bypasses auto-resolved stack image <code class="font-mono">@pinnedWarning.AutoResolvedImage</code> (@pinnedWarning.AutoResolvedSummary).
+                            </span>
+                            <button type="button"
+                                    id="ws-use-auto-resolved-image-btn"
+                                    class="forge-btn forge-btn-outline ws-pinned-image-btn"
+                                    @onclick="UseAutoResolvedStackImage">
+                                Use Auto-Resolved Stack Image
+                            </button>
+                        </div>
+                    }
                 </div>
 
                 <!-- Build Timeout -->
@@ -252,7 +267,8 @@
                     </label>
                     <div>
                         <label class="forge-field-label" for="ws-cap-workloads">.NET Workloads (comma-separated)</label>
-                        <input id="ws-cap-workloads" type="text" class="forge-input font-mono ws-control-full" placeholder="e.g. maui-android, android, wasm-tools" value="@_dotnetWorkloadsText" @oninput="OnWorkloadsChanged" />
+                        <input id="ws-cap-workloads" type="text" class="forge-input font-mono ws-control-full" placeholder="e.g. maui-android, maui-tizen, wasm-tools" value="@_dotnetWorkloadsText" @oninput="OnWorkloadsChanged" />
+                        <span class="ws-field-hint">For multi-targeted MAUI projects on Linux, include e.g. <code>maui-android, maui-tizen</code> to avoid <code>NETSDK1147</code>.</span>
                     </div>
                     <div>
                         <label class="forge-field-label" for="ws-cap-platform">OCI Platform Override (optional)</label>
@@ -472,6 +488,25 @@
             _dotnetWorkloadsText,
             _containerPlatform);
         return WorkspaceContainerConfigStore.ResolvePreview(ws.RepositoryPath, ws.ContainerImage, cfg);
+    }
+
+    private PinnedStockImageOverrideWarning? GetPinnedStockImageWarning(Workspace ws)
+    {
+        var cfg = WorkspaceContainerConfigStore.MergeCapabilityFields(
+            _existingContainerConfig,
+            _includePlaywrightDeps,
+            _includeAndroidSdk,
+            _dotnetWorkloadsText,
+            _containerPlatform);
+        return WorkspaceContainerConfigStore.EvaluatePinnedStockImageOverride(ws.RepositoryPath, ws.ContainerImage, cfg);
+    }
+
+    private void UseAutoResolvedStackImage()
+    {
+        if (WorkspaceState.ActiveWorkspace is not null)
+        {
+            WorkspaceState.ActiveWorkspace.ContainerImage = null;
+        }
     }
 
     private async Task RefreshSkillsStatusAsync()

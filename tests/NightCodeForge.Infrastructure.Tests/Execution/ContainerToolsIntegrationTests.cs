@@ -526,8 +526,10 @@ public class ContainerToolsIntegrationTests : IDisposable
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
 
         var runtimeDetector = new ContainerRuntimeDetector(processRunner, envOptions, NullLogger<ContainerRuntimeDetector>.Instance);
-        var stackBuilder = new ContainerStackImageBuilder(processRunner, envOptions, NullLogger<ContainerStackImageBuilder>.Instance);
+        var stackBuilder = new ContainerStackImageBuilder(processRunner, envOptions, pathResolverMock.Object, NullLogger<ContainerStackImageBuilder>.Instance);
         var acpProvisioner = new ContainerAcpProvisioner(processRunner, stackBuilder, envOptions, NullLogger<ContainerAcpProvisioner>.Instance);
+        var androidSdkProvisioner = new ContainerAndroidSdkProvisioner(processRunner, stackBuilder, envOptions, NullLogger<ContainerAndroidSdkProvisioner>.Instance);
+        var toolchainProvisioner = new ContainerToolchainProvisioner(acpProvisioner, androidSdkProvisioner);
         var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
         var telemetryMock = new Mock<IOperationsTelemetryService>();
 
@@ -538,7 +540,7 @@ public class ContainerToolsIntegrationTests : IDisposable
             pathResolverMock.Object,
             runtimeDetector,
             stackBuilder,
-            acpProvisioner,
+            toolchainProvisioner,
             identityResolver,
             telemetryMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);

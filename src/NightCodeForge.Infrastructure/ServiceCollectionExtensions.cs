@@ -234,6 +234,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IContainerRuntimeDetector, Execution.ContainerRuntimeDetector>();
         services.TryAddSingleton<IContainerStackImageBuilder, Execution.ContainerStackImageBuilder>();
         services.TryAddSingleton<IContainerAcpProvisioner, Execution.ContainerAcpProvisioner>();
+        services.TryAddSingleton<IContainerAndroidSdkProvisioner, Execution.ContainerAndroidSdkProvisioner>();
+        services.TryAddSingleton<IContainerToolchainProvisioner, Execution.ContainerToolchainProvisioner>();
         services.TryAddSingleton<ICompanionToolInstaller, Execution.CompanionToolInstaller>();
         services.TryAddSingleton<IDevSkimSastRunner, Execution.DevSkimSastRunner>();
         services.TryAddSingleton<IDiffGuardConfigManager, Execution.DiffGuardConfigManager>();

@@ -37,7 +37,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IContainerRuntimeDetector _runtimeDetector;
     private readonly IContainerStackImageBuilder _stackImageBuilder;
-    private readonly IContainerAcpProvisioner _acpProvisioner;
+    private readonly IContainerToolchainProvisioner _toolchainProvisioner;
     private readonly IHostUserIdentityResolver _userIdentityResolver;
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly ILogger<NightCodeForgeContainerExecutor> _containerLogger;
@@ -53,7 +53,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         IWorkspacePathResolver pathResolver,
         IContainerRuntimeDetector runtimeDetector,
         IContainerStackImageBuilder stackImageBuilder,
-        IContainerAcpProvisioner acpProvisioner,
+        IContainerToolchainProvisioner toolchainProvisioner,
         IHostUserIdentityResolver userIdentityResolver,
         IOperationsTelemetryService telemetryService,
         ILogger<NightCodeForgeContainerExecutor> containerLogger)
@@ -64,7 +64,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
         _stackImageBuilder = stackImageBuilder ?? throw new ArgumentNullException(nameof(stackImageBuilder));
-        _acpProvisioner = acpProvisioner ?? throw new ArgumentNullException(nameof(acpProvisioner));
+        _toolchainProvisioner = toolchainProvisioner ?? throw new ArgumentNullException(nameof(toolchainProvisioner));
         _userIdentityResolver = userIdentityResolver ?? throw new ArgumentNullException(nameof(userIdentityResolver));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _containerLogger = containerLogger ?? throw new ArgumentNullException(nameof(containerLogger));
@@ -331,7 +331,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             {
                 var volumeArch = resolvedStackSpec?.EffectiveVolumeArchitecture
                     ?? ContainerRuntimeDetector.NormalizeArchitecture(runtime.ContainerArchitecture);
-                var acpVolumeName = _acpProvisioner.GetAcpToolsVolumeName(volumeArch);
+                var acpVolumeName = _toolchainProvisioner.Acp.GetAcpToolsVolumeName(volumeArch);
                 additionalMounts.Add(new(
                     hostPath: acpVolumeName,
                     containerPath: ContainerExecutorOptions.HostAgyContainerDirectory,
@@ -421,6 +421,36 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 runtime.ContainerCliExecutable,
                 _securityOptions.AirGappedMode,
                 cancellationToken).ConfigureAwait(false);
+        }
+
+        if (options.IncludeAndroidSdk &&
+            scope.ScopeKind != SandboxScopeKind.SystemNightwatch &&
+            scope.SecurityTier != SandboxSecurityTier.RestrictedReadOnly)
+        {
+            var bootstrapImageTag = isManagedImage &&
+                                    resolvedStackSpec != null &&
+                                    string.IsNullOrWhiteSpace(resolvedStackSpec.CustomDockerfilePath) &&
+                                    (resolvedStackSpec.IncludeJdk || resolvedStackSpec.Stacks.Contains(CodeStack.Jvm, StringComparer.OrdinalIgnoreCase))
+                ? effectiveImage
+                : null;
+
+            var sdkResult = await _toolchainProvisioner.AndroidSdk.EnsureAndroidSdkProvisionedAsync(
+                runtime,
+                useWsl,
+                targetDistro,
+                _options.WslExecutable,
+                resolvedStackSpec?.Platform,
+                resolvedStackSpec?.AndroidApiLevels,
+                bootstrapImageTag: bootstrapImageTag,
+                _securityOptions.AirGappedMode,
+                cancellationToken).ConfigureAwait(false);
+
+            if (!sdkResult.Succeeded)
+            {
+                throw new InvalidOperationException(
+                    sdkResult.DiagnosticMessage ??
+                    $"Failed to provision Android SDK volume '{sdkResult.VolumeName}'.");
+            }
         }
 
         return new NightCodeForgeContainerExecutor(options, _processRunner, _containerLogger, _userIdentityResolver, _telemetryService);

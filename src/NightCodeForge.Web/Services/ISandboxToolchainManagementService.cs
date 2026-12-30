@@ -84,4 +84,11 @@ public interface ISandboxToolchainManagementService
 
     Task<ToolchainActionResult> ProvisionAgyAsync(
         CancellationToken cancellationToken = default);
+
+    Task<ToolchainActionResult> ProvisionAndroidSdkAsync(
+        CancellationToken cancellationToken = default);
+
+    Task<ToolchainActionResult> ReprovisionVolumeAsync(
+        string volumeName,
+        CancellationToken cancellationToken = default);
 }

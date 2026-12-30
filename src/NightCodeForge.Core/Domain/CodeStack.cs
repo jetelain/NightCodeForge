@@ -77,6 +77,9 @@ public class WorkspaceContainerConfig
     /// <summary>Explicitly mount the architecture-qualified Android SDK named volume.</summary>
     public bool? IncludeAndroidSdk { get; set; }
 
+    /// <summary>Optional Android SDK API platform levels to install (e.g. ["android-36"] or ["35", "36"]).</summary>
+    public List<string>? AndroidApiLevels { get; set; }
+
     /// <summary>Optional OCI platform override (e.g. "linux/amd64") for build and run.</summary>
     public string? Platform { get; set; }
 
@@ -245,9 +248,11 @@ public static class CodeStackPresets
         return DotNet;
     }
 
+    private const int StackDetectMaxDepth = 4;
+
     /// <summary>
     /// Deterministically detects the technology stack preset of a repository by inspecting
-    /// marker files at the root level and subdirectories (up to 2 levels deep).
+    /// marker files at the root level and subdirectories (up to 4 levels deep, breadth-first).
     /// Returns null if undetectable (fail-fast, no silent fallback).
     /// </summary>
     public static CodeStackPreset? Detect(string directoryPath)
@@ -257,29 +262,27 @@ public static class CodeStackPresets
             return null;
         }
 
-        // 1. Root-level checks (primary priority)
-        var rootMatch = CheckDirectoryMarkers(directoryPath);
-        if (rootMatch != null) return FinalizeDetectedPreset(rootMatch, directoryPath);
-
-        // 2. Subdirectories (up to 2 levels deep, ignoring hidden and build/artifact folders)
+        // Breadth-first scan up to StackDetectMaxDepth so shallower markers take priority.
         try
         {
-            var firstLevelDirs = EnumerateEligibleDirectories(directoryPath).ToList();
+            var queue = new Queue<(string Path, int Depth)>();
+            queue.Enqueue((directoryPath, 0));
 
-            // Check level 1
-            foreach (var subDir in firstLevelDirs)
+            while (queue.Count > 0)
             {
-                var match = CheckDirectoryMarkers(subDir);
-                if (match != null) return FinalizeDetectedPreset(match, directoryPath);
-            }
-
-            // Check level 2 (e.g. src/MyApp or backend/service)
-            foreach (var subDir in firstLevelDirs)
-            {
-                foreach (var secondLevelDir in EnumerateEligibleDirectories(subDir))
+                var (currentDir, depth) = queue.Dequeue();
+                var match = CheckDirectoryMarkers(currentDir);
+                if (match != null)
                 {
-                    var match = CheckDirectoryMarkers(secondLevelDir);
-                    if (match != null) return FinalizeDetectedPreset(match, directoryPath);
+                    return FinalizeDetectedPreset(match, directoryPath);
+                }
+
+                if (depth < StackDetectMaxDepth)
+                {
+                    foreach (var subDir in EnumerateEligibleDirectories(currentDir))
+                    {
+                        queue.Enqueue((subDir, depth + 1));
+                    }
                 }
             }
         }

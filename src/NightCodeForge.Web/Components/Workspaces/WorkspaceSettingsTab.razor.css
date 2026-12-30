@@ -550,3 +550,41 @@
     color: var(--text-amber);
     font-size: 0.82rem;
 }
+
+.ws-pinned-image-warning {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    margin-top: 0.5rem;
+    padding: 0.55rem 0.75rem;
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-sm);
+    color: var(--text-amber);
+    font-size: 0.8rem;
+}
+
+.ws-pinned-image-warning-text {
+    color: var(--text-amber);
+    line-height: 1.4;
+}
+
+.ws-pinned-image-warning-text code {
+    color: var(--text-primary);
+}
+
+.ws-pinned-image-btn {
+    padding: 0.3rem 0.65rem;
+    font-size: 0.78rem;
+    white-space: nowrap;
+}
+
+.ws-field-hint {
+    display: block;
+    margin-top: 0.3rem;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+}

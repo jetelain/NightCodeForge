@@ -613,7 +613,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
             pathResolver,
             runtimeMock.Object,
             stackBuilderMock.Object,
-            acpProvMock.Object,
+            new ContainerToolchainProvisioner(acpProvMock.Object, Mock.Of<IContainerAndroidSdkProvisioner>()),
             identityMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance);

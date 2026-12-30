@@ -15,6 +15,8 @@ public sealed class SandboxToolchainManagementServiceTests
     private readonly Mock<IHostUserIdentityResolver> _identity = new();
     private readonly Mock<IContainerStackImageBuilder> _imageBuilder = new();
     private readonly Mock<IContainerAcpProvisioner> _acp = new();
+    private readonly Mock<IContainerAndroidSdkProvisioner> _androidSdk = new();
+    private readonly IContainerToolchainProvisioner _toolchains;
     private readonly Mock<IProcessRunner> _runner = new();
     private readonly Mock<IWslMetadataService> _wsl = new();
     private readonly Mock<IOptionsMonitor<SecurityOptions>> _security = new();
@@ -36,6 +38,18 @@ public sealed class SandboxToolchainManagementServiceTests
         _acp.Setup(a => a.ProbeAgyVersionAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync("2.0.1");
 
+        _androidSdk.Setup(a => a.GetAndroidSdkVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-android-sdk-{a}");
+        _androidSdk.Setup(a => a.ProbeAndroidSdkAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerAndroidSdkStatus(
+                IsReady: true,
+                HasCmdlineTools: true,
+                HasPlatformTools: true,
+                HasAcceptedLicenses: true,
+                InstalledPlatforms: ["android-36"],
+                DiagnosticMessage: null));
+
+        _toolchains = new ContainerToolchainProvisioner(_acp.Object, _androidSdk.Object);
+
         _security.SetupGet(s => s.CurrentValue).Returns(new SecurityOptions { AirGappedMode = false });
     }
 
@@ -43,7 +57,7 @@ public sealed class SandboxToolchainManagementServiceTests
         _detector.Object,
         _identity.Object,
         _imageBuilder.Object,
-        _acp.Object,
+        _toolchains,
         _runner.Object,
         _wsl.Object,
         _security.Object,
@@ -98,6 +112,66 @@ public sealed class SandboxToolchainManagementServiceTests
         Assert.Equal("Tool Missing", snapshot.CompanionTools.Single(t => t.Command == "mdfetch").StatusLabel);
         Assert.False(snapshot.CompanionTools.Single(t => t.Command == "mdfetch").IsImageMissing);
         Assert.True(snapshot.CompanionTools.Single(t => t.Command == "agy").IsAvailable);
+
+        var androidVol = snapshot.Volumes.Single(v => v.VolumeName == "ncf-android-sdk-arm64");
+        Assert.True(androidVol.CanReprovision);
+        Assert.Contains("android-36", androidVol.Detail);
+    }
+
+    [Fact]
+    public async Task ReprovisionVolumeAsync_DispatchesAndroidSdkAndAgyVolumes()
+    {
+        _androidSdk.Setup(a => a.EnsureAndroidSdkProvisionedAsync(
+                It.IsAny<ContainerRuntimeCapabilities>(),
+                It.IsAny<bool>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                null,
+                null,
+                null,
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerAndroidSdkProvisionResult(
+                Succeeded: true,
+                VolumeName: "ncf-android-sdk-arm64",
+                Architecture: "arm64",
+                Status: new ContainerAndroidSdkStatus(true, true, true, true, ["android-36"], null),
+                DiagnosticMessage: null));
+
+        _acp.Setup(a => a.EnsureAgyProvisionedAsync(
+                It.IsAny<ContainerRuntimeCapabilities>(),
+                It.IsAny<bool>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                false,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerAcpProvisionResult(true, "ncf-acp-tools-arm64", "arm64", "2.0.1", null));
+
+        var sut = CreateSut();
+
+        var androidResult = await sut.ReprovisionVolumeAsync("ncf-android-sdk-arm64");
+        Assert.True(androidResult.Succeeded);
+        Assert.Contains("android-36", androidResult.Message);
+
+        var acpResult = await sut.ReprovisionVolumeAsync("ncf-acp-tools-arm64");
+        Assert.True(acpResult.Succeeded);
+        Assert.Contains("2.0.1", acpResult.Message);
+
+        var otherResult = await sut.ReprovisionVolumeAsync("ncf-cache-nuget-arm64");
+        Assert.False(otherResult.Succeeded);
+    }
+
+    [Fact]
+    public async Task ProvisionAndroidSdkAsync_FailsFast_WhenAirGappedModeEnabled()
+    {
+        _security.SetupGet(s => s.CurrentValue).Returns(new SecurityOptions { AirGappedMode = true });
+        var sut = CreateSut();
+
+        var result = await sut.ProvisionAndroidSdkAsync();
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("AirGappedMode", result.Message);
+        _androidSdk.Verify(a => a.EnsureAndroidSdkProvisionedAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

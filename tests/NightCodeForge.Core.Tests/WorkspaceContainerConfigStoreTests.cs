@@ -115,4 +115,88 @@ public sealed class WorkspaceContainerConfigStoreTests : IDisposable
         Assert.True(customDocker.IsCustomDockerfile);
         Assert.Equal("ncf-stack-custom:v7", customDocker.ImageTag);
     }
+
+    [Fact]
+    public void NormalizeAndValidateAndroidApiLevels_NormalizesDefaultsDeduplicatesAndRejectsInvalid()
+    {
+        Assert.Equal(["android-36"], WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels(null));
+        Assert.Equal(["android-36"], WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels([]));
+        Assert.Equal(["android-35", "android-36"], WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels(["36", "android-35", "android-36"]));
+
+        Assert.Throws<ArgumentException>(() => WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels(["36; rm -rf /"]));
+        Assert.Throws<ArgumentException>(() => WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels(["android-abc"]));
+        Assert.Throws<ArgumentException>(() => WorkspaceContainerConfigStore.NormalizeAndValidateAndroidApiLevels(["   "]));
+    }
+
+    [Fact]
+    public void EvaluatePinnedStockImageOverride_DetectsBypassedDerivedStackImage_WithDepth4ConditionalMaui()
+    {
+        var nestedDir = Path.Combine(_tempDir, "src", "Apps", "Mobile");
+        Directory.CreateDirectory(nestedDir);
+        File.WriteAllText(Path.Combine(nestedDir, "Directory.Build.props"),
+            """
+            <Project>
+              <PropertyGroup>
+                <UseMaui Condition="'$(BuildMaui)' == 'true'">true</UseMaui>
+                <TargetFrameworks>net10.0;net10.0-android</TargetFrameworks>
+              </PropertyGroup>
+            </Project>
+            """);
+        File.WriteAllText(Path.Combine(nestedDir, "Mobile.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+
+        var warning = WorkspaceContainerConfigStore.EvaluatePinnedStockImageOverride(
+            _tempDir,
+            "ncf-agent-dotnet:v7",
+            containerConfig: null);
+
+        Assert.NotNull(warning);
+        Assert.Equal("ncf-agent-dotnet:v7", warning.PinnedImage);
+        Assert.Equal("ncf-stack-<composed>:v7", warning.AutoResolvedImage);
+        Assert.Contains("JDK", warning.AutoResolvedSummary);
+        Assert.Contains("Android SDK", warning.AutoResolvedSummary);
+        Assert.DoesNotContain("jvm", warning.AutoResolvedSummary, StringComparison.OrdinalIgnoreCase);
+
+        // No warning for custom external image or auto-resolved null
+        Assert.Null(WorkspaceContainerConfigStore.EvaluatePinnedStockImageOverride(_tempDir, "ghcr.io/org/custom:1", null));
+        Assert.Null(WorkspaceContainerConfigStore.EvaluatePinnedStockImageOverride(_tempDir, null, null));
+    }
+
+    [Fact]
+    public void Save_PreservesAndroidApiLevelsAcrossMerge()
+    {
+        var cfg = new WorkspaceContainerConfig
+        {
+            IncludeAndroidSdk = true,
+            AndroidApiLevels = ["35", "android-36"]
+        };
+        WorkspaceContainerConfigStore.Save(_tempDir, cfg);
+
+        var loaded = WorkspaceContainerConfigStore.Read(_tempDir);
+        Assert.NotNull(loaded);
+        Assert.Equal(["android-35", "android-36"], loaded.AndroidApiLevels);
+
+        var merged = WorkspaceContainerConfigStore.MergeCapabilityFields(
+            loaded,
+            includePlaywrightDeps: false,
+            includeAndroidSdk: true,
+            dotnetWorkloadsText: "maui-android, maui-tizen",
+            platform: null);
+        Assert.Equal(["android-35", "android-36"], merged.AndroidApiLevels);
+        Assert.Equal(["maui-android", "maui-tizen"], merged.DotnetWorkloads);
+    }
+
+    [Fact]
+    public void ResolvePreview_AndroidApiLevelsWithoutAndroidSdk_DoesNotForceComposedStack_AndArchRegexStrict()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "App.csproj"), "<Project />");
+        var preview = WorkspaceContainerConfigStore.ResolvePreview(
+            _tempDir,
+            configuredContainerImage: null,
+            new WorkspaceContainerConfig { AndroidApiLevels = ["android-36"] });
+
+        Assert.Equal("ncf-agent-dotnet:v7", preview.ImageTag);
+        Assert.True(WorkspaceContainerConfigStore.IsPinnedStockManagedImage("ncf-agent-base-amd64:v7"));
+        Assert.True(WorkspaceContainerConfigStore.IsPinnedStockManagedImage("ncf-agent-base-arm64:v7"));
+        Assert.False(WorkspaceContainerConfigStore.IsPinnedStockManagedImage("ncf-agent-base-foo:v7"));
+    }
 }

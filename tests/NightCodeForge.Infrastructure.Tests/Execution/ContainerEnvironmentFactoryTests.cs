@@ -19,6 +19,8 @@ public class ContainerEnvironmentFactoryTests
     private readonly Mock<IContainerRuntimeDetector> _runtimeDetectorMock = new();
     private readonly Mock<IContainerStackImageBuilder> _stackImageBuilderMock = new();
     private readonly Mock<IContainerAcpProvisioner> _acpProvisionerMock = new();
+    private readonly Mock<IContainerAndroidSdkProvisioner> _androidSdkProvisionerMock = new();
+    private readonly IContainerToolchainProvisioner _toolchainProvisioner;
     private readonly Mock<IHostUserIdentityResolver> _identityResolverMock = new();
     private readonly Mock<IOperationsTelemetryService> _telemetryMock = new();
     private readonly ILogger<NightCodeForgeContainerExecutor> _logger = NullLogger<NightCodeForgeContainerExecutor>.Instance;
@@ -64,6 +66,11 @@ public class ContainerEnvironmentFactoryTests
             .Returns(Task.CompletedTask);
         _acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>()))
             .Returns<string>(arch => $"ncf-acp-tools-{arch}");
+        _androidSdkProvisionerMock.Setup(p => p.GetAndroidSdkVolumeName(It.IsAny<string>()))
+            .Returns<string>(arch => $"ncf-android-sdk-{arch}");
+        _androidSdkProvisionerMock.Setup(p => p.EnsureAndroidSdkProvisionedAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerAndroidSdkProvisionResult(true, "ncf-android-sdk-amd64", "amd64", new ContainerAndroidSdkStatus(true, true, true, true, ["android-36"], null), null));
+        _toolchainProvisioner = new ContainerToolchainProvisioner(_acpProvisionerMock.Object, _androidSdkProvisionerMock.Object);
         _identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>()))
             .Returns("1000:1000");
         _identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
@@ -77,7 +84,7 @@ public class ContainerEnvironmentFactoryTests
         _pathResolverMock.Object,
         _runtimeDetectorMock.Object,
         _stackImageBuilderMock.Object,
-        _acpProvisionerMock.Object,
+        _toolchainProvisioner,
         _identityResolverMock.Object,
         _telemetryMock.Object,
         _logger)
@@ -88,16 +95,16 @@ public class ContainerEnvironmentFactoryTests
     [Fact]
     public void Constructor_WhenAnyDependencyIsNull_ThrowsArgumentNullException()
     {
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(null!, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, null!, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, null!, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, null!, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, null!, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, null!, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(null!, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, null!, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, null!, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, null!, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, null!, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, null!, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, _logger));
         Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, null!, _identityResolverMock.Object, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, null!, _telemetryMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, null!, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, null!));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, null!, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, null!, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _toolchainProvisioner, _identityResolverMock.Object, _telemetryMock.Object, null!));
     }
 
     [Fact]
@@ -343,7 +350,7 @@ public class ContainerEnvironmentFactoryTests
             _pathResolverMock.Object,
             _runtimeDetectorMock.Object,
             _stackImageBuilderMock.Object,
-            _acpProvisionerMock.Object,
+            _toolchainProvisioner,
             _identityResolverMock.Object,
             _telemetryMock.Object,
             _logger)
@@ -630,5 +637,108 @@ public class ContainerEnvironmentFactoryTests
             It.IsAny<string>(),
             It.IsAny<bool>(),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_AndroidSdkProvisioning_RunsForStandard_UsesNullBootstrapForCustomDockerfile_SkipsNightwatchAndReadOnly_AndFailsFast()
+    {
+        var androidSpec = new ContainerStackImageSpec(
+            "ncf-stack-maui123456:v7",
+            [CodeStack.DotNet],
+            new Dictionary<string, string>(),
+            ["maui-android"],
+            IncludePlaywrightDeps: false,
+            IncludeAndroidSdk: true,
+            Platform: null,
+            TargetArchitecture: "amd64",
+            CustomDockerfilePath: null,
+            IsBaseImage: false,
+            ExtraPathDirectories: [],
+            StackEnvironmentVariables: new Dictionary<string, string>())
+        {
+            IncludeJdk = true,
+            AndroidApiLevels = ["android-36"]
+        };
+
+        _stackImageBuilderMock.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(androidSpec);
+
+        var sut = CreateSut(isWindowsOverride: false);
+        var ws = new Workspace
+        {
+            Id = 51,
+            Name = "MauiRepo",
+            RepositoryPath = "/host/wks/51/clone",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        // 1. Standard + managed JDK image -> passes effective image as bootstrapImageTag
+        await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: null);
+        _androidSdkProvisionerMock.Verify(p => p.EnsureAndroidSdkProvisionedAsync(
+            It.IsAny<ContainerRuntimeCapabilities>(),
+            It.IsAny<bool>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            null,
+            It.Is<IReadOnlyList<string>?>(l => l != null && l.Contains("android-36")),
+            "ncf-stack-maui123456:v7",
+            false,
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        // 2. Custom Dockerfile -> passes null bootstrapImageTag so provisioner uses managed JDK image
+        _androidSdkProvisionerMock.Invocations.Clear();
+        _stackImageBuilderMock.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(androidSpec with { CustomDockerfilePath = "/host/wks/51/clone/.nightcodeforge/Dockerfile" });
+        await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: null);
+        _androidSdkProvisionerMock.Verify(p => p.EnsureAndroidSdkProvisionedAsync(
+            It.IsAny<ContainerRuntimeCapabilities>(),
+            It.IsAny<bool>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            null,
+            It.IsAny<IReadOnlyList<string>?>(),
+            null,
+            false,
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        // 3. RestrictedReadOnly and SystemNightwatch skip provisioning
+        _androidSdkProvisionerMock.Invocations.Clear();
+        await sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.RestrictedReadOnly, effectiveTaskId: null);
+        var nwScope = SandboxScopeDescriptor.ForNightwatch("/logs", "/logs", "/skills", "/skills");
+        await sut.CreateContainerEnvironmentAsync(nwScope);
+        _androidSdkProvisionerMock.Verify(p => p.EnsureAndroidSdkProvisionedAsync(
+            It.IsAny<ContainerRuntimeCapabilities>(),
+            It.IsAny<bool>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            It.IsAny<IReadOnlyList<string>?>(),
+            It.IsAny<string?>(),
+            It.IsAny<bool>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+
+        // 4. Provisioning failure throws InvalidOperationException (fail fast)
+        _stackImageBuilderMock.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(androidSpec);
+        _androidSdkProvisionerMock.Setup(p => p.EnsureAndroidSdkProvisionedAsync(
+                It.IsAny<ContainerRuntimeCapabilities>(),
+                It.IsAny<bool>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<string?>(),
+                It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerAndroidSdkProvisionResult(
+                Succeeded: false,
+                VolumeName: "ncf-android-sdk-amd64",
+                Architecture: "amd64",
+                Status: new ContainerAndroidSdkStatus(false, false, false, false, [], "missing cmdline-tools"),
+                DiagnosticMessage: "SDK bootstrap failed boom"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sut.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: null));
+        Assert.Contains("SDK bootstrap failed boom", ex.Message);
     }
 }

@@ -22,6 +22,8 @@ public class TestExecutionEnvironmentProviderBuilder
     public IContainerRuntimeDetector RuntimeDetector { get; set; } = CreateDefaultRuntimeDetector();
     public IContainerStackImageBuilder StackImageBuilder { get; set; } = CreateDefaultStackImageBuilder();
     public IContainerAcpProvisioner AcpProvisioner { get; set; } = CreateDefaultAcpProvisioner();
+    public IContainerAndroidSdkProvisioner AndroidSdkProvisioner { get; set; } = CreateDefaultAndroidSdkProvisioner();
+    public IContainerToolchainProvisioner? ToolchainProvisioner { get; set; }
     public IGitWorkspaceManager GitWorkspaceManager { get; set; } = new Mock<IGitWorkspaceManager>().Object;
     public IHostUserIdentityResolver UserIdentityResolver { get; set; } = CreateDefaultIdentityResolver();
     public IOperationsTelemetryService TelemetryService { get; set; } = new Mock<IOperationsTelemetryService>().Object;
@@ -82,6 +84,22 @@ public class TestExecutionEnvironmentProviderBuilder
         return mock.Object;
     }
 
+    public static IContainerAndroidSdkProvisioner CreateDefaultAndroidSdkProvisioner()
+    {
+        var mock = new Mock<IContainerAndroidSdkProvisioner>();
+        mock.Setup(p => p.GetAndroidSdkVolumeName(It.IsAny<string>()))
+            .Returns<string>(arch => $"ncf-android-sdk-{arch}");
+        mock.Setup(p => p.ProbeAndroidSdkAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerAndroidSdkStatus(false, false, false, false, [], null));
+        mock.Setup(p => p.EnsureAndroidSdkProvisionedAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ContainerRuntimeCapabilities rt, bool _, string? _, string? _, string? _, IReadOnlyList<string>? apis, string? _, bool _, CancellationToken _) =>
+                new ContainerAndroidSdkProvisionResult(true, $"ncf-android-sdk-{rt.ContainerArchitecture}", rt.ContainerArchitecture, new ContainerAndroidSdkStatus(true, true, true, true, apis ?? ["android-36"], null), null));
+        return mock.Object;
+    }
+
+    public static IContainerToolchainProvisioner CreateDefaultToolchainProvisioner() =>
+        new ContainerToolchainProvisioner(CreateDefaultAcpProvisioner(), CreateDefaultAndroidSdkProvisioner());
+
     private static IHostUserIdentityResolver CreateDefaultIdentityResolver()
     {
         var mock = new Mock<IHostUserIdentityResolver>();
@@ -101,7 +119,7 @@ public class TestExecutionEnvironmentProviderBuilder
             PathResolver,
             RuntimeDetector,
             StackImageBuilder,
-            AcpProvisioner,
+            ToolchainProvisioner ?? new ContainerToolchainProvisioner(AcpProvisioner, AndroidSdkProvisioner),
             UserIdentityResolver,
             TelemetryService,
             Logger)
