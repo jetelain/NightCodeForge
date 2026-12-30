@@ -65,6 +65,8 @@ public static class WebAuthServiceCollectionExtensions
                 cookie.RenewalGracePeriod = RenewalGracePeriod;
             });
 
+        DecorateWebUiSessionServiceWithLogging(services);
+
         var authBuilder = services.AddAuthentication(LocalApiAuthenticationDefaults.CookieScheme);
         if (isShowcaseMode)
         {
@@ -219,6 +221,49 @@ public static class WebAuthServiceCollectionExtensions
         return accept.Contains("text/html", StringComparison.OrdinalIgnoreCase) ||
                accept.Contains("application/xhtml+xml", StringComparison.OrdinalIgnoreCase) ||
                accept.Contains("*/*", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void DecorateWebUiSessionServiceWithLogging(IServiceCollection services)
+    {
+        var descriptorIndex = -1;
+        for (var i = services.Count - 1; i >= 0; i--)
+        {
+            var candidate = services[i];
+            if (candidate.ServiceType == typeof(ILocalApiWebUiSessionService) && !candidate.IsKeyedService)
+            {
+                descriptorIndex = i;
+                break;
+            }
+        }
+
+        if (descriptorIndex < 0)
+        {
+            throw new InvalidOperationException(
+                $"Expected '{nameof(ILocalApiWebUiSessionService)}' to be registered by AddLocalApiSecurity before applying logging decoration.");
+        }
+
+        var descriptor = services[descriptorIndex];
+        ServiceDescriptor wrappedDescriptor = new(
+            typeof(ILocalApiWebUiSessionService),
+            serviceProvider =>
+            {
+                var inner = descriptor switch
+                {
+                    { ImplementationInstance: ILocalApiWebUiSessionService instance } => instance,
+                    { ImplementationFactory: not null } => (ILocalApiWebUiSessionService)descriptor.ImplementationFactory(serviceProvider),
+                    { ImplementationType: not null } => (ILocalApiWebUiSessionService)ActivatorUtilities.CreateInstance(
+                        serviceProvider,
+                        descriptor.ImplementationType),
+                    _ => throw new InvalidOperationException(
+                        $"Unsupported ServiceDescriptor for '{nameof(ILocalApiWebUiSessionService)}'.")
+                };
+
+                var logger = serviceProvider.GetRequiredService<ILogger<LoggingLocalApiWebUiSessionService>>();
+                return new LoggingLocalApiWebUiSessionService(inner, logger);
+            },
+            descriptor.Lifetime);
+
+        services[descriptorIndex] = wrappedDescriptor;
     }
 
     private static bool HasAnyScope(ClaimsPrincipal user, params string[] allowedScopes)

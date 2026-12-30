@@ -112,7 +112,7 @@ public static class CompanionEndpoints
     public const string DefaultOtpKeyNamePrefix = "companion-ui";
     public const int DefaultOtpKeyValidForHours = 168;
     public const int MaxOtpKeyValidForHours = 720;
-    public static readonly TimeSpan CompanionOtpValidFor = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan CompanionOtpValidFor = TimeSpan.FromMinutes(5);
     public const string WorkspaceNotFoundErrorMessage = "Workspace not found.";
     public const string ReportMarkdownRequiredErrorMessage = "reportMarkdown is required.";
     public const string InvalidJsonPayloadErrorMessage = "Request body must be a valid JSON object.";
@@ -142,8 +142,10 @@ public static class CompanionEndpoints
     private static async Task<IResult> IssueOtpAsync(
         HttpRequest httpRequest,
         IOneTimePasswordStore otpStore,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
+        var logger = loggerFactory.CreateLogger(typeof(CompanionEndpoints));
         CreateCompanionOtpRequest? request = null;
         if (httpRequest.HasJsonContentType() && httpRequest.ContentLength is null or > 0)
         {
@@ -188,12 +190,23 @@ public static class CompanionEndpoints
 
         if (!issuedResult.Success || issuedResult.Issued is null)
         {
+            logger.LogWarning(
+                "Failed to issue companion pairing OTP for networks '{AllowedNetworks}' (Failure={Failure}, Reason={Reason}).",
+                allowedNetworks,
+                issuedResult.Failure,
+                issuedResult.Error ?? "unknown");
             return Results.Json(
                 new CompanionErrorResponse(issuedResult.Error ?? "Failed to issue pairing OTP."),
                 statusCode: StatusCodes.Status500InternalServerError);
         }
 
         var issued = issuedResult.Issued;
+        logger.LogInformation(
+            "Issued companion pairing OTP '{OtpId}' for networks '{AllowedNetworks}' (session lifetime {KeyValidForHours}h, expires at {ExpiresAt:O}).",
+            issued.Id,
+            allowedNetworks,
+            keyValidForHours,
+            issued.ExpiresAt);
         var exchangePath = $"{AuthEndpoints.OtpExchangePath}?otp={Uri.EscapeDataString(issued.Token)}&returnUrl={Uri.EscapeDataString(returnUrl)}";
 
         httpRequest.HttpContext.Response.Headers.CacheControl = "no-store, no-cache";

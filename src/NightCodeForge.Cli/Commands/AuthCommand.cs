@@ -18,7 +18,7 @@ public sealed class AuthOtpOptions
 }
 
 /// <summary>
-/// Implements <c>ncf auth otp</c>: mints a single-use 2-minute browser pairing OTP against
+/// Implements <c>ncf auth otp</c>: mints a single-use 5-minute browser pairing OTP against
 /// <c>POST /api/companion/auth/otp</c> and prints or opens the <c>/auth/otp?otp=...</c> URL.
 /// </summary>
 public sealed class AuthCommand

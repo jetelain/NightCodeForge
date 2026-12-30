@@ -125,14 +125,14 @@
                         </button>
                     </div>
                     <p class="ts-onboarding-desc">
-                        Scan the read-only MagicDNS URL QR code for reference, or generate a single-use 2-minute Mobile Pairing QR code to authenticate your phone or tablet into a 30-day session pinned to Tailscale HTTPS and your mobile browser.
+                        Scan the read-only MagicDNS URL QR code for reference, or generate a single-use @PairingOtpMinutes-minute Pairing QR code to authenticate another browser or device into a 30-day session pinned to Tailscale HTTPS and that browser family.
                     </p>
                     <div class="ts-pairing-actions">
                         <button type="button"
                                 class="forge-btn forge-btn-primary ts-pairing-btn"
                                 @onclick="GeneratePairingQr"
                                 data-testid="tailscale-generate-pairing-btn">
-                            📱 Generate Mobile Pairing QR (2 min)
+                            📱 Generate Pairing QR (@PairingOtpMinutes min)
                         </button>
                         @if (_pairingResult is { Success: true, OtpId: not null })
                         {
@@ -154,8 +154,31 @@
                                 </span>
                             </div>
                             <p class="ts-pairing-hint">
-                                Scanning mints a 30-day <code class="font-mono">webui</code> cookie bound to <code class="font-mono">Tailscale | Local</code>, <code class="font-mono">https</code>, and your device browser family. The OTP token is never logged or saved to disk.
+                                Scan the QR code or copy the pairing link / OTP token to pair another browser or device. Pairing mints a 30-day <code class="font-mono">webui</code> cookie bound to <code class="font-mono">Tailscale | Local</code>, <code class="font-mono">https</code>, and that device's browser family. The OTP token is never logged or saved to disk.
                             </p>
+                            @if (!string.IsNullOrWhiteSpace(_pairingResult.PairingUrl) || !string.IsNullOrWhiteSpace(_pairingResult.OtpToken))
+                            {
+                                <div class="ts-pairing-copy-actions">
+                                    @if (!string.IsNullOrWhiteSpace(_pairingResult.PairingUrl))
+                                    {
+                                        <button type="button"
+                                                class="forge-btn forge-btn-outline ts-pairing-copy-btn"
+                                                @onclick="CopyPairingUrlAsync"
+                                                data-testid="tailscale-copy-pairing-url-btn">
+                                            📋 Copy Pairing Link
+                                        </button>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(_pairingResult.OtpToken))
+                                    {
+                                        <button type="button"
+                                                class="forge-btn forge-btn-outline ts-pairing-copy-btn"
+                                                @onclick="CopyPairingOtpAsync"
+                                                data-testid="tailscale-copy-pairing-otp-btn">
+                                            🔑 Copy OTP Token
+                                        </button>
+                                    }
+                                </div>
+                            }
                         </div>
                     }
                 </div>
@@ -170,7 +193,7 @@
                                 </div>
                             </div>
                             <span class="ts-qr-caption">
-                                Single-Use Pairing QR (2 min)
+                                Single-Use Pairing QR (@PairingOtpMinutes min)
                             </span>
                         </div>
                     }
@@ -583,21 +606,31 @@
         }
     }
 
-    private async Task CopyMagicDnsUrlAsync()
+    private Task CopyMagicDnsUrlAsync() =>
+        CopyToClipboardAsync(_snapshot?.MagicDnsUrl, "MagicDNS URL copied to clipboard.", "URL");
+
+    private Task CopyPairingUrlAsync() =>
+        CopyToClipboardAsync(_pairingResult?.PairingUrl, "Single-use pairing link copied to clipboard.", "pairing link");
+
+    private Task CopyPairingOtpAsync() =>
+        CopyToClipboardAsync(_pairingResult?.OtpToken, "Single-use OTP token copied to clipboard.", "OTP token");
+
+    private async Task CopyToClipboardAsync(string? value, string successMessage, string label)
     {
-        if (string.IsNullOrWhiteSpace(_snapshot?.MagicDnsUrl))
+        if (string.IsNullOrWhiteSpace(value))
         {
+            ToastService.Show("Clipboard Notice", $"No {label} is currently available to copy.", ToastLevel.Warning);
             return;
         }
 
         try
         {
-            await JSRuntime.InvokeVoidAsync("navigator.clipboard.writeText", _snapshot.MagicDnsUrl);
-            ToastService.Show("Copied to Clipboard", "MagicDNS URL copied to clipboard.", ToastLevel.Success);
+            await JSRuntime.InvokeVoidAsync("navigator.clipboard.writeText", value);
+            ToastService.Show("Copied to Clipboard", successMessage, ToastLevel.Success);
         }
         catch (Exception ex)
         {
-            ToastService.Show("Clipboard Notice", $"Could not copy URL: {ex.Message}", ToastLevel.Warning);
+            ToastService.Show("Clipboard Notice", $"Could not copy {label}: {ex.Message}", ToastLevel.Warning);
         }
     }
 
@@ -617,7 +650,7 @@
         }
 
         StartCountdownTimer();
-        ToastService.Show("Mobile Pairing QR Ready", "Scan within 2 minutes to authenticate your mobile browser.", ToastLevel.Success);
+        ToastService.Show("Pairing QR Ready", $"Scan or copy the link/token within {PairingOtpMinutes} minutes to authenticate another browser or device.", ToastLevel.Success);
     }
 
     private void RevokePendingPairing()
@@ -672,9 +705,12 @@
         _countdownTimer = null;
     }
 
+    private static readonly int PairingOtpMinutes = (int)AccessManagementUiService.TailscaleOtpLifetime.TotalMinutes;
+
     public void Dispose()
     {
         _disposed = true;
+        _pairingResult = null;
         StopCountdownTimer();
     }
 }

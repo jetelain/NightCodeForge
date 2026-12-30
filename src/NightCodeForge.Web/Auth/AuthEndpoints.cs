@@ -31,6 +31,7 @@ public static class AuthEndpoints
     public const int PassphraseSessionValidDays = 7;
     public const int MaxGeneratedKeyNameLength = 36;
     private const string AuthRoutePrefix = "/auth";
+    private const string UnknownValue = "unknown";
 
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -123,12 +124,18 @@ public static class AuthEndpoints
     {
         ApplyNoStoreHeaders(httpContext);
 
+        var logger = loggerFactory.CreateLogger("NightCodeForge.Web.Auth.AuthEndpoints");
+        var clientKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? UnknownValue;
+
         try
         {
             await antiforgery.ValidateRequestAsync(httpContext).ConfigureAwait(false);
         }
         catch (AntiforgeryValidationException)
         {
+            logger.LogWarning(
+                "Web UI login rejected due to invalid antiforgery token (RemoteIp={RemoteIp}).",
+                clientKey);
             return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidCsrf, returnUrl: null));
         }
 
@@ -139,16 +146,22 @@ public static class AuthEndpoints
         }
         catch (InvalidDataException)
         {
+            logger.LogWarning(
+                "Web UI login rejected due to malformed form payload (RemoteIp={RemoteIp}).",
+                clientKey);
             return Results.Redirect(BuildLoginRedirectUrl(ErrorMissingCredentials, returnUrl: null));
         }
 
         var returnUrl = SanitizeReturnUrl(form["returnUrl"].FirstOrDefault());
-        var clientKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
         if (!rateLimiter.TryAcquire(clientKey, out var retryAfter))
         {
             var retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
             httpContext.Response.Headers.RetryAfter = retryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            logger.LogWarning(
+                "Web UI login rate-limited (RemoteIp={RemoteIp}, RetryAfterSeconds={RetryAfterSeconds}).",
+                clientKey,
+                retryAfterSeconds);
             return Results.Redirect(BuildLoginRedirectUrl(ErrorRateLimited, returnUrl));
         }
 
@@ -173,8 +186,6 @@ public static class AuthEndpoints
             }
         }
 
-        var logger = loggerFactory.CreateLogger("NightCodeForge.Web.Auth.AuthEndpoints");
-
         switch (mode)
         {
             case ModeOtp:
@@ -182,6 +193,7 @@ public static class AuthEndpoints
                 if (string.IsNullOrWhiteSpace(otpToken))
                 {
                     rateLimiter.RecordFailure(clientKey);
+                    logger.LogWarning("Web UI OTP login rejected: empty token (RemoteIp={RemoteIp}).", clientKey);
                     return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidOtp, returnUrl));
                 }
 
@@ -195,23 +207,31 @@ public static class AuthEndpoints
                 }
 
                 rateLimiter.RecordSuccess(clientKey);
-                logger.LogInformation("Web UI login succeeded via pairing OTP from {Network}.", httpContext.GetApiKeyRequestContext().NetworkType);
                 return Results.Redirect(returnUrl);
             }
 
             case ModeApiKey:
             {
+                var requestContext = httpContext.GetApiKeyRequestContext();
                 if (string.IsNullOrWhiteSpace(apiKey))
                 {
                     rateLimiter.RecordFailure(clientKey);
+                    logger.LogWarning("Web UI API key login rejected: empty key (RemoteIp={RemoteIp}).", clientKey);
                     return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidKey, returnUrl));
                 }
 
-                var requestContext = httpContext.GetApiKeyRequestContext();
                 var validation = apiKeyStore.ValidateKeyDetailed(apiKey, ApiKeyScopes.WebUi, requestContext);
                 if (!validation.IsValid || validation.KeyInfo is null || validation.IsDefaultKey)
                 {
                     rateLimiter.RecordFailure(clientKey);
+                    logger.LogWarning(
+                        "Web UI API key login failed (Failure={Failure}, IsDefaultKey={IsDefaultKey}, RemoteIp={RemoteIp}, Network={NetworkType}, Protocol={Protocol}, UA={UserAgentFamily}).",
+                        validation.Failure,
+                        validation.IsDefaultKey,
+                        clientKey,
+                        requestContext.NetworkType,
+                        requestContext.Protocol ?? UnknownValue,
+                        requestContext.UserAgentFamily ?? UnknownValue);
                     return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidKey, returnUrl));
                 }
 
@@ -223,13 +243,21 @@ public static class AuthEndpoints
 
             case ModePassphrase:
             {
-                if (!passphraseService.IsConfigured() || !passphraseService.VerifyPassphrase(passphrase))
+                var requestContext = httpContext.GetApiKeyRequestContext();
+                var passphraseConfigured = passphraseService.IsConfigured();
+                if (!passphraseConfigured || !passphraseService.VerifyPassphrase(passphrase))
                 {
                     rateLimiter.RecordFailure(clientKey);
+                    logger.LogWarning(
+                        "Web UI owner passphrase login failed (Configured={Configured}, RemoteIp={RemoteIp}, Network={NetworkType}, Protocol={Protocol}, UA={UserAgentFamily}).",
+                        passphraseConfigured,
+                        clientKey,
+                        requestContext.NetworkType,
+                        requestContext.Protocol ?? UnknownValue,
+                        requestContext.UserAgentFamily ?? UnknownValue);
                     return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidPassphrase, returnUrl));
                 }
 
-                var requestContext = httpContext.GetApiKeyRequestContext();
                 var constraints = new ApiKeyConstraints(
                     AllowedNetworks: requestContext.NetworkType,
                     Protocol: requestContext.Protocol,
@@ -257,6 +285,9 @@ public static class AuthEndpoints
 
             default:
                 rateLimiter.RecordFailure(clientKey);
+                logger.LogWarning(
+                    "Web UI login rejected: missing or unrecognized credentials mode (RemoteIp={RemoteIp}).",
+                    clientKey);
                 return Results.Redirect(BuildLoginRedirectUrl(ErrorMissingCredentials, returnUrl));
         }
     }

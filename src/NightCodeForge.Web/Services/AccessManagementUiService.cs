@@ -8,6 +8,7 @@ namespace NightCodeForge.Web.Services;
 public sealed record MobilePairingQrResult(
     bool Success,
     string? OtpId,
+    string? OtpToken,
     string? PairingUrl,
     string? QrSvg,
     DateTimeOffset? ExpiresAt,
@@ -46,7 +47,7 @@ public interface IAccessManagementUiService
 public sealed class AccessManagementUiService : IAccessManagementUiService
 {
     public const string TailscaleMobileKeyPrefix = "tailscale-mobile";
-    public static readonly TimeSpan TailscaleOtpLifetime = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan TailscaleOtpLifetime = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan TailscaleSessionKeyLifetime = TimeSpan.FromDays(30);
     public const int DefaultScopedKeyDays = 30;
     public const int MaxScopedKeyDays = 365;
@@ -174,7 +175,7 @@ public sealed class AccessManagementUiService : IAccessManagementUiService
     {
         if (string.IsNullOrWhiteSpace(magicDnsUrl))
         {
-            return new MobilePairingQrResult(false, null, null, null, null, "Tailscale MagicDNS URL is not available.");
+            return new MobilePairingQrResult(false, null, null, null, null, null, "Tailscale MagicDNS URL is not available.");
         }
 
         var issued = _otpStore.Issue(new OneTimePasswordIssueOptions
@@ -197,6 +198,7 @@ public sealed class AccessManagementUiService : IAccessManagementUiService
                 null,
                 null,
                 null,
+                null,
                 issued.Error ?? $"Could not issue pairing OTP ({issued.Failure}).");
         }
 
@@ -212,6 +214,7 @@ public sealed class AccessManagementUiService : IAccessManagementUiService
         return new MobilePairingQrResult(
             true,
             issued.Issued.Id,
+            issued.Issued.Token,
             pairingUrl,
             svg,
             issued.Issued.ExpiresAt,

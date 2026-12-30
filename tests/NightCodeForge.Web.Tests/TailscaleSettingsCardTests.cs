@@ -517,9 +517,10 @@ public class TailscaleSettingsCardTests : BunitContext
             .Returns(new MobilePairingQrResult(
                 true,
                 "otp-123",
+                "abc",
                 "https://ncf.tail1234.ts.net/auth/otp?otp=abc",
                 "<svg></svg>",
-                DateTimeOffset.UtcNow.AddMinutes(2),
+                DateTimeOffset.UtcNow.AddMinutes(5),
                 null));
 
         var cut = Render<TailscaleSettingsCard>();
@@ -527,11 +528,106 @@ public class TailscaleSettingsCardTests : BunitContext
 
         Assert.NotNull(cut.Find("[data-testid='tailscale-pairing-panel']"));
         Assert.NotNull(cut.Find("[data-testid='tailscale-pairing-qr-code']"));
+        Assert.NotNull(cut.Find("[data-testid='tailscale-copy-pairing-url-btn']"));
+        Assert.NotNull(cut.Find("[data-testid='tailscale-copy-pairing-otp-btn']"));
         _accessManagementMock.Verify(a => a.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net"), Times.Once);
 
         cut.Find("[data-testid='tailscale-revoke-pairing-btn']").Click();
         Assert.Empty(cut.FindAll("[data-testid='tailscale-pairing-panel']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-copy-pairing-url-btn']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-copy-pairing-otp-btn']"));
         _accessManagementMock.Verify(a => a.RevokePairingToken("otp-123"), Times.Once);
+    }
+
+    [Fact]
+    public async Task CopyPairingLinkAndOtp_InvokeClipboardWithIssuedValues()
+    {
+        const string expectedToken = "tok-xyz-123";
+        const string expectedUrl = "https://ncf.tail1234.ts.net/auth/otp?otp=tok-xyz-123";
+
+        JSInterop.SetupVoid("navigator.clipboard.writeText", expectedUrl).SetVoidResult();
+        JSInterop.SetupVoid("navigator.clipboard.writeText", expectedToken).SetVoidResult();
+
+        _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(
+                TailscaleDaemonState.Active,
+                "tailscale 1.76.0",
+                "mybox.tail1234.ts.net",
+                "tail1234.ts.net",
+                "100.101.102.103",
+                "127.0.0.1:5270",
+                "https://ncf.tail1234.ts.net"));
+
+        _accessManagementMock.Setup(a => a.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net"))
+            .Returns(new MobilePairingQrResult(
+                true,
+                "otp-456",
+                expectedToken,
+                expectedUrl,
+                "<svg></svg>",
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                null));
+
+        var cut = Render<TailscaleSettingsCard>();
+        cut.Find("[data-testid='tailscale-generate-pairing-btn']").Click();
+
+        await cut.InvokeAsync(() => cut.Find("[data-testid='tailscale-copy-pairing-url-btn']").Click());
+        await cut.InvokeAsync(() => cut.Find("[data-testid='tailscale-copy-pairing-otp-btn']").Click());
+
+        var invocations = JSInterop.Invocations.Where(i => i.Identifier == "navigator.clipboard.writeText").ToList();
+        Assert.Equal(2, invocations.Count);
+        Assert.Equal(expectedUrl, invocations[0].Arguments[0]);
+        Assert.Equal(expectedToken, invocations[1].Arguments[0]);
+        Assert.Contains(_toastService.Toasts, t => t.Message.Contains("pairing link"));
+        Assert.Contains(_toastService.Toasts, t => t.Message.Contains("OTP token"));
+    }
+
+    [Fact]
+    public async Task CopyPairingActions_HideWhenValuesMissing_AndShowWarningToastOnClipboardError()
+    {
+        _serveServiceMock.Setup(s => s.GetStatusSnapshotAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TailscaleStatusSnapshot(
+                TailscaleDaemonState.Active,
+                "tailscale 1.76.0",
+                "mybox.tail1234.ts.net",
+                "tail1234.ts.net",
+                "100.101.102.103",
+                "127.0.0.1:5270",
+                "https://ncf.tail1234.ts.net"));
+
+        _accessManagementMock.Setup(a => a.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net"))
+            .Returns(new MobilePairingQrResult(
+                true,
+                "otp-empty",
+                null,
+                null,
+                "<svg></svg>",
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                null));
+
+        var cut = Render<TailscaleSettingsCard>();
+        cut.Find("[data-testid='tailscale-generate-pairing-btn']").Click();
+
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-copy-pairing-url-btn']"));
+        Assert.Empty(cut.FindAll("[data-testid='tailscale-copy-pairing-otp-btn']"));
+
+        JSInterop.SetupVoid("navigator.clipboard.writeText", "https://ncf.tail1234.ts.net/auth/otp?otp=fail")
+            .SetException(new Microsoft.JSInterop.JSException("Clipboard denied"));
+
+        _accessManagementMock.Setup(a => a.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net"))
+            .Returns(new MobilePairingQrResult(
+                true,
+                "otp-fail",
+                "fail",
+                "https://ncf.tail1234.ts.net/auth/otp?otp=fail",
+                "<svg></svg>",
+                DateTimeOffset.UtcNow.AddMinutes(5),
+                null));
+
+        cut.Find("[data-testid='tailscale-generate-pairing-btn']").Click();
+        await cut.InvokeAsync(() => cut.Find("[data-testid='tailscale-copy-pairing-url-btn']").Click());
+
+        Assert.Contains(_toastService.Toasts, t => t.Level == ToastLevel.Warning && t.Message.Contains("Clipboard denied"));
     }
 
     [Fact]

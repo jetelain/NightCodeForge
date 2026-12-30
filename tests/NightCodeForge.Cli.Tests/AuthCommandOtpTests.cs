@@ -75,7 +75,7 @@ public sealed class AuthCommandOtpTests : IDisposable
             .ReturnsAsync(new CompanionOtpIssueResponse(
                 "id-1",
                 "tok-1",
-                DateTimeOffset.UtcNow.AddMinutes(2),
+                DateTimeOffset.UtcNow.AddMinutes(5),
                 "/auth/otp?otp=tok-1&returnUrl=%2Fsettings"));
 
         var launcher = new Mock<IBrowserLauncher>();

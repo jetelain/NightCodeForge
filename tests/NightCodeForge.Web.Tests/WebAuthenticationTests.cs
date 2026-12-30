@@ -648,7 +648,10 @@ public sealed class WebAuthenticationTests : IDisposable
 
         var pairing = uiService.IssueTailscaleMobilePairingQr("https://ncf.tail1234.ts.net");
         Assert.True(pairing.Success);
-        Assert.Contains("https://ncf.tail1234.ts.net/auth/otp?otp=", pairing.PairingUrl);
+        Assert.False(string.IsNullOrWhiteSpace(pairing.OtpToken));
+        Assert.Equal(
+            $"https://ncf.tail1234.ts.net/auth/otp?otp={Uri.EscapeDataString(pairing.OtpToken!)}",
+            pairing.PairingUrl);
         Assert.Contains("<svg", pairing.QrSvg);
         Assert.Single(uiService.GetPendingPairingTokens());
 
@@ -657,6 +660,113 @@ public sealed class WebAuthenticationTests : IDisposable
 
         Assert.True(await uiService.RevokeUserKeyAsync("cli-reader"));
         Assert.Empty(uiService.GetActiveUserKeys());
+    }
+
+    [Fact]
+    public void PairingOtpLifetimes_DefaultToFiveMinutes()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(5), CompanionEndpoints.CompanionOtpValidFor);
+        Assert.Equal(TimeSpan.FromMinutes(5), AccessManagementUiService.TailscaleOtpLifetime);
+    }
+
+    [Theory]
+    [InlineData(OneTimePasswordRedeemFailure.Expired, "OTP token has expired")]
+    [InlineData(OneTimePasswordRedeemFailure.NotFound, "OTP token was not found")]
+    [InlineData(OneTimePasswordRedeemFailure.ConstraintMismatch, "request context does not satisfy OTP constraints")]
+    public async Task LoggingLocalApiWebUiSessionService_LogsFailureContextWithoutExposingRawToken(
+        OneTimePasswordRedeemFailure failure,
+        string errorMessage)
+    {
+        const string secretToken = "super-secret-otp-token-value-123456";
+        var inner = new Mock<ILocalApiWebUiSessionService>();
+        inner.Setup(s => s.ExchangeOtpForCookieAsync(
+                It.IsAny<HttpContext>(),
+                secretToken,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OneTimePasswordRedeemResult(false, null, errorMessage, failure));
+
+        var logger = new RecordingLogger<LoggingLocalApiWebUiSessionService>();
+        var decorator = new LoggingLocalApiWebUiSessionService(inner.Object, logger);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Path = AuthEndpoints.OtpExchangePath;
+        httpContext.Request.Scheme = "https";
+        httpContext.Request.Headers.UserAgent = "Mozilla/5.0 Firefox/135.0";
+        httpContext.Connection.RemoteIpAddress = IPAddress.Parse("100.64.0.42");
+
+        var result = await decorator.ExchangeOtpForCookieAsync(httpContext, secretToken);
+
+        Assert.False(result.Success);
+        Assert.Equal(failure, result.Failure);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(failure.ToString(), entry.Message);
+        Assert.Contains(errorMessage, entry.Message);
+        Assert.Contains("Tailscale", entry.Message);
+        Assert.Contains("https", entry.Message);
+        Assert.Contains("firefox", entry.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(secretToken, entry.Message);
+    }
+
+    [Fact]
+    public async Task LoggingLocalApiWebUiSessionService_LogsSuccessRenewalAndSignOut_AndDiWrapsLastDescriptor()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = _tempRoot });
+        builder.Logging.ClearProviders();
+        builder.Services.AddNightCodeForgeWebAuth(_tempRoot, isShowcaseMode: false, bootstrapLogger: null);
+        await using var app = builder.Build();
+        Assert.IsType<LoggingLocalApiWebUiSessionService>(app.Services.GetRequiredService<ILocalApiWebUiSessionService>());
+
+        const string secretToken = "super-secret-otp-token-success-999";
+        const string secretKey = "super-secret-api-key-value-999";
+        var now = DateTimeOffset.UtcNow;
+        var created = new ApiKeyCreated("tailscale-mobile-test", secretKey, now, now.AddDays(30), [ApiKeyScopes.WebUi], ApiKeyConstraints.None);
+
+        var inner = new Mock<ILocalApiWebUiSessionService>();
+        inner.Setup(s => s.ExchangeOtpForCookieAsync(It.IsAny<HttpContext>(), secretToken, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OneTimePasswordRedeemResult(true, created, null, OneTimePasswordRedeemFailure.None));
+        inner.Setup(s => s.RenewCookieKeyAsync(It.IsAny<HttpContext>(), false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiKeyReplaceResult(ApiKeyReplaceStatus.PersistError, null, "disk full"));
+        inner.Setup(s => s.SignOutAsync(It.IsAny<HttpContext>(), true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var logger = new RecordingLogger<LoggingLocalApiWebUiSessionService>();
+        var decorator = new LoggingLocalApiWebUiSessionService(inner.Object, logger);
+
+        var httpContext = new DefaultHttpContext();
+        httpContext.Request.Path = AuthEndpoints.OtpExchangePath;
+        httpContext.Request.Scheme = "https";
+        httpContext.Request.Headers.UserAgent = "Mozilla/5.0 Firefox/135.0";
+        httpContext.Connection.RemoteIpAddress = IPAddress.Parse("100.64.0.42");
+
+        Assert.True((await decorator.ExchangeOtpForCookieAsync(httpContext, secretToken)).Success);
+        Assert.Equal(ApiKeyReplaceStatus.PersistError, (await decorator.RenewCookieKeyAsync(httpContext)).Status);
+        Assert.True(await decorator.SignOutAsync(httpContext, revokeKey: true));
+
+        Assert.Equal(3, logger.Entries.Count);
+        Assert.Equal(LogLevel.Information, logger.Entries[0].Level);
+        Assert.Contains("tailscale-mobile-test", logger.Entries[0].Message);
+        Assert.Contains("100.64.0.42", logger.Entries[0].Message);
+        Assert.Equal(LogLevel.Warning, logger.Entries[1].Level);
+        Assert.Contains("PersistError", logger.Entries[1].Message);
+        Assert.Contains("disk full", logger.Entries[1].Message);
+        Assert.Equal(LogLevel.Information, logger.Entries[2].Level);
+        Assert.Contains("KeyRevoked=True", logger.Entries[2].Message);
+
+        foreach (var entry in logger.Entries)
+        {
+            Assert.DoesNotContain(secretToken, entry.Message);
+            Assert.DoesNotContain(secretKey, entry.Message);
+        }
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
     }
 
     [Fact]

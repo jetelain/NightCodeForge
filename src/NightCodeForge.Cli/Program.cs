@@ -1184,7 +1184,7 @@ COMMANDS:
   handoff <subcommand> [options]   Sovereign Desktop <-> Laptop handoff (status/export/import/bindings/reclaim)
   server <subcommand> [options]    Control local NightCodeForge host (status/start/stop/restart/logs)
   web [page] [options]             Open NightCodeForge Web UI (aliases: ui, open)
-  auth otp [options]               Mint a 2-minute single-use browser pairing OTP URL
+  auth otp [options]               Mint a 5-minute single-use browser pairing OTP URL
   installer [options] [-- args]    Launch the NightCodeForge Installer GUI or forward CLI args
   upgrade [options]                Run an in-place upgrade via NightCodeForge Installer
   --version, -v                    Display version information
@@ -1327,7 +1327,7 @@ OPTIONS:
   --networks <list>                Comma-separated allowed networks: local,lan,tailscale (default: local)
   --hours <N>                      Session key lifetime in hours (1-720, default: 168)
   --no-start                       Fail instead of auto-starting when the server is unhealthy
-  --no-open, --print-url           Print the 2-minute pairing URL without opening a browser
+  --no-open, --print-url           Print the 5-minute pairing URL without opening a browser
   --timeout <sec>                  Auto-start readiness timeout in seconds (default: 30)
   --help, -h                       Display this help message
 ");
