@@ -72,6 +72,11 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
             RecordVideoDir = videoDir
         });
 
+        if (_webServerProcess != null)
+        {
+            await PlaywrightWebHostFixture.AuthenticateContextAsync(_context, _baseUrl, _tempContentRoot);
+        }
+
         _page = await _context.NewPageAsync();
         _page.SetDefaultTimeout(60000); // 60s default timeout
     }
@@ -161,10 +166,21 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
         // =============================================================
         await _page.ClickAsync("a[href$='ideation']");
         await _page.WaitForSelectorAsync("textarea.chat-textarea", new PageWaitForSelectorOptions { Timeout = 15000 });
+        await _page.WaitForSelectorAsync("select.session-select", new PageWaitForSelectorOptions { Timeout = 15000 });
+
+        // Dismiss any active workspace-provisioning toast so it cannot intercept clicks on button.send-btn
+        var existingToastClose = _page.Locator(".toast-host .toast-close-btn");
+        while (await existingToastClose.CountAsync() > 0 && await existingToastClose.First.IsVisibleAsync())
+        {
+            await existingToastClose.First.ClickAsync();
+            await _page.WaitForTimeoutAsync(150);
+        }
 
         const string prompt = "Add a Multiply(int a, int b) method to Calculator with full XML documentation and corresponding unit tests in CalculatorTests.cs.";
         await _page.FillAsync("textarea.chat-textarea", prompt);
-        await _page.ClickAsync("button.send-btn");
+        var initialSendBtn = _page.Locator("button.send-btn");
+        await Assertions.Expect(initialSendBtn).ToBeEnabledAsync(new LocatorAssertionsToBeEnabledOptions { Timeout = 10000 });
+        await initialSendBtn.ClickAsync();
 
         // Wait up to 15 minutes (matching OllamaHttpConstants.DefaultTimeout) for proposal card to appear in right panel,
         // answering any interactive 'ask' clarification questions surfaced by the Ideation agent along the way.
@@ -413,7 +429,7 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         try
         {
-            var res = await http.GetAsync(_baseUrl);
+            var res = await http.GetAsync($"{_baseUrl}/api/handoff/health");
             if (res.IsSuccessStatusCode)
             {
                 return; // Already running
@@ -469,7 +485,7 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
             await Task.Delay(500);
             try
             {
-                var check = await http.GetAsync(_baseUrl);
+                var check = await http.GetAsync($"{_baseUrl}/api/handoff/health");
                 if (check.IsSuccessStatusCode)
                 {
                     await VerifySeededGlobalAgentProfilesAsync(e2eLlm);

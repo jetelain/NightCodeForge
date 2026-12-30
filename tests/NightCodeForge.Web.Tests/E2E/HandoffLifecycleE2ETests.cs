@@ -106,67 +106,70 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
         await desktop.StartAsync();
         await laptop.StartAsync();
 
-        await using var context = await _browser.NewContextAsync(new BrowserNewContextOptions
-        {
-            ViewportSize = new ViewportSize { Width = 1440, Height = 900 }
-        });
-        var page = await context.NewPageAsync();
-        page.SetDefaultTimeout(30000);
+        // Use separate browser contexts per host because cookies on 127.0.0.1 are not scoped by port.
+        await using var desktopContext = await CreateAuthenticatedContextAsync(desktop);
+        await using var laptopContext = await CreateAuthenticatedContextAsync(laptop);
+        var desktopPage = await desktopContext.NewPageAsync();
+        desktopPage.SetDefaultTimeout(30000);
+        var laptopPage = await laptopContext.NewPageAsync();
+        laptopPage.SetDefaultTimeout(30000);
 
-        var browserErrors = AttachBrowserErrorListeners(page);
+        var desktopErrors = AttachBrowserErrorListeners(desktopPage);
+        var laptopErrors = AttachBrowserErrorListeners(laptopPage);
 
         // 1. Export bundle from Desktop via /handoff UI
-        await page.GotoAsync($"{desktop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await page.WaitForSelectorAsync("#export-readiness-gate-card");
+        await desktopPage.GotoAsync($"{desktop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await desktopPage.WaitForSelectorAsync("#export-readiness-gate-card");
 
-        await PauseAndEnsureExportReadyAsync(page, browserErrors);
-        await page.ClickAsync("#export-execute-btn");
+        await PauseAndEnsureExportReadyAsync(desktopPage, desktopErrors);
+        await desktopPage.ClickAsync("#export-execute-btn");
 
-        await page.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
+        await desktopPage.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
         var bundlePath = FindLatestBundlePath(desktop.ContentRootPath);
         Assert.True(File.Exists(bundlePath), $"Expected exported bundle file at {bundlePath}");
 
         // 2. Navigate to fresh Laptop -> wait for Blazor circuit, verify Empty State Hero secondary CTA navigates to /handoff?tab=import
-        await page.GotoAsync(laptop.BaseUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await page.WaitForSelectorAsync(".forge-layout");
-        await page.WaitForTimeoutAsync(1200);
-        var emptyHeroImportBtn = page.Locator("#empty-hero-import-handoff-btn");
+        await laptopPage.GotoAsync(laptop.BaseUrl, new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await laptopPage.WaitForSelectorAsync(".forge-layout");
+        await laptopPage.WaitForTimeoutAsync(1200);
+        var emptyHeroImportBtn = laptopPage.Locator("#empty-hero-import-handoff-btn");
         await Assertions.Expect(emptyHeroImportBtn).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
         await Assertions.Expect(emptyHeroImportBtn).ToContainTextAsync("Import Handoff Bundle");
         await emptyHeroImportBtn.ClickAsync();
 
-        await Assertions.Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex(@"/handoff\?tab=import"), new PageAssertionsToHaveURLOptions { Timeout = 15000 });
-        await WaitForImportTabReadyAsync(page);
+        await Assertions.Expect(laptopPage).ToHaveURLAsync(new System.Text.RegularExpressions.Regex(@"/handoff\?tab=import"), new PageAssertionsToHaveURLOptions { Timeout = 15000 });
+        await WaitForImportTabReadyAsync(laptopPage);
 
         // 3. Inspect bundle and verify Fresh / Empty classification + Schema Compatible badge
-        await InspectBundleViaUiAsync(page, bundlePath);
+        await InspectBundleViaUiAsync(laptopPage, bundlePath);
 
-        await Assertions.Expect(page.Locator("#import-classification-banner")).ToContainTextAsync("Fresh / Empty Instance", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
-        await Assertions.Expect(page.Locator("#import-schema-badge")).ToContainTextAsync("Schema Compatible");
+        await Assertions.Expect(laptopPage.Locator("#import-classification-banner")).ToContainTextAsync("Fresh / Empty Instance", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
+        await Assertions.Expect(laptopPage.Locator("#import-schema-badge")).ToContainTextAsync("Schema Compatible");
 
         // 4. Bulk Auto-Bind against laptop-repos-fresh and trigger supervised import-swap (exit code 75)
         var initialLaptopBootId = (await laptop.GetHealthAsync()).BootId;
 
-        await AutoBindViaUiAsync(page, laptopReposRoot);
+        await AutoBindViaUiAsync(laptopPage, laptopReposRoot);
 
-        var executeImportBtn = page.Locator("#import-execute-btn");
+        var executeImportBtn = laptopPage.Locator("#import-execute-btn");
         await Assertions.Expect(executeImportBtn).ToBeEnabledAsync(new LocatorAssertionsToBeEnabledOptions { Timeout = 10000 });
         await executeImportBtn.ClickAsync();
 
         // 5. Wait for Launcher-supervised exit code 75 + reboot with new BootId + page navigation to /
-        var postSwapHealth = await laptop.WaitForRestartWithNewBootIdAsync(initialLaptopBootId, TimeSpan.FromSeconds(45), page);
+        var postSwapHealth = await laptop.WaitForRestartWithNewBootIdAsync(initialLaptopBootId, TimeSpan.FromSeconds(45), laptopPage);
         Assert.Contains(HandoffConstants.ExitCodeRestartRequested, laptop.ObservedExitCodes);
         Assert.Equal("Active", postSwapHealth.OwnershipState);
 
-        await Assertions.Expect(page.Locator("#post-import-readiness-panel")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 30000 });
-        await Assertions.Expect(page.Locator("#nav-btn-resume-operations")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
-        await Assertions.Expect(page.Locator("#nav-btn-resume-operations")).ToBeEnabledAsync();
+        await Assertions.Expect(laptopPage.Locator("#post-import-readiness-panel")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 30000 });
+        await Assertions.Expect(laptopPage.Locator("#nav-btn-resume-operations")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
+        await Assertions.Expect(laptopPage.Locator("#nav-btn-resume-operations")).ToBeEnabledAsync();
 
         var importedWorkspaceCount = await laptop.QueryDatabaseAsync(db => db.Workspaces.CountAsync());
         var importedTaskTitles = await laptop.QueryDatabaseAsync(db => db.Tasks.Select(t => t.Title).ToListAsync());
         Assert.Equal(1, importedWorkspaceCount);
         Assert.Contains("Initial Fresh Handoff Task", importedTaskTitles);
-        AssertNoUnexpectedBrowserErrors(browserErrors);
+        AssertNoUnexpectedBrowserErrors(desktopErrors);
+        AssertNoUnexpectedBrowserErrors(laptopErrors);
     }
 
     [Fact]
@@ -212,25 +215,27 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
         await desktop.StartAsync();
         await laptop.StartAsync();
 
-        await using var context = await _browser.NewContextAsync(new BrowserNewContextOptions
-        {
-            ViewportSize = new ViewportSize { Width = 1440, Height = 900 }
-        });
-        var page = await context.NewPageAsync();
-        page.SetDefaultTimeout(30000);
+        // Use separate browser contexts per host because cookies on 127.0.0.1 are not scoped by port.
+        await using var desktopContext = await CreateAuthenticatedContextAsync(desktop);
+        await using var laptopContext = await CreateAuthenticatedContextAsync(laptop);
+        var desktopPage = await desktopContext.NewPageAsync();
+        desktopPage.SetDefaultTimeout(30000);
+        var laptopPage = await laptopContext.NewPageAsync();
+        laptopPage.SetDefaultTimeout(30000);
 
-        var browserErrors = AttachBrowserErrorListeners(page);
+        var desktopErrors = AttachBrowserErrorListeners(desktopPage);
+        var laptopErrors = AttachBrowserErrorListeners(laptopPage);
 
         // 1. Desktop pauses, exports handoff bundle, and transitions to Standby
-        await page.GotoAsync($"{desktop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await page.WaitForSelectorAsync("#export-readiness-gate-card");
+        await desktopPage.GotoAsync($"{desktop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await desktopPage.WaitForSelectorAsync("#export-readiness-gate-card");
 
-        await PauseAndEnsureExportReadyAsync(page, browserErrors);
-        await page.ClickAsync("#export-execute-btn");
+        await PauseAndEnsureExportReadyAsync(desktopPage, desktopErrors);
+        await desktopPage.ClickAsync("#export-execute-btn");
 
-        await page.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
-        await Assertions.Expect(page.Locator("#global-standby-banner")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
-        var desktopResumeBtn = page.Locator("#nav-btn-resume-operations");
+        await desktopPage.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
+        await Assertions.Expect(desktopPage.Locator("#global-standby-banner")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
+        var desktopResumeBtn = desktopPage.Locator("#nav-btn-resume-operations");
         await Assertions.Expect(desktopResumeBtn).ToBeDisabledAsync();
         await Assertions.Expect(desktopResumeBtn).ToContainTextAsync("Standby");
 
@@ -238,20 +243,20 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
 
         // 2. Laptop imports Desktop's bundle and restarts under supervisor (exit code 75)
         var laptopBootBeforeImport = (await laptop.GetHealthAsync()).BootId;
-        await page.GotoAsync($"{laptop.BaseUrl}/handoff?tab=import", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await WaitForImportTabReadyAsync(page);
+        await laptopPage.GotoAsync($"{laptop.BaseUrl}/handoff?tab=import", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await WaitForImportTabReadyAsync(laptopPage);
 
-        await InspectBundleViaUiAsync(page, forwardBundlePath);
-        await Assertions.Expect(page.Locator("#import-classification-banner")).ToContainTextAsync("Fresh / Empty Instance", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
+        await InspectBundleViaUiAsync(laptopPage, forwardBundlePath);
+        await Assertions.Expect(laptopPage.Locator("#import-classification-banner")).ToContainTextAsync("Fresh / Empty Instance", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
 
-        await AutoBindViaUiAsync(page, laptopReposRoot);
+        await AutoBindViaUiAsync(laptopPage, laptopReposRoot);
 
-        await Assertions.Expect(page.Locator("#import-execute-btn")).ToBeEnabledAsync();
-        await page.ClickAsync("#import-execute-btn");
+        await Assertions.Expect(laptopPage.Locator("#import-execute-btn")).ToBeEnabledAsync();
+        await laptopPage.ClickAsync("#import-execute-btn");
 
-        await laptop.WaitForRestartWithNewBootIdAsync(laptopBootBeforeImport, TimeSpan.FromSeconds(45), page);
+        await laptop.WaitForRestartWithNewBootIdAsync(laptopBootBeforeImport, TimeSpan.FromSeconds(45), laptopPage);
         Assert.Contains(HandoffConstants.ExitCodeRestartRequested, laptop.ObservedExitCodes);
-        await Assertions.Expect(page.Locator("#post-import-readiness-panel")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 30000 });
+        await Assertions.Expect(laptopPage.Locator("#post-import-readiness-panel")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 30000 });
 
         // 3. Simulate work done on Laptop by seeding a new task, then export return bundle from Laptop -> Laptop enters Standby
         await laptop.SeedDatabaseAsync(async db =>
@@ -268,53 +273,64 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
             });
         });
 
-        await page.GotoAsync($"{laptop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await page.WaitForSelectorAsync("#export-readiness-gate-card");
-        await PauseAndEnsureExportReadyAsync(page, browserErrors);
-        await page.ClickAsync("#export-execute-btn");
+        await laptopPage.GotoAsync($"{laptop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await laptopPage.WaitForSelectorAsync("#export-readiness-gate-card");
+        await PauseAndEnsureExportReadyAsync(laptopPage, laptopErrors);
+        await laptopPage.ClickAsync("#export-execute-btn");
 
-        await page.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
-        await Assertions.Expect(page.Locator("#global-standby-banner")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
+        await laptopPage.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
+        await Assertions.Expect(laptopPage.Locator("#global-standby-banner")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
         var returnBundlePath = FindLatestBundlePath(laptop.ContentRootPath);
 
         // 4. Desktop imports return bundle -> recognizes Standby Return Handoff -> restarts (exit 75) -> Active with both tasks
         var desktopBootBeforeReturn = (await desktop.GetHealthAsync()).BootId;
-        await page.GotoAsync($"{desktop.BaseUrl}/handoff?tab=import", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await WaitForImportTabReadyAsync(page);
+        await desktopPage.GotoAsync($"{desktop.BaseUrl}/handoff?tab=import", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
+        await WaitForImportTabReadyAsync(desktopPage);
 
-        await InspectBundleViaUiAsync(page, returnBundlePath);
+        await InspectBundleViaUiAsync(desktopPage, returnBundlePath);
 
-        await Assertions.Expect(page.Locator("#import-classification-banner")).ToContainTextAsync("Standby Return Handoff", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
+        await Assertions.Expect(desktopPage.Locator("#import-classification-banner")).ToContainTextAsync("Standby Return Handoff", new LocatorAssertionsToContainTextOptions { Timeout = 15000 });
 
-        var desktopImportBtn = page.Locator("#import-execute-btn");
+        var desktopImportBtn = desktopPage.Locator("#import-execute-btn");
         if (!await desktopImportBtn.IsEnabledAsync())
         {
-            await AutoBindViaUiAsync(page, desktopReposRoot);
+            await AutoBindViaUiAsync(desktopPage, desktopReposRoot);
         }
 
         await Assertions.Expect(desktopImportBtn).ToBeEnabledAsync(new LocatorAssertionsToBeEnabledOptions { Timeout = 10000 });
 
-        var allowDirtyCheckbox = page.Locator("#import-allow-dirty-target-checkbox");
+        var allowDirtyCheckbox = desktopPage.Locator("#import-allow-dirty-target-checkbox");
         if (await allowDirtyCheckbox.CountAsync() > 0 && await allowDirtyCheckbox.First.IsVisibleAsync())
         {
             await allowDirtyCheckbox.First.CheckAsync();
             await Assertions.Expect(allowDirtyCheckbox.First).ToBeCheckedAsync();
-            await page.WaitForTimeoutAsync(200);
+            await desktopPage.WaitForTimeoutAsync(200);
         }
 
         await desktopImportBtn.ClickAsync();
 
-        var desktopPostReturnHealth = await desktop.WaitForRestartWithNewBootIdAsync(desktopBootBeforeReturn, TimeSpan.FromSeconds(45), page);
+        var desktopPostReturnHealth = await desktop.WaitForRestartWithNewBootIdAsync(desktopBootBeforeReturn, TimeSpan.FromSeconds(45), desktopPage);
         Assert.Contains(HandoffConstants.ExitCodeRestartRequested, desktop.ObservedExitCodes);
         Assert.Equal("Active", desktopPostReturnHealth.OwnershipState);
 
-        await Assertions.Expect(page.Locator("#post-import-readiness-panel")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 30000 });
-        Assert.Empty(await page.Locator("#global-standby-banner").AllAsync());
+        await Assertions.Expect(desktopPage.Locator("#post-import-readiness-panel")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 30000 });
+        Assert.Empty(await desktopPage.Locator("#global-standby-banner").AllAsync());
 
         var desktopTaskTitles = await desktop.QueryDatabaseAsync(db => db.Tasks.Select(t => t.Title).ToListAsync());
         Assert.Contains("Desktop Seed Task", desktopTaskTitles);
         Assert.Contains("Laptop Added Task", desktopTaskTitles);
-        AssertNoUnexpectedBrowserErrors(browserErrors);
+        AssertNoUnexpectedBrowserErrors(desktopErrors);
+        AssertNoUnexpectedBrowserErrors(laptopErrors);
+    }
+
+    private async Task<IBrowserContext> CreateAuthenticatedContextAsync(SupervisedWebInstance instance)
+    {
+        var context = await _browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ViewportSize = new ViewportSize { Width = 1440, Height = 900 }
+        });
+        await PlaywrightWebHostFixture.AuthenticateContextAsync(context, instance.BaseUrl, instance.ContentRootPath);
+        return context;
     }
 
     private static List<string> AttachBrowserErrorListeners(IPage page)

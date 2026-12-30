@@ -1385,7 +1385,17 @@
         }
         else if (WorkspaceState.ActiveWorkspace != null)
         {
-            _userInput = Session.GetDraftText(WorkspaceState.ActiveWorkspace.Id, Session.ActiveConversationId);
+            if (string.IsNullOrEmpty(_userInput))
+            {
+                _userInput = Session.GetDraftText(WorkspaceState.ActiveWorkspace.Id, Session.ActiveConversationId);
+            }
+            else
+            {
+                Session.SetDraftText(WorkspaceState.ActiveWorkspace.Id, Session.ActiveConversationId, _userInput);
+                _hydratedDraftKey = IdeationSessionManagementHelper.BuildDraftStorageKey(
+                    WorkspaceState.ActiveWorkspace.Id,
+                    Session.ActiveConversationId);
+            }
         }
     }
 

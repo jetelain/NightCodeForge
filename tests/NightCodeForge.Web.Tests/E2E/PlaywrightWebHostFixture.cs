@@ -54,21 +54,41 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
     /// Reads the running test host's <c>config/default-key.dat</c> and mints a single-use pairing OTP
     /// via <c>POST /api/companion/auth/otp</c>, returning the <c>/auth/otp?otp=...</c> exchange path.
     /// </summary>
-    public async Task<string> MintPairingExchangePathAsync(
+    public Task<string> MintPairingExchangePathAsync(
+        string returnUrl = "/",
+        string[]? allowedNetworks = null,
+        Dictionary<string, string>? extraHeaders = null) =>
+        MintPairingExchangePathAsync(BaseUrl, _tempContentRoot, returnUrl, allowedNetworks, extraHeaders);
+
+    /// <summary>
+    /// Authenticates a Playwright browser context via the single-use OTP exchange endpoint.
+    /// </summary>
+    public Task AuthenticateContextAsync(
+        IBrowserContext context,
+        string returnUrl = "/",
+        string[]? allowedNetworks = null) =>
+        AuthenticateContextAsync(context, BaseUrl, _tempContentRoot, returnUrl, allowedNetworks);
+
+    internal static async Task<string> MintPairingExchangePathAsync(
+        string baseUrl,
+        string contentRootPath,
         string returnUrl = "/",
         string[]? allowedNetworks = null,
         Dictionary<string, string>? extraHeaders = null)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
+        ArgumentException.ThrowIfNullOrWhiteSpace(contentRootPath);
+
         var reader = DefaultKeyReader.CreateForApp(
             appDirectoryName: "NightCodeForge",
             unixDotDirectoryName: "nightcodeforge",
             homeEnvironmentVariable: "NIGHTCODEFORGE_HOME",
-            configDirectory: _tempContentRoot);
+            configDirectory: contentRootPath);
 
         var defaultKey = reader.ReadDefaultKey()
-            ?? throw new InvalidOperationException($"Could not read default-key.dat under '{_tempContentRoot}'.");
+            ?? throw new InvalidOperationException($"Could not read default-key.dat under '{contentRootPath}'.");
 
-        using var http = new HttpClient { BaseAddress = new Uri(BaseUrl) };
+        using var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/companion/auth/otp")
         {
             Content = JsonContent.Create(new
@@ -95,21 +115,20 @@ public class PlaywrightWebHostFixture : IAsyncLifetime
             ?? throw new InvalidOperationException("OTP response did not include exchangePath.");
     }
 
-    /// <summary>
-    /// Authenticates a Playwright browser context via the single-use OTP exchange endpoint.
-    /// </summary>
-    public async Task AuthenticateContextAsync(
+    internal static async Task AuthenticateContextAsync(
         IBrowserContext context,
+        string baseUrl,
+        string contentRootPath,
         string returnUrl = "/",
         string[]? allowedNetworks = null)
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var exchangePath = await MintPairingExchangePathAsync(returnUrl, allowedNetworks);
+        var exchangePath = await MintPairingExchangePathAsync(baseUrl, contentRootPath, returnUrl, allowedNetworks);
         var page = await context.NewPageAsync();
         try
         {
-            var response = await page.GotoAsync($"{BaseUrl}{exchangePath}");
+            var response = await page.GotoAsync($"{baseUrl}{exchangePath}");
             Assert.NotNull(response);
             Assert.True(response!.Ok, $"OTP exchange failed with status {response.Status} at {page.Url}");
             Assert.False(
