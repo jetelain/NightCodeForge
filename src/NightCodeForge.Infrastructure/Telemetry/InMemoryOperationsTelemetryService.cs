@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Infrastructure.Telemetry;
@@ -19,12 +20,16 @@ public class InMemoryOperationsTelemetryService : IOperationsTelemetryService
     private readonly ILogger _logger;
     private readonly int _maxLlmCalls;
     private readonly int _maxShellCommands;
+    private readonly int _maxEgressBlockedEvents;
 
     private readonly object _llmLock = new();
     private readonly List<LlmCallRecord> _llmCalls = new();
 
     private readonly object _shellLock = new();
     private readonly List<ShellCommandRecord> _shellCommands = new();
+
+    private readonly object _egressLock = new();
+    private readonly List<EgressBlockedEvent> _egressBlockedEvents = new();
 
     private readonly object _taskLock = new();
     private readonly Dictionary<int, ActiveTaskSummary> _activeTasks = new();
@@ -39,10 +44,11 @@ public class InMemoryOperationsTelemetryService : IOperationsTelemetryService
     public event Action<IReadOnlyList<ActiveTaskSummary>>? OnActiveTasksChanged;
     public event Action<int, int>? OnPendingCountsChanged;
     public event Action<ModelPreloadTelemetryRecord?>? OnModelPreloadChanged;
+    public event Action<EgressBlockedEvent>? OnEgressBlocked;
 
     [ActivatorUtilitiesConstructor]
     public InMemoryOperationsTelemetryService(ILogger<InMemoryOperationsTelemetryService> logger)
-        : this(logger, DefaultCapacity, DefaultCapacity)
+        : this(logger, DefaultCapacity, DefaultCapacity, ContainerEgressConstants.DefaultBlockedEventCapacity)
     {
     }
 
@@ -50,10 +56,20 @@ public class InMemoryOperationsTelemetryService : IOperationsTelemetryService
         ILogger logger,
         int maxLlmCalls,
         int maxShellCommands)
+        : this(logger, maxLlmCalls, maxShellCommands, ContainerEgressConstants.DefaultBlockedEventCapacity)
+    {
+    }
+
+    public InMemoryOperationsTelemetryService(
+        ILogger logger,
+        int maxLlmCalls,
+        int maxShellCommands,
+        int maxEgressBlockedEvents)
     {
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _maxLlmCalls = maxLlmCalls > 0 ? maxLlmCalls : DefaultCapacity;
         _maxShellCommands = maxShellCommands > 0 ? maxShellCommands : DefaultCapacity;
+        _maxEgressBlockedEvents = maxEgressBlockedEvents > 0 ? maxEgressBlockedEvents : ContainerEgressConstants.DefaultBlockedEventCapacity;
     }
 
     protected ILogger TelemetryLogger => _logger;
@@ -386,6 +402,43 @@ public class InMemoryOperationsTelemetryService : IOperationsTelemetryService
         }
     }
 
+    public void RecordEgressBlocked(EgressBlockedEvent blockedEvent)
+    {
+        ArgumentNullException.ThrowIfNull(blockedEvent);
+
+        _logger.LogWarning(
+            "Container egress blocked (TaskId={TaskId}, WorkspaceId={WorkspaceId}, Sidecar={Sidecar}): {Message}",
+            blockedEvent.TaskId,
+            blockedEvent.WorkspaceId,
+            blockedEvent.SidecarContainerName,
+            blockedEvent.Message);
+
+        lock (_egressLock)
+        {
+            _egressBlockedEvents.Insert(0, blockedEvent);
+            while (_egressBlockedEvents.Count > _maxEgressBlockedEvents)
+            {
+                _egressBlockedEvents.RemoveAt(_egressBlockedEvents.Count - 1);
+            }
+        }
+
+        OnEgressBlocked?.Invoke(blockedEvent);
+        NotifyEgressBlocked(blockedEvent);
+    }
+
+    public IReadOnlyList<EgressBlockedEvent> GetRecentEgressBlockedEvents(int count = 25)
+    {
+        if (count <= 0)
+        {
+            return [];
+        }
+
+        lock (_egressLock)
+        {
+            return _egressBlockedEvents.Take(count).ToList();
+        }
+    }
+
     public void RecordPendingCounts(int pendingQuestionCount, int pendingReviewCount)
     {
         OnPendingCountsChanged?.Invoke(pendingQuestionCount, pendingReviewCount);
@@ -490,6 +543,7 @@ public class InMemoryOperationsTelemetryService : IOperationsTelemetryService
     protected virtual void NotifyPendingCounts(int pendingQuestionCount, int pendingReviewCount) { }
     protected virtual void NotifyActiveTaskRecorded(ActiveTaskSummary summary) { }
     protected virtual void NotifyActiveTaskCleared(ActiveTaskSummary? remaining) { }
+    protected virtual void NotifyEgressBlocked(EgressBlockedEvent blockedEvent) { }
 
     private static string AppendPreview(string? existing, string chunk, int maxLength)
     {

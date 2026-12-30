@@ -249,6 +249,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IDiffGuardConfigManager, Execution.DiffGuardConfigManager>();
         services.TryAddSingleton<NightCodeForge.Core.Services.Security.IMarkdownFetchSafetyService, NightCodeForge.Core.Services.Security.MarkdownFetchSafetyService>();
         services.TryAddSingleton<NightCodeForge.Core.Services.Security.IEnvoyConfigGenerator, NightCodeForge.Core.Services.Security.EnvoyConfigGenerator>();
+        services.TryAddSingleton<NightCodeForge.Core.Services.Security.IEnvoyEgressAuditService, NightCodeForge.Core.Services.Security.EnvoyEgressAuditService>();
         services.TryAddSingleton<NightCodeForge.Core.Services.Security.IContainerEgressSettingsService, NightCodeForge.Core.Services.Security.ContainerEgressSettingsService>();
         services.TryAddSingleton<Execution.IEnvoyEgressProxyManager, Execution.EnvoyEgressProxyManager>();
         services.TryAddSingleton<Execution.IContainerNetworkSafetyConfigurator, Execution.ContainerNetworkSafetyConfigurator>();

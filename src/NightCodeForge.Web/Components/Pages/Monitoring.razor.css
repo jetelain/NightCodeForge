@@ -79,3 +79,133 @@
     padding: 0.35rem 0.75rem;
     font-size: 0.8rem;
 }
+
+.monitoring-egress-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    margin-bottom: 1.25rem;
+    border-radius: var(--radius-md);
+    background: var(--tint-crimson-sm);
+    border: 1px solid var(--border-crimson);
+    color: var(--text-crimson-soft);
+    font-size: 0.88rem;
+}
+
+.monitoring-egress-banner-text {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+}
+
+.monitoring-egress-panel {
+    width: 100%;
+}
+
+.monitoring-egress-empty {
+    padding: 1rem;
+    border-radius: var(--radius-md);
+    border: 1px dashed var(--border-medium);
+    background: var(--surface-tint-subtle);
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+}
+
+.monitoring-egress-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.monitoring-egress-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.86rem;
+}
+
+.monitoring-egress-table th,
+.monitoring-egress-table td {
+    padding: 0.65rem 0.85rem;
+    text-align: left;
+    border-bottom: 1px solid var(--surface-row-divider);
+}
+
+.monitoring-egress-table th {
+    color: var(--text-secondary);
+    font-weight: 600;
+    background: var(--surface-tint-subtle);
+}
+
+.monitoring-egress-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.monitoring-egress-row {
+    background: var(--tint-crimson-xs);
+}
+
+.monitoring-egress-time {
+    white-space: nowrap;
+    color: var(--text-secondary);
+}
+
+.monitoring-egress-target {
+    color: var(--text-crimson-soft);
+    word-break: break-word;
+}
+
+.monitoring-egress-task-link {
+    color: var(--text-indigo);
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.monitoring-egress-task-link:hover {
+    text-decoration: underline;
+}
+
+.monitoring-egress-muted {
+    color: var(--text-muted);
+}
+
+.monitoring-egress-message {
+    color: var(--text-primary);
+}
+
+@media (max-width: 1024px) {
+    .monitoring-history-card {
+        padding: 1.25rem;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .monitoring-tabs {
+        flex-wrap: wrap;
+    }
+
+    .monitoring-tab-btn {
+        padding: 0.4rem 0.75rem;
+        font-size: 0.82rem;
+    }
+
+    .monitoring-egress-banner {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .monitoring-history-card {
+        padding: 0.9rem;
+    }
+
+    .monitoring-egress-table th,
+    .monitoring-egress-table td {
+        padding: 0.5rem 0.65rem;
+    }
+}

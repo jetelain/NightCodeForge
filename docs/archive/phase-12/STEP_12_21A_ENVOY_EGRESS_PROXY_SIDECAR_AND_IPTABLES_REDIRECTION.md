@@ -2,7 +2,7 @@
 
 > **Feature Implementation Step (Part 1 of 2 — Envoy Config Generator, Sidecar Lifecycle & Container Executor Integration)**  
 > *Parent Plan:* [Features & Integrations Roadmap](../12_EXTEND_FEATURES.md)  
-> *Companion Step:* [Step 12.21B: Container Egress Settings UI & Live Blocked-Connection Telemetry](../../features/STEP_12_21B_CONTAINER_EGRESS_SETTINGS_UI_AND_BLOCKED_TELEMETRY.md)  
+> *Companion Step:* [Step 12.21B: Container Egress Settings UI & Live Blocked-Connection Telemetry](STEP_12_21B_CONTAINER_EGRESS_SETTINGS_UI_AND_BLOCKED_TELEMETRY.md)  
 > *Source Policy:* [AGENTS.md](../../../AGENTS.md)  
 > *Project Target:* `src/NightCodeForge.Core`, `src/NightCodeForge.Infrastructure`, `tests/NightCodeForge.Core.Tests`, `tests/NightCodeForge.Infrastructure.Tests` | *Status:* Completed (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
 
@@ -14,7 +14,7 @@
 
 Provide **optional (opt-in)** outbound domain whitelisting on Docker container sandboxes executing agent builds, tests, and CLI tools. **By default, egress filtering is disabled (`ContainerEgressOptions.Enabled = false`, `EgressProfile.Unrestricted`):** containers retain standard broad outbound network access with **no Envoy sidecar container launched**, no `NET_ADMIN` requirement, and no `HTTP_PROXY` overrides (preserving existing `--network none` isolation for `RestrictedReadOnly` Triage scopes and `SecurityOptions.AirGappedMode`).
 
-When users or administrators explicitly opt in via configuration or `/settings` ([Step 12.21B](../../features/STEP_12_21B_CONTAINER_EGRESS_SETTINGS_UI_AND_BLOCKED_TELEMETRY.md)), this feature enforces unbypassable outbound domain whitelisting through:
+When users or administrators explicitly opt in via configuration or `/settings` ([Step 12.21B](STEP_12_21B_CONTAINER_EGRESS_SETTINGS_UI_AND_BLOCKED_TELEMETRY.md)), this feature enforces unbypassable outbound domain whitelisting through:
 1. **Istio-Style Transparent Egress Redirection (Mode 1 — Primary):**
    - Launch an Envoy sidecar container (`ncf-envoy-task<id>`) with `--cap-add=NET_ADMIN` that configures Linux `iptables` (`OUTPUT` chain redirecting TCP 80 $\rightarrow$ 15001 and TCP 443 $\rightarrow$ 15002 for `UID != 1337`).
    - Attach the worker sandbox container directly to the sidecar's network namespace (`--net=container:ncf-envoy-task<id>`), requiring **zero privileges** in the worker container and preventing any subprocess from bypassing the proxy.
@@ -23,7 +23,7 @@ When users or administrators explicitly opt in via configuration or `/settings` 
 3. **Fallback Explicit Proxy Mode (Mode 2):**
    - When the host Docker daemon restricts `--cap-add=NET_ADMIN` (e.g. rootless Docker), automatically fall back to `--network ncf-sandbox-net` with `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` pointing to `http://ncf-egress-proxy:10001`.
 
-*(The `/settings` Container Egress Whitelist UI tab and live blocked-connection telemetry streaming are specified in [Step 12.21B](../../features/STEP_12_21B_CONTAINER_EGRESS_SETTINGS_UI_AND_BLOCKED_TELEMETRY.md).)*
+*(The `/settings` Container Egress Whitelist UI tab and live blocked-connection telemetry streaming are specified in [Step 12.21B](STEP_12_21B_CONTAINER_EGRESS_SETTINGS_UI_AND_BLOCKED_TELEMETRY.md).)*
 
 ---
 

@@ -1001,6 +1001,14 @@ public class SignalRActivityBridgeServiceTests
         public List<NightCodeForge.Core.Workflow.ActiveTaskSummary?> ActiveTasks { get; } = new();
         public List<(int PendingQuestionCount, int PendingReviewCount)> PendingCounts { get; } = new();
 
+        public List<NightCodeForge.Core.Security.EgressBlockedEvent> EgressBlockedEvents { get; } = new();
+
+        public Task ReceiveEgressBlocked(NightCodeForge.Core.Security.EgressBlockedEvent blockedEvent)
+        {
+            EgressBlockedEvents.Add(blockedEvent);
+            return Task.CompletedTask;
+        }
+
         public Task ReceivePendingCounts(int pendingQuestionCount, int pendingReviewCount)
         {
             PendingCounts.Add((pendingQuestionCount, pendingReviewCount));

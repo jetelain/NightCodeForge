@@ -1,6 +1,7 @@
 using System.Globalization;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Web.Services;
@@ -22,6 +23,7 @@ public class OperationsTelemetryUiService : IDisposable
     private readonly List<ActiveTaskSummary> _activeTasks = new();
     private readonly List<LlmCallRecord> _recentLlmCalls = new();
     private readonly List<ShellCommandRecord> _recentShellCommands = new();
+    private readonly List<EgressBlockedEvent> _recentEgressBlockedEvents = new();
 
     public LlmCallRecord? ActiveLlmCall { get; private set; }
     public ShellCommandRecord? ActiveShellCommand { get; private set; }
@@ -34,6 +36,7 @@ public class OperationsTelemetryUiService : IDisposable
 
     public IReadOnlyList<LlmCallRecord> RecentLlmCalls { get; private set; } = Array.Empty<LlmCallRecord>();
     public IReadOnlyList<ShellCommandRecord> RecentShellCommands { get; private set; } = Array.Empty<ShellCommandRecord>();
+    public IReadOnlyList<EgressBlockedEvent> RecentEgressBlockedEvents { get; private set; } = Array.Empty<EgressBlockedEvent>();
 
     public LlmCallRecord? SelectedLlmCall { get; set; }
     public ShellCommandRecord? SelectedShellCommand { get; set; }
@@ -61,10 +64,12 @@ public class OperationsTelemetryUiService : IDisposable
 
         _hubConnection.OnActiveTaskReceived += HandleActiveTaskChanged;
         _hubConnection.OnWorkerStatusReceived += HandleWorkerStatusReceived;
+        _hubConnection.OnEgressBlockedReceived += HandleEgressBlocked;
         _telemetryService.OnLlmCallChanged += HandleLlmCallChanged;
         _telemetryService.OnActiveTaskChanged += HandleActiveTaskChanged;
         _telemetryService.OnActiveTasksChanged += HandleTelemetryActiveTasksChanged;
         _telemetryService.OnModelPreloadChanged += HandleModelPreloadChanged;
+        _telemetryService.OnEgressBlocked += HandleEgressBlocked;
     }
 
     public void HydrateFromService()
@@ -89,6 +94,10 @@ public class OperationsTelemetryUiService : IDisposable
             _recentShellCommands.Clear();
             _recentShellCommands.AddRange(_telemetryService.GetRecentShellCommands(50) ?? Array.Empty<ShellCommandRecord>());
             RecentShellCommands = _recentShellCommands.ToArray();
+
+            _recentEgressBlockedEvents.Clear();
+            _recentEgressBlockedEvents.AddRange(_telemetryService.GetRecentEgressBlockedEvents(MaxRecentTelemetryItems) ?? Array.Empty<EgressBlockedEvent>());
+            RecentEgressBlockedEvents = _recentEgressBlockedEvents.ToArray();
 
             _activeShellCommands.Clear();
             _activeShellCommands.AddRange(_telemetryService.GetActiveShellCommands() ?? Array.Empty<ShellCommandRecord>());
@@ -602,6 +611,35 @@ public class OperationsTelemetryUiService : IDisposable
         NotifyStateChanged();
     }
 
+    private void HandleEgressBlocked(EgressBlockedEvent blockedEvent)
+    {
+        if (blockedEvent is null)
+        {
+            return;
+        }
+
+        var added = false;
+        lock (_lock)
+        {
+            if (!_recentEgressBlockedEvents.Any(e => string.Equals(e.EventId, blockedEvent.EventId, StringComparison.Ordinal)))
+            {
+                _recentEgressBlockedEvents.Insert(0, blockedEvent);
+                if (_recentEgressBlockedEvents.Count > MaxRecentTelemetryItems)
+                {
+                    _recentEgressBlockedEvents.RemoveAt(_recentEgressBlockedEvents.Count - 1);
+                }
+
+                RecentEgressBlockedEvents = _recentEgressBlockedEvents.ToArray();
+                added = true;
+            }
+        }
+
+        if (added)
+        {
+            NotifyStateChanged();
+        }
+    }
+
     private void HandleTelemetryActiveTasksChanged(IReadOnlyList<ActiveTaskSummary> tasks)
     {
         lock (_lock)
@@ -798,9 +836,11 @@ public class OperationsTelemetryUiService : IDisposable
 
         _hubConnection.OnActiveTaskReceived -= HandleActiveTaskChanged;
         _hubConnection.OnWorkerStatusReceived -= HandleWorkerStatusReceived;
+        _hubConnection.OnEgressBlockedReceived -= HandleEgressBlocked;
         _telemetryService.OnLlmCallChanged -= HandleLlmCallChanged;
         _telemetryService.OnActiveTaskChanged -= HandleActiveTaskChanged;
         _telemetryService.OnActiveTasksChanged -= HandleTelemetryActiveTasksChanged;
         _telemetryService.OnModelPreloadChanged -= HandleModelPreloadChanged;
+        _telemetryService.OnEgressBlocked -= HandleEgressBlocked;
     }
 }

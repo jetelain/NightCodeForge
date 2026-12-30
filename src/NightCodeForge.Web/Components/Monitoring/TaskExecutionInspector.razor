@@ -559,6 +559,7 @@
             HubClient.OnShellCommandStarted += HandleShellCommandStarted;
             HubClient.OnShellCommandOutput += HandleShellCommandOutput;
             HubClient.OnShellCommandCompleted += HandleShellCommandCompleted;
+            HubClient.OnEgressBlockedReceived += HandleEgressBlocked;
 
             try
             {
@@ -1115,6 +1116,24 @@
         });
     }
 
+    private void HandleEgressBlocked(EgressBlockedEvent blockedEvent)
+    {
+        if (_disposed || blockedEvent is null || blockedEvent.TaskId != TaskId) return;
+
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_disposed) return;
+                _terminalRef?.AddLog(TaskId, "EgressPolicy", "Warning", blockedEvent.Message, blockedEvent.Timestamp.UtcDateTime);
+            });
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            Logger.LogDebug(ex, "Ignoring blocked egress log update after TaskExecutionInspector disposal.");
+        }
+    }
+
     private void HandleStageTransition(int taskId, string stageId, string stageKind, string status)
     {
         if (_disposed || taskId != TaskId) return;
@@ -1227,6 +1246,7 @@
             HubClient.OnShellCommandStarted -= HandleShellCommandStarted;
             HubClient.OnShellCommandOutput -= HandleShellCommandOutput;
             HubClient.OnShellCommandCompleted -= HandleShellCommandCompleted;
+            HubClient.OnEgressBlockedReceived -= HandleEgressBlocked;
         }
 
         _disposeCts.Cancel();

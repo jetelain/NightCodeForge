@@ -1,4 +1,5 @@
 using NightCodeForge.Core.Resilience;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Core.Interfaces;
@@ -145,6 +146,21 @@ public interface IOperationsTelemetryService
     /// Event fired whenever model preload telemetry changes.
     /// </summary>
     event Action<ModelPreloadTelemetryRecord?>? OnModelPreloadChanged;
+
+    /// <summary>
+    /// Records a blocked outbound container egress attempt and dispatches real-time security alerts.
+    /// </summary>
+    void RecordEgressBlocked(EgressBlockedEvent blockedEvent);
+
+    /// <summary>
+    /// Retrieves a chronological snapshot of the most recent blocked egress attempts (newest first).
+    /// </summary>
+    IReadOnlyList<EgressBlockedEvent> GetRecentEgressBlockedEvents(int count = 25);
+
+    /// <summary>
+    /// Event fired whenever an outbound container connection is blocked by the Envoy egress policy.
+    /// </summary>
+    event Action<EgressBlockedEvent>? OnEgressBlocked;
 }
 
 /// <summary>

@@ -317,6 +317,15 @@ public class TelemetryProcessRunner : IProcessRunner
     {
         ArgumentNullException.ThrowIfNull(spec);
 
+        if (IsPersistentSidecarLogTail(spec))
+        {
+            await foreach (var chunk in _innerRunner.RunStreamingAsync(spec, cancellationToken).WithCancellation(cancellationToken))
+            {
+                yield return chunk;
+            }
+            yield break;
+        }
+
         var commandId = Guid.NewGuid().ToString("N");
         var envSecrets = ExtractSecretValues(spec.EnvironmentVariables);
         var cmdLine = RedactTelemetryOutput(FormatCommandLine(spec), envSecrets);
@@ -508,6 +517,201 @@ public class TelemetryProcessRunner : IProcessRunner
         }
 
         return false;
+    }
+
+    private static bool IsPersistentSidecarLogTail(ProcessStartSpec spec)
+    {
+        var executable = GetExecutableBaseName(spec.FileName);
+        if (string.IsNullOrEmpty(executable))
+        {
+            return false;
+        }
+
+        List<string> tokens;
+        if (spec.ArgumentList != null)
+        {
+            tokens = spec.ArgumentList.ToList();
+        }
+        else if (!string.IsNullOrWhiteSpace(spec.Arguments))
+        {
+            tokens = TokenizeArguments(spec.Arguments);
+        }
+        else
+        {
+            return false;
+        }
+
+        if (tokens.Count == 0)
+        {
+            return false;
+        }
+
+        var index = 0;
+        if (string.Equals(executable, "wsl", StringComparison.OrdinalIgnoreCase))
+        {
+            index = AdvancePastWslPrefix(tokens);
+            if (index < 0 || index >= tokens.Count)
+            {
+                return false;
+            }
+
+            executable = GetExecutableBaseName(tokens[index]);
+            index++;
+        }
+
+        if (!string.Equals(executable, "docker", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(executable, "podman", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (index >= tokens.Count || !string.Equals(tokens[index], "logs", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        index++;
+        bool sawFollow = false;
+
+        while (index < tokens.Count)
+        {
+            var token = tokens[index];
+            if (string.Equals(token, "-f", StringComparison.Ordinal) ||
+                string.Equals(token, "--follow", StringComparison.OrdinalIgnoreCase))
+            {
+                sawFollow = true;
+                index++;
+                continue;
+            }
+
+            if (IsLogFlagWithValue(token))
+            {
+                index += 2;
+                continue;
+            }
+
+            if (IsLogFlagInlineValue(token) ||
+                string.Equals(token, "-t", StringComparison.Ordinal) ||
+                string.Equals(token, "--timestamps", StringComparison.OrdinalIgnoreCase))
+            {
+                index++;
+                continue;
+            }
+
+            return sawFollow &&
+                   index == tokens.Count - 1 &&
+                   token.StartsWith(ContainerEgressConstants.SidecarContainerPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static string GetExecutableBaseName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = fileName.Trim().Trim('"');
+        var separatorIndex = trimmed.LastIndexOfAny(['/', '\\']);
+        var name = separatorIndex >= 0 ? trimmed[(separatorIndex + 1)..] : trimmed;
+        return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+    }
+
+    private static int AdvancePastWslPrefix(IReadOnlyList<string> tokens)
+    {
+        var index = 0;
+        while (index < tokens.Count)
+        {
+            var token = tokens[index];
+            if (string.Equals(token, "--exec", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(token, "-e", StringComparison.Ordinal) ||
+                string.Equals(token, "--", StringComparison.Ordinal))
+            {
+                return index + 1;
+            }
+
+            if (string.Equals(token, "-d", StringComparison.Ordinal) ||
+                string.Equals(token, "--distribution", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(token, "-u", StringComparison.Ordinal) ||
+                string.Equals(token, "--user", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(token, "--cd", StringComparison.OrdinalIgnoreCase))
+            {
+                index += 2;
+                continue;
+            }
+
+            if (token.StartsWith('-'))
+            {
+                index++;
+                continue;
+            }
+
+            return index;
+        }
+
+        return -1;
+    }
+
+    private static bool IsLogFlagWithValue(string token) =>
+        string.Equals(token, "--tail", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(token, "-n", StringComparison.Ordinal) ||
+        string.Equals(token, "--since", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(token, "--until", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLogFlagInlineValue(string token) =>
+        token.StartsWith("--tail=", StringComparison.OrdinalIgnoreCase) ||
+        token.StartsWith("--since=", StringComparison.OrdinalIgnoreCase) ||
+        token.StartsWith("--until=", StringComparison.OrdinalIgnoreCase);
+
+    private static List<string> TokenizeArguments(string arguments)
+    {
+        var result = new List<string>();
+        var current = new StringBuilder();
+        char? quote = null;
+
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            var ch = arguments[i];
+            if (quote.HasValue)
+            {
+                if (ch == quote.Value)
+                {
+                    quote = null;
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+                continue;
+            }
+
+            if (ch is '"' or '\'')
+            {
+                quote = ch;
+                continue;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                if (current.Length > 0)
+                {
+                    result.Add(current.ToString());
+                    current.Clear();
+                }
+                continue;
+            }
+
+            current.Append(ch);
+        }
+
+        if (current.Length > 0)
+        {
+            result.Add(current.ToString());
+        }
+
+        return result;
     }
 
     private static string FormatCommandLine(ProcessStartSpec spec)

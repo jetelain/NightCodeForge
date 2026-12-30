@@ -547,6 +547,9 @@ public class ContainerToolsIntegrationTests : IDisposable
                     processRunner,
                     new NightCodeForge.Core.Services.Security.EnvoyConfigGenerator(),
                     runtimeDetector,
+                    new NightCodeForge.Core.Services.Security.EnvoyEgressAuditService(
+                        telemetryMock.Object,
+                        NullLogger<NightCodeForge.Core.Services.Security.EnvoyEgressAuditService>.Instance),
                     NullLogger<EnvoyEgressProxyManager>.Instance)),
             pathResolverMock.Object,
             runtimeDetector,

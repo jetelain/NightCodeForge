@@ -3,6 +3,7 @@
 @page "/w/{WorkspaceId:int}/monitoring"
 @page "/w/{WorkspaceId:int}/monitoring/{TaskId:int?}"
 @implements IAsyncDisposable
+@using NightCodeForge.Core.Security
 @using NightCodeForge.Core.Workflow
 @using NightCodeForge.Web.Components.Monitoring
 @using NightCodeForge.Web.Services
@@ -55,6 +56,29 @@
     </div>
 }
 
+@{
+    var blockedEvents = TelemetryUi.RecentEgressBlockedEvents;
+}
+
+@if (blockedEvents.Count > 0)
+{
+    var latestBlocked = blockedEvents[0];
+    <div id="monitoring-egress-alert-banner" class="monitoring-egress-banner" role="alert">
+        <div class="monitoring-egress-banner-text">
+            <span class="forge-badge badge-crimson">
+                @blockedEvents.Count Blocked Egress
+            </span>
+            <span>@latestBlocked.Message</span>
+        </div>
+        <button type="button"
+                id="btn-view-egress-alerts"
+                class="forge-btn forge-btn-outline monitoring-action-btn"
+                @onclick='() => _activeTab = "egress"'>
+            View Egress Alerts
+        </button>
+    </div>
+}
+
 <!-- 1. Active Operations Hero (Live in-flight LLM + Shell command) -->
 <ActiveOperationsHero />
 
@@ -71,6 +95,9 @@
             <button id="tab-shell-ops" type="button" class="forge-tab monitoring-tab-btn @(_activeTab == "shell" ? "active" : "")" @onclick="@(() => _activeTab = "shell")">
                 💻 Shell &amp; CLI Executions (@TelemetryUi.RecentShellCommands.Count)
             </button>
+            <button id="tab-egress-alerts" type="button" class="forge-tab monitoring-tab-btn @(_activeTab == "egress" ? "active" : "")" @onclick="@(() => _activeTab = "egress")">
+                🛡️ Egress Security Alerts (@blockedEvents.Count)
+            </button>
         </div>
 
         <button type="button" class="forge-btn forge-btn-outline monitoring-refresh-history-btn" @onclick="() => TelemetryUi.HydrateFromService()">
@@ -82,9 +109,60 @@
     {
         <LlmCallsHistoryTable OnSelectCall="HandleSelectLlmCall" />
     }
-    else
+    else if (_activeTab == "shell")
     {
         <ShellOperationsFeed OnSelectCommand="HandleSelectShellCommand" />
+    }
+    else
+    {
+        <div id="monitoring-egress-alerts-panel" class="monitoring-egress-panel">
+            @if (blockedEvents.Count == 0)
+            {
+                <div class="monitoring-egress-empty" id="monitoring-egress-alerts-empty">
+                    No blocked container egress attempts recorded. Opt-in Envoy egress filtering keeps containers unrestricted until enabled in Settings.
+                </div>
+            }
+            else
+            {
+                <div class="monitoring-egress-table-wrap">
+                    <table class="monitoring-egress-table" id="monitoring-egress-alerts-table">
+                        <thead>
+                            <tr>
+                                <th>Time</th>
+                                <th>Target</th>
+                                <th>Protocol</th>
+                                <th>Task</th>
+                                <th>Alert</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var alert in blockedEvents)
+                            {
+                                <tr class="monitoring-egress-row">
+                                    <td class="font-mono monitoring-egress-time">@EgressPresentationHelper.FormatTimestamp(alert.Timestamp)</td>
+                                    <td class="font-mono monitoring-egress-target">@alert.DisplayTarget</td>
+                                    <td><span class="forge-badge badge-crimson">@alert.Protocol</span></td>
+                                    <td>
+                                        @if (alert.TaskId is > 0)
+                                        {
+                                            <a href="@WorkspaceUrlHelper.BuildPath(alert.WorkspaceId ?? WorkspaceId ?? WorkspaceState.ActiveWorkspaceId, $"inspector/{alert.TaskId.Value}")"
+                                               class="monitoring-egress-task-link">
+                                                #@alert.TaskId.Value
+                                            </a>
+                                        }
+                                        else
+                                        {
+                                            <span class="monitoring-egress-muted">—</span>
+                                        }
+                                    </td>
+                                    <td class="monitoring-egress-message">@alert.Message</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
     }
 </div>
 

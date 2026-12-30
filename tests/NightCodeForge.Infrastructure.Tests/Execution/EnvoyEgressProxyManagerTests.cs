@@ -17,6 +17,7 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
     private readonly string _tempDir;
     private readonly Mock<IProcessRunner> _processRunnerMock = new();
     private readonly Mock<IContainerRuntimeDetector> _runtimeDetectorMock = new();
+    private readonly Mock<IEnvoyEgressAuditService> _auditServiceMock = new();
     private readonly EnvoyConfigGenerator _configGenerator = new();
 
     public EnvoyEgressProxyManagerTests()
@@ -396,10 +397,272 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
         Assert.False(sut.HasActiveSidecar(target.ContainerNameOrId, 11));
     }
 
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_TailsSidecarLogsWithPartialLineBuffering_AndCancelsOnTeardown()
+    {
+        var ingestedLines = new List<(string Line, int? WorkspaceId, int? TaskId, string? Sidecar)>();
+        var allIngestedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tailCancelledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _auditServiceMock
+            .Setup(a => a.IngestLogLine(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<string?>()))
+            .Callback<string, int?, int?, string?>((line, ws, task, sidecar) =>
+            {
+                lock (ingestedLines)
+                {
+                    ingestedLines.Add((line, ws, task, sidecar));
+                    if (ingestedLines.Count >= 2)
+                    {
+                        allIngestedTcs.TrySetResult();
+                    }
+                }
+            });
+
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        _processRunnerMock
+            .Setup(p => p.RunStreamingAsync(
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("logs") && s.ArgumentList.Contains("-f")),
+                It.IsAny<CancellationToken>()))
+            .Returns((ProcessStartSpec _, CancellationToken ct) =>
+                StreamChunkedEnvoyLogsAsync(ct, tailCancelledTcs));
+
+        using var sut = CreateSut();
+        var scope = new SandboxScopeDescriptor(
+            SandboxScopeKind.WorkspaceClone,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            SandboxMountTable.ForWorkspace("/tmp/wks", isReadOnly: false),
+            workspaceId: 7,
+            taskId: 21);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-7-task-21" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+
+        var session = await sut.EnsureSidecarRunningAsync(
+            target,
+            scope,
+            egress,
+            CreateRuntime(ContainerRuntimeFlavor.DockerRootlessLinux, isRootless: true));
+        Assert.NotNull(session);
+
+        await allIngestedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        lock (ingestedLines)
+        {
+            Assert.Equal(2, ingestedLines.Count);
+            Assert.Equal("{\"action\":\"BLOCKED\",\"sni\":\"evil.com\",\"destination\":\"1.2.3.4:443\"}", ingestedLines[0].Line);
+            Assert.Equal(7, ingestedLines[0].WorkspaceId);
+            Assert.Equal(21, ingestedLines[0].TaskId);
+            Assert.Equal("ncf-envoy-ncf-wks-7-task-21", ingestedLines[0].Sidecar);
+            Assert.Equal("{\"action\":\"ALLOWED\",\"sni\":\"api.nuget.org\",\"destination\":\"104.18.0.1:443\"}", ingestedLines[1].Line);
+        }
+
+        await sut.TeardownSidecarAsync(target, target.ContainerNameOrId, 21);
+        await tailCancelledTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Dispose_CancelsActiveSidecarLogTail()
+    {
+        var tailStartedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tailCancelledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        _processRunnerMock
+            .Setup(p => p.RunStreamingAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Returns((ProcessStartSpec _, CancellationToken ct) =>
+                WaitUntilCancelledAsync(ct, tailStartedTcs, tailCancelledTcs));
+
+        var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 33);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-33" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+
+        await sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootlessLinux, true));
+        await tailStartedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        sut.Dispose();
+        await tailCancelledTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_WhenReusingWithActiveTail_DoesNotRestartTail_AndFreshReattachUsesTailZero()
+    {
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+        var expectedHash = Convert.ToHexStringLower(
+            SHA256.HashData(Encoding.UTF8.GetBytes(_configGenerator.GenerateEnvoyYaml(egress))));
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-44" };
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 44);
+        var runtime = CreateRuntime(ContainerRuntimeFlavor.DockerRootlessLinux, isRootless: true);
+        var streamCalls = new List<string>();
+        var firstTailStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstTailCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, $"true|{expectedHash}|{ContainerEgressConstants.ExplicitProxyNetworkName}", string.Empty);
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        _processRunnerMock
+            .Setup(p => p.RunStreamingAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Returns((ProcessStartSpec spec, CancellationToken ct) =>
+            {
+                streamCalls.Add(string.Join(' ', spec.ArgumentList ?? []));
+                return WaitUntilCancelledAsync(ct, firstTailStarted, firstTailCancelled);
+            });
+
+        using (var sut = CreateSut())
+        {
+            var first = await sut.EnsureSidecarRunningAsync(target, scope, egress, runtime);
+            Assert.NotNull(first);
+            await firstTailStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Single(streamCalls);
+            Assert.Equal("logs -f --tail 0 ncf-envoy-ncf-wks-1-task-44", streamCalls[0]);
+
+            // Second reuse while tail is still active must NOT restart or spawn a second tail
+            var second = await sut.EnsureSidecarRunningAsync(target, scope, egress, runtime);
+            Assert.NotNull(second);
+            Assert.Single(streamCalls);
+        }
+
+        await firstTailCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_DiscardsOversizedLineFragmentUntilNewline_AndIngestsFollowingValidLine()
+    {
+        var ingestedLines = new List<string>();
+        var validLineTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        _auditServiceMock
+            .Setup(a => a.IngestLogLine(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<int?>(), It.IsAny<string?>()))
+            .Callback<string, int?, int?, string?>((line, _, _, _) =>
+            {
+                lock (ingestedLines)
+                {
+                    ingestedLines.Add(line);
+                    validLineTcs.TrySetResult();
+                }
+            });
+
+        _processRunnerMock
+            .Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        _processRunnerMock
+            .Setup(p => p.RunStreamingAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Returns((ProcessStartSpec _, CancellationToken _) => StreamOversizedThenValidAsync());
+
+        using var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 45);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-45" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+
+        await sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootlessLinux, true));
+        await validLineTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        lock (ingestedLines)
+        {
+            Assert.Single(ingestedLines);
+            Assert.Equal("{\"action\":\"ALLOWED\",\"sni\":\"api.nuget.org\",\"destination\":\"104.18.0.1:443\"}", ingestedLines[0]);
+        }
+    }
+
+    private static async IAsyncEnumerable<ProcessStreamChunk> StreamOversizedThenValidAsync()
+    {
+        yield return new ProcessStreamChunk(ProcessStreamKind.StandardOutput, new string('x', 70_000));
+        yield return new ProcessStreamChunk(ProcessStreamKind.StandardOutput, "trailing-fragment-must-be-discarded\n{\"action\":\"ALLOWED\",\"sni\":\"api.nuget.org\",\"destination\":\"104.18.0.1:443\"}\n");
+        await Task.CompletedTask;
+    }
+
+    private static async IAsyncEnumerable<ProcessStreamChunk> StreamChunkedEnvoyLogsAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
+        TaskCompletionSource cancelledTcs)
+    {
+        yield return new ProcessStreamChunk(ProcessStreamKind.StandardOutput, "{\"action\":\"BLOCKED\",\"sni\":\"evil.com\",");
+        yield return new ProcessStreamChunk(ProcessStreamKind.StandardOutput, "\"destination\":\"1.2.3.4:443\"}\r\n{\"action\":\"ALLOWED\",\"sni\":\"api.nuget.org\",\"destination\":\"104.18.0.1:443\"}\n");
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelledTcs.TrySetResult();
+            throw;
+        }
+    }
+
+    private static async IAsyncEnumerable<ProcessStreamChunk> WaitUntilCancelledAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
+        TaskCompletionSource startedTcs,
+        TaskCompletionSource cancelledTcs)
+    {
+        startedTcs.TrySetResult();
+        try
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelledTcs.TrySetResult();
+            throw;
+        }
+        yield break;
+    }
+
     private EnvoyEgressProxyManager CreateSut() => new(
         _processRunnerMock.Object,
         _configGenerator,
         _runtimeDetectorMock.Object,
+        _auditServiceMock.Object,
         NullLogger<EnvoyEgressProxyManager>.Instance)
     {
         TempDirectoryOverride = _tempDir

@@ -402,6 +402,7 @@ public sealed class Step1168OfflinePrewarmAcceptanceTests : IDisposable
                     processRunner,
                     new NightCodeForge.Core.Services.Security.EnvoyConfigGenerator(),
                     runtimeDetector,
+                    new Mock<NightCodeForge.Core.Services.Security.IEnvoyEgressAuditService>().Object,
                     NullLogger<EnvoyEgressProxyManager>.Instance)),
             pathResolver,
             runtimeDetector,

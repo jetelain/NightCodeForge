@@ -120,6 +120,7 @@ public sealed class MdfetchSecuritySettingsTabTests : BunitContext, IDisposable
 
         // Explicit reset unlocks Save and persists fresh defaults intentionally
         cut.Find("#btn-reset-corrupt-mdfetch-config").Click();
+        cut.WaitForState(() => cut.FindAll("#mdfetch-corrupt-config-banner").Count == 0);
         Assert.Empty(cut.FindAll("#mdfetch-corrupt-config-banner"));
         Assert.False(cut.Find("#btn-save-mdfetch-settings").HasAttribute("disabled"));
 

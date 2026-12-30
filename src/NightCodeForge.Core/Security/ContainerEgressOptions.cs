@@ -51,6 +51,9 @@ public static class ContainerEgressConstants
     public const string ProtocolTls = "TLS";
     public const string ProtocolHttp = "HTTP";
     public const string BlockedResponseBody = "Blocked by NightCodeForge Egress Policy";
+    public const int DefaultAuditRingBufferCapacity = 200;
+    public const int DefaultBlockedEventCapacity = 50;
+    public const string BlockedAlertPrefix = "⚠️ Blocked outbound connection from sandbox:";
 
     public const string HttpProxyEnvVar = "HTTP_PROXY";
     public const string HttpsProxyEnvVar = "HTTPS_PROXY";

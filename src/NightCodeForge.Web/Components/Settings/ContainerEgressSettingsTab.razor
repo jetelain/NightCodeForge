@@ -1,0 +1,715 @@
+@namespace NightCodeForge.Web.Components.Settings
+@implements IDisposable
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.Extensions.Options
+@using NightCodeForge.Core.Exceptions
+@using NightCodeForge.Core.Interfaces
+@using NightCodeForge.Core.Security
+@using NightCodeForge.Core.Services.Security
+@using NightCodeForge.Infrastructure.Execution
+@using NightCodeForge.Web.Services
+@inject IContainerEgressSettingsService EgressSettingsService
+@inject IEnvoyConfigGenerator ConfigGenerator
+@inject IEnvoyEgressProxyManager ProxyManager
+@inject IEnvoyEgressAuditService AuditService
+@inject IOptions<ExecutionEnvironmentProviderOptions> ExecutionOptions
+@inject IWslMetadataService WslMetadataService
+@inject ToastService ToastService
+@inject ILogger<ContainerEgressSettingsTab> Logger
+
+<div class="forge-card mt-3 egress-card" id="container-egress-settings-tab">
+    <div class="egress-header">
+        <div>
+            <div class="egress-title-row">
+                <span class="egress-icon">🛡️</span>
+                <h3 class="egress-title">Container Egress Whitelist &amp; Envoy Proxy</h3>
+                <span id="egress-mode-badge"
+                      class="forge-badge @EgressPresentationHelper.GetModeBadgeClass(_enabled, _profile) egress-mode-badge">
+                    @EgressPresentationHelper.GetModeBadgeLabel(_enabled, _profile)
+                </span>
+            </div>
+            <p class="egress-subtitle">
+                Optional outbound network filtering for Docker sandbox containers via Envoy sidecars.
+                Config path: <code class="font-mono" id="egress-config-filepath">@_configFilePath</code>
+            </p>
+        </div>
+
+        <div class="egress-header-actions">
+            <button type="button"
+                    id="btn-save-egress-settings"
+                    class="forge-btn forge-btn-primary"
+                    @onclick="SaveConfigAsync"
+                    disabled="@(_isLoading || _isSaving || _loadFailed)">
+                @(_isSaving ? "Saving..." : "💾 Save Configuration")
+            </button>
+        </div>
+    </div>
+
+    @if (_loadFailed)
+    {
+        <div class="egress-warning-banner" id="egress-corrupt-config-banner" role="alert">
+            <span>
+                ⚠️ Existing <code class="font-mono">container-egress.json</code> could not be loaded or is corrupted. Saving is disabled to prevent accidentally overwriting your policy with defaults.
+            </span>
+            <button type="button"
+                    id="btn-reset-corrupt-egress-config"
+                    class="forge-btn forge-btn-secondary forge-btn-xs"
+                    @onclick="ResetCorruptConfigToDefaults">
+                Reset to Defaults &amp; Enable Save
+            </button>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_validationError))
+    {
+        <div class="egress-error-banner" id="egress-settings-error" role="alert">
+            <span>⚠️ @_validationError</span>
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_successMessage))
+    {
+        <div class="egress-success-banner" id="egress-settings-success" role="status">
+            <span>✅ @_successMessage</span>
+        </div>
+    }
+
+    <!-- Section 1: Opt-In Enable Toggle & Redirection Mode -->
+    <div class="forge-subcard egress-section-card" id="section-egress-policy">
+        <div class="egress-section-header">
+            <div>
+                <h4 class="egress-section-title">🔌 Opt-In Egress Filtering &amp; Redirection Mode</h4>
+                <p class="egress-section-desc">
+                    Containers retain broad outbound network access with zero Envoy sidecar overhead until explicitly enabled here.
+                </p>
+            </div>
+            <span id="egress-netadmin-badge"
+                  class="forge-badge @EgressPresentationHelper.GetNetAdminBadgeClass(_supportsNetAdmin)"
+                  title="@_netAdminReason">
+                @EgressPresentationHelper.GetNetAdminBadgeLabel(_supportsNetAdmin, _isRootlessRuntime)
+            </span>
+        </div>
+
+        <label class="forge-checkbox-tile egress-checkbox-tile" for="egress-enabled-toggle">
+            <input id="egress-enabled-toggle"
+                   type="checkbox"
+                   checked="@_enabled"
+                   @onchange="HandleEnabledChanged" />
+            <div>
+                <div class="egress-checkbox-title">Enable Container Egress Filtering</div>
+                <div class="egress-checkbox-desc">
+                    Off by default (<code class="font-mono">Unrestricted</code>): zero Envoy sidecar containers are started and sandboxes keep broad network access. Enable to enforce the selected profile below.
+                </div>
+            </div>
+        </label>
+
+        <div class="egress-mode-fieldset" role="radiogroup" aria-label="Traffic redirection mode">
+            <label class="egress-radio-tile @(_redirectionMode == EgressRedirectionMode.Transparent ? "egress-radio-active" : "")"
+                   for="egress-mode-transparent">
+                <input id="egress-mode-transparent"
+                       name="egressRedirectionMode"
+                       type="radio"
+                       checked="@(_redirectionMode == EgressRedirectionMode.Transparent)"
+                       @onchange="() => SetRedirectionMode(EgressRedirectionMode.Transparent)" />
+                <div>
+                    <div class="egress-checkbox-title">@EgressPresentationHelper.GetRedirectionModeLabel(EgressRedirectionMode.Transparent)</div>
+                    <div class="egress-checkbox-desc">
+                        Redirects outbound TCP/80 and TCP/443 traffic transparently via <code class="font-mono">iptables</code> inside the sidecar namespace (requires <code class="font-mono">--cap-add=NET_ADMIN</code>; falls back automatically on rootless runtimes).
+                    </div>
+                </div>
+            </label>
+
+            <label class="egress-radio-tile @(_redirectionMode == EgressRedirectionMode.ExplicitProxy ? "egress-radio-active" : "")"
+                   for="egress-mode-explicit">
+                <input id="egress-mode-explicit"
+                       name="egressRedirectionMode"
+                       type="radio"
+                       checked="@(_redirectionMode == EgressRedirectionMode.ExplicitProxy)"
+                       @onchange="() => SetRedirectionMode(EgressRedirectionMode.ExplicitProxy)" />
+                <div>
+                    <div class="egress-checkbox-title">@EgressPresentationHelper.GetRedirectionModeLabel(EgressRedirectionMode.ExplicitProxy)</div>
+                    <div class="egress-checkbox-desc">
+                        Connects worker containers to the isolated proxy network with <code class="font-mono">HTTP_PROXY</code> / <code class="font-mono">HTTPS_PROXY</code> configured for rootless Docker and Podman hosts.
+                    </div>
+                </div>
+            </label>
+        </div>
+    </div>
+
+    <!-- Section 2: Egress Profile & Allowed Domains -->
+    <div class="forge-subcard egress-section-card" id="section-egress-domains">
+        <div class="egress-section-header">
+            <div>
+                <h4 class="egress-section-title">📋 Egress Profile &amp; Allowed Domain Patterns</h4>
+                <p class="egress-section-desc" id="egress-profile-description">
+                    @EgressPresentationHelper.GetProfileDescription(_profile)
+                </p>
+            </div>
+            <span class="forge-badge badge-gray" id="egress-domain-count">@GetEffectiveDisplayDomains().Count domain(s)</span>
+        </div>
+
+        <div class="form-group">
+            <label class="form-label" for="egress-profile-select">Active Egress Profile</label>
+            <select id="egress-profile-select"
+                    class="forge-select egress-profile-select"
+                    value="@_profile"
+                    @onchange="HandleProfileChanged">
+                @foreach (var profile in EgressPresentationHelper.AllProfiles)
+                {
+                    <option value="@profile">@EgressPresentationHelper.GetProfileLabel(profile)</option>
+                }
+            </select>
+        </div>
+
+        @if (EgressPresentationHelper.CanEditDomains(_profile))
+        {
+            <div class="egress-add-row">
+                <input id="egress-new-pattern-input"
+                       type="text"
+                       class="forge-input font-mono egress-flex-input"
+                       placeholder="*.nuget.org or github.com"
+                       @bind="_newPatternInput"
+                       @bind:event="oninput"
+                       @onkeydown="HandlePatternKeyDown" />
+                <button type="button"
+                        id="egress-add-pattern-btn"
+                        class="forge-btn forge-btn-secondary"
+                        @onclick="AddPattern">
+                    ➕ Add Domain
+                </button>
+            </div>
+        }
+
+        @{
+            var displayDomains = GetEffectiveDisplayDomains();
+            var canEdit = EgressPresentationHelper.CanEditDomains(_profile);
+        }
+
+        @if (_profile == EgressProfile.Unrestricted)
+        {
+            <div class="egress-empty-state" id="egress-domains-inactive">
+                Container egress restriction is set to <strong>Unrestricted</strong>. Containers retain broad network access with zero Envoy sidecar overhead.
+            </div>
+        }
+        else if (_profile == EgressProfile.StrictAirGapped)
+        {
+            <div class="egress-empty-state" id="egress-domains-airgapped">
+                Strict Air-Gapped profile enforces <code class="font-mono">--network none</code> isolation. Zero outbound domains are permitted.
+            </div>
+        }
+        else if (displayDomains.Count == 0)
+        {
+            <div class="egress-empty-state" id="egress-domains-empty">
+                No domain patterns configured yet. All outbound connections will be blocked while filtering is active.
+            </div>
+        }
+        else
+        {
+            <div class="egress-table-wrapper">
+                <table class="egress-table" id="egress-patterns-table">
+                    <thead>
+                        <tr>
+                            <th>Allowed Domain Pattern</th>
+                            @if (canEdit)
+                            {
+                                <th class="egress-actions-col">Action</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var pattern in displayDomains)
+                        {
+                            <tr data-domain-row="@pattern">
+                                <td class="font-mono egress-pattern-cell">@pattern</td>
+                                @if (canEdit)
+                                {
+                                    <td class="egress-actions-col">
+                                        <button type="button"
+                                                class="forge-btn forge-btn-xs forge-btn-outline egress-remove-btn"
+                                                data-remove-domain="@pattern"
+                                                @onclick="() => RemovePattern(pattern)">
+                                            Remove
+                                        </button>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+
+    <!-- Section 3: Interactive Test Domain Bar -->
+    <div class="forge-subcard egress-section-card" id="section-egress-tester">
+        <div class="egress-section-header">
+            <div>
+                <h4 class="egress-section-title">🧪 Test Domain Policy</h4>
+                <p class="egress-section-desc">
+                    Check whether an FQDN is allowed or blocked under your current draft configuration (including unsaved edits).
+                </p>
+            </div>
+        </div>
+
+        <div class="egress-add-row">
+            <input id="egress-test-domain-input"
+                   type="text"
+                   class="forge-input font-mono egress-flex-input"
+                   placeholder="api.nuget.org"
+                   @bind="_testDomainInput"
+                   @bind:event="oninput"
+                   @bind:after="ClearTestResult"
+                   @onkeydown="HandleTestDomainKeyDown" />
+            <button type="button"
+                    id="egress-test-domain-btn"
+                    class="forge-btn forge-btn-secondary"
+                    @onclick="TestDomain">
+                Test Domain
+            </button>
+        </div>
+
+        @if (_testResult is not null)
+        {
+            <div class="egress-test-result" id="egress-test-result" role="status" aria-live="polite">
+                <span id="egress-test-result-badge"
+                      class="forge-badge @(_testResult.IsAllowed ? "badge-emerald" : "badge-crimson")">
+                    @(_testResult.IsAllowed ? "Allowed" : "Blocked")
+                </span>
+                <span id="egress-test-result-reason" class="egress-test-reason">@_testResult.Reason</span>
+            </div>
+        }
+    </div>
+
+    <!-- Section 4: Live Egress Audit Stream -->
+    <div class="forge-subcard egress-section-card" id="egress-audit-section">
+        <div class="egress-section-header">
+            <div>
+                <h4 class="egress-section-title">📡 Live Egress Audit Stream</h4>
+                <p class="egress-section-desc">
+                    Real-time outbound connection attempts parsed from Envoy sidecar JSON access logs.
+                </p>
+            </div>
+            <div class="egress-audit-actions">
+                <span class="forge-badge badge-gray" id="egress-audit-count">@_auditEntries.Count event(s)</span>
+                @if (_auditEntries.Count > 0)
+                {
+                    <button type="button"
+                            id="egress-clear-audit-btn"
+                            class="forge-btn forge-btn-outline forge-btn-xs"
+                            @onclick="ClearAuditLog">
+                        Clear
+                    </button>
+                }
+            </div>
+        </div>
+
+        @if (_auditEntries.Count == 0)
+        {
+            <div class="egress-empty-state" id="egress-audit-empty">
+                @if (!IsDraftFilteringActive)
+                {
+                    <span>Egress restriction is currently disabled (<strong>Unrestricted — Broad Network Access</strong>). No Envoy sidecar is running and no outbound connections are being audited.</span>
+                }
+                else
+                {
+                    <span>No outbound connection audit events recorded yet. Events will stream here automatically when a sandbox container communicates through an Envoy sidecar.</span>
+                }
+            </div>
+        }
+        else
+        {
+            <div class="egress-table-wrapper">
+                <table class="egress-table" id="egress-audit-table">
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Action</th>
+                            <th>Protocol</th>
+                            <th>Target</th>
+                            <th>Destination</th>
+                            <th>Task</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var entry in _auditEntries)
+                        {
+                            var isBlocked = EgressPresentationHelper.IsBlockedAction(entry.Action);
+                            <tr class="@(isBlocked ? "egress-row-blocked" : "")" data-audit-action="@entry.Action">
+                                <td class="font-mono egress-time-cell">@EgressPresentationHelper.FormatTimestamp(entry.Timestamp)</td>
+                                <td>
+                                    <span class="forge-badge @EgressPresentationHelper.GetActionBadgeClass(entry.Action)">
+                                        @entry.Action
+                                    </span>
+                                </td>
+                                <td class="font-mono">@entry.Protocol</td>
+                                <td class="font-mono egress-pattern-cell">@EgressPresentationHelper.FormatTarget(entry.Sni, entry.Destination)</td>
+                                <td class="font-mono egress-dest-cell">@entry.Destination</td>
+                                <td class="font-mono">@(entry.TaskId is > 0 ? $"#{entry.TaskId.Value}" : "—")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const string EnterKey = "Enter";
+
+    private bool _enabled;
+    private EgressProfile _profile = EgressProfile.Unrestricted;
+    private EgressRedirectionMode _redirectionMode = EgressRedirectionMode.Transparent;
+    private List<string> _allowedDomains = [];
+    private List<string> _enterpriseIntranetDomains = [.. ContainerEgressConstants.DefaultEnterpriseIntranetDomains];
+    private string _envoyImage = ContainerEgressConstants.EnvoyImage;
+    private string? _iptablesInitImage;
+    private string _configFilePath = string.Empty;
+
+    private bool? _supportsNetAdmin;
+    private bool _isRootlessRuntime;
+    private string _netAdminReason = "Probing container runtime capabilities...";
+
+    private string _newPatternInput = string.Empty;
+    private string _testDomainInput = string.Empty;
+    private EgressDomainEvaluationResult? _testResult;
+
+    private List<EgressConnectionLogEntry> _auditEntries = [];
+    private bool _isLoading = true;
+    private bool _isSaving;
+    private bool _loadFailed;
+    private bool _disposed;
+    private string? _validationError;
+    private string? _successMessage;
+
+    private bool IsDraftFilteringActive => _enabled && _profile != EgressProfile.Unrestricted;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _configFilePath = EgressSettingsService.GetConfigFilepath();
+        _auditEntries = AuditService.GetRecentEntries().ToList();
+        AuditService.OnEntryRecorded += HandleAuditEntryRecorded;
+
+        try
+        {
+            await LoadConfigAsync();
+            await ProbeNetAdminAsync();
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task LoadConfigAsync()
+    {
+        try
+        {
+            var config = await EgressSettingsService.GetConfigAsync();
+            ApplyConfig(config);
+            _loadFailed = false;
+            _validationError = null;
+        }
+        catch (ContainerEgressConfigurationException ex)
+        {
+            _loadFailed = true;
+            _validationError = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unexpected error loading container egress configuration.");
+            _loadFailed = true;
+            _validationError = ex.Message;
+        }
+    }
+
+    private async Task ProbeNetAdminAsync()
+    {
+        try
+        {
+            var (useWsl, wslDistribution, wslExecutable) = ResolveTargetEnvironment();
+            var capability = await ProxyManager.ProbeNetAdminSupportAsync(
+                useWsl,
+                wslDistribution,
+                wslExecutable);
+            _supportsNetAdmin = capability.SupportsNetAdmin;
+            _isRootlessRuntime = capability.IsRootless;
+            _netAdminReason = capability.Reason;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Failed to probe Docker/Podman NET_ADMIN support for container egress UI.");
+            _supportsNetAdmin = null;
+            _isRootlessRuntime = false;
+            _netAdminReason = $"Unable to probe runtime capability: {ex.Message}";
+        }
+    }
+
+    private (bool UseWsl, string? WslDistribution, string WslExecutable) ResolveTargetEnvironment()
+    {
+        var useWsl = OperatingSystem.IsWindows();
+        var options = ExecutionOptions.Value;
+        var wslExecutable = string.IsNullOrWhiteSpace(options.WslExecutable)
+            ? ContainerRuntimeDetector.DefaultWslExecutable
+            : options.WslExecutable.Trim();
+        if (!useWsl)
+        {
+            return (false, null, wslExecutable);
+        }
+
+        var distro = !string.IsNullOrWhiteSpace(options.DefaultWslDistribution)
+            ? options.DefaultWslDistribution.Trim()
+            : WslMetadataService.GetDefaultDistributionName();
+        return (true, distro, wslExecutable);
+    }
+
+    private void ApplyConfig(ContainerEgressOptions config)
+    {
+        _enabled = config.Enabled;
+        _profile = config.Profile;
+        _redirectionMode = config.RedirectionMode;
+        _allowedDomains = [.. config.AllowedDomains];
+        _enterpriseIntranetDomains = [.. config.EnterpriseIntranetDomains];
+        _envoyImage = config.EnvoyImage;
+        _iptablesInitImage = config.IptablesInitImage;
+        _testResult = null;
+    }
+
+    private void ResetCorruptConfigToDefaults()
+    {
+        ApplyConfig(new ContainerEgressOptions());
+        _loadFailed = false;
+        _validationError = null;
+        _successMessage = "Defaults loaded. Click Save Configuration to replace the corrupted file.";
+    }
+
+    private ContainerEgressOptions BuildDraftOptions() => new()
+    {
+        Enabled = _enabled,
+        Profile = _profile,
+        RedirectionMode = _redirectionMode,
+        AllowedDomains = [.. _allowedDomains],
+        EnterpriseIntranetDomains = [.. _enterpriseIntranetDomains],
+        EnvoyImage = _envoyImage,
+        IptablesInitImage = _iptablesInitImage
+    };
+
+    private IReadOnlyList<string> GetEffectiveDisplayDomains() => _profile switch
+    {
+        EgressProfile.Unrestricted => [],
+        EgressProfile.StrictAirGapped => [],
+        EgressProfile.PackageRegistriesOnly => ContainerEgressConstants.DefaultPackageRegistryDomains,
+        EgressProfile.EnterpriseIntranetOnly => _enterpriseIntranetDomains,
+        EgressProfile.Custom => _allowedDomains,
+        _ => []
+    };
+
+    private List<string> GetEditableDomainList() => _profile switch
+    {
+        EgressProfile.EnterpriseIntranetOnly => _enterpriseIntranetDomains,
+        EgressProfile.Custom => _allowedDomains,
+        _ => _allowedDomains
+    };
+
+    private void HandleEnabledChanged(ChangeEventArgs args)
+    {
+        var enabled = args.Value switch
+        {
+            bool b => b,
+            string s => bool.TryParse(s, out var parsed) && parsed,
+            _ => false
+        };
+
+        _enabled = enabled;
+        if (_enabled && _profile == EgressProfile.Unrestricted)
+        {
+            _profile = EgressProfile.PackageRegistriesOnly;
+        }
+
+        ClearTestResult();
+        _validationError = null;
+        _successMessage = null;
+    }
+
+    private void HandleProfileChanged(ChangeEventArgs args)
+    {
+        var raw = args.Value?.ToString();
+        if (Enum.TryParse<EgressProfile>(raw, ignoreCase: true, out var selected))
+        {
+            _profile = selected;
+            if (_profile == EgressProfile.Unrestricted)
+            {
+                _enabled = false;
+            }
+            ClearTestResult();
+            _validationError = null;
+            _successMessage = null;
+        }
+    }
+
+    private void SetRedirectionMode(EgressRedirectionMode mode)
+    {
+        _redirectionMode = mode;
+        ClearTestResult();
+        _validationError = null;
+        _successMessage = null;
+    }
+
+    private void ClearTestResult()
+    {
+        _testResult = null;
+    }
+
+    private void HandlePatternKeyDown(KeyboardEventArgs args)
+    {
+        if (string.Equals(args.Key, EnterKey, StringComparison.Ordinal))
+        {
+            AddPattern();
+        }
+    }
+
+    private void HandleTestDomainKeyDown(KeyboardEventArgs args)
+    {
+        if (string.Equals(args.Key, EnterKey, StringComparison.Ordinal))
+        {
+            TestDomain();
+        }
+    }
+
+    private void AddPattern()
+    {
+        _validationError = null;
+        _successMessage = null;
+
+        var candidate = _newPatternInput.Trim();
+        if (string.IsNullOrEmpty(candidate))
+        {
+            _validationError = "Enter a domain pattern before adding.";
+            return;
+        }
+
+        try
+        {
+            ConfigGenerator.ValidateDomainPattern(candidate);
+            var targetList = GetEditableDomainList();
+            var normalized = candidate.TrimEnd('.').ToLowerInvariant();
+            if (!targetList.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+            {
+                targetList.Add(normalized);
+            }
+
+            _newPatternInput = string.Empty;
+            _testResult = null;
+        }
+        catch (ContainerEgressConfigurationException ex)
+        {
+            _validationError = ex.Message;
+        }
+    }
+
+    private void RemovePattern(string pattern)
+    {
+        _validationError = null;
+        _successMessage = null;
+        GetEditableDomainList().RemoveAll(p => string.Equals(p, pattern, StringComparison.OrdinalIgnoreCase));
+        _testResult = null;
+    }
+
+    private void TestDomain()
+    {
+        _validationError = null;
+        try
+        {
+            _testResult = ConfigGenerator.EvaluateDomain(_testDomainInput, BuildDraftOptions());
+        }
+        catch (ContainerEgressConfigurationException ex)
+        {
+            _testResult = null;
+            _validationError = ex.Message;
+        }
+    }
+
+    private void ClearAuditLog()
+    {
+        AuditService.Clear();
+        _auditEntries.Clear();
+    }
+
+    private void HandleAuditEntryRecorded(EgressConnectionLogEntry entry)
+    {
+        if (_disposed || entry is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = InvokeAsync(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _auditEntries.Insert(0, entry);
+                if (_auditEntries.Count > ContainerEgressConstants.DefaultAuditRingBufferCapacity)
+                {
+                    _auditEntries.RemoveAt(_auditEntries.Count - 1);
+                }
+
+                StateHasChanged();
+            });
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            Logger.LogDebug(ex, "Ignoring egress audit UI update after component disposal.");
+        }
+    }
+
+    private async Task SaveConfigAsync()
+    {
+        if (_isLoading || _isSaving || _loadFailed)
+        {
+            return;
+        }
+
+        _isSaving = true;
+        _validationError = null;
+        _successMessage = null;
+
+        try
+        {
+            var draft = BuildDraftOptions();
+            ConfigGenerator.ValidateOptions(draft);
+            await EgressSettingsService.SaveConfigAsync(draft);
+            _successMessage = "Saved container egress configuration.";
+            ToastService.Show("Container Egress Saved", _successMessage, ToastLevel.Success);
+        }
+        catch (ContainerEgressConfigurationException ex)
+        {
+            _validationError = ex.Message;
+            ToastService.Show("Invalid Container Egress Configuration", ex.Message, ToastLevel.Error);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Unexpected failure saving container egress configuration.");
+            _validationError = ex.Message;
+            ToastService.Show("Failed Saving Container Egress Configuration", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSaving = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        AuditService.OnEntryRecorded -= HandleAuditEntryRecorded;
+    }
+}

@@ -139,6 +139,7 @@ public sealed class Step1163BenchmarkContainerAcceptanceTests : IDisposable
                     processRunner,
                     new NightCodeForge.Core.Services.Security.EnvoyConfigGenerator(),
                     runtimeDetector,
+                    new Mock<NightCodeForge.Core.Services.Security.IEnvoyEgressAuditService>().Object,
                     NullLogger<EnvoyEgressProxyManager>.Instance)),
             pathResolver,
             runtimeDetector,

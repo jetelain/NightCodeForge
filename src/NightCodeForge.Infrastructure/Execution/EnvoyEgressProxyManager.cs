@@ -14,11 +14,14 @@ namespace NightCodeForge.Infrastructure.Execution;
 /// Manages opt-in Envoy egress proxy sidecars supporting both Istio-style transparent <c>iptables</c>
 /// redirection (Mode 1) and explicit <c>HTTP_PROXY</c> fallback (Mode 2).
 /// </summary>
-public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
+public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposable
 {
     private const int DockerCommandTimeoutSeconds = 30;
     private const int RemoveTimeoutSeconds = 10;
     private const int InspectTimeoutSeconds = 5;
+    private const int LogTailTimeoutSeconds = 2_592_000;
+    private const int LogTailStopTimeoutMs = 2_000;
+    private const int MaxLogLineBufferChars = 65_536;
     private const int CommandNotFoundExitCode = 127;
     private const int SidecarInspectFieldCount = 3;
     private const int MaxDnsLabelLength = 63;
@@ -60,11 +63,16 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
         "command not found"
     ];
 
+    private sealed record SidecarLogTailHandle(CancellationTokenSource Cts, Task TailTask);
+
     private readonly IProcessRunner _processRunner;
     private readonly IEnvoyConfigGenerator _configGenerator;
     private readonly IContainerRuntimeDetector _runtimeDetector;
+    private readonly IEnvoyEgressAuditService _auditService;
     private readonly ILogger<EnvoyEgressProxyManager> _logger;
     private readonly ConcurrentDictionary<string, string> _activeSidecarConfigPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SidecarLogTailHandle> _logTailHandles = new(StringComparer.OrdinalIgnoreCase);
+    private int _disposed;
 
     internal string? TempDirectoryOverride { get; set; }
 
@@ -72,11 +80,13 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
         IProcessRunner processRunner,
         IEnvoyConfigGenerator configGenerator,
         IContainerRuntimeDetector runtimeDetector,
+        IEnvoyEgressAuditService auditService,
         ILogger<EnvoyEgressProxyManager> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _configGenerator = configGenerator ?? throw new ArgumentNullException(nameof(configGenerator));
         _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
+        _auditService = auditService ?? throw new ArgumentNullException(nameof(auditService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -198,6 +208,7 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
         if (reusableSession != null)
         {
             _activeSidecarConfigPaths[sidecarName] = configFilePath;
+            await EnsureSidecarLogTailOnReuseAsync(targetOptions, sidecarName, scope).ConfigureAwait(false);
             return reusableSession;
         }
 
@@ -219,6 +230,7 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
                 if (transparentResult.Session != null)
                 {
                     _activeSidecarConfigPaths[sidecarName] = configFilePath;
+                    await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: false).ConfigureAwait(false);
                     return transparentResult.Session;
                 }
 
@@ -239,6 +251,7 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
                 cancellationToken).ConfigureAwait(false);
 
             _activeSidecarConfigPaths[sidecarName] = configFilePath;
+            await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: false).ConfigureAwait(false);
             return explicitSession;
         }
         catch
@@ -259,6 +272,7 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
         ArgumentNullException.ThrowIfNull(targetOptions);
 
         var sidecarName = ResolveSidecarContainerName(workerContainerName, taskId);
+        await StopSidecarLogTailAsync(sidecarName).ConfigureAwait(false);
         await TryRemoveContainerAsync(targetOptions, sidecarName, cancellationToken).ConfigureAwait(false);
 
         var configPath = _activeSidecarConfigPaths.TryRemove(sidecarName, out var trackedPath)
@@ -266,6 +280,328 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager
             : ResolveConfigFilePath(sidecarName);
 
         TryDeleteConfigFile(configPath);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1)
+        {
+            return;
+        }
+
+        var sidecarNames = _logTailHandles.Keys.ToList();
+        var pending = new List<(CancellationTokenSource Cts, Task TailTask)>(sidecarNames.Count);
+
+        foreach (var sidecarName in sidecarNames)
+        {
+            if (_logTailHandles.TryRemove(sidecarName, out var handle))
+            {
+                try
+                {
+                    handle.Cts.Cancel();
+                }
+                catch (ObjectDisposedException ex)
+                {
+                    _logger.LogDebug(ex, "Log tail CTS for sidecar '{SidecarName}' was already disposed.", sidecarName);
+                }
+                pending.Add((handle.Cts, handle.TailTask));
+            }
+        }
+
+        if (pending.Count > 0)
+        {
+            try
+            {
+                Task.WaitAll(pending.Select(p => p.TailTask).ToArray(), TimeSpan.FromMilliseconds(LogTailStopTimeoutMs));
+            }
+            catch (AggregateException ex)
+            {
+                _logger.LogDebug(ex, "One or more Envoy sidecar log tail tasks faulted or cancelled during Dispose.");
+            }
+
+            foreach (var (cts, tailTask) in pending)
+            {
+                DisposeCtsWhenTaskCompletes(cts, tailTask);
+            }
+        }
+    }
+
+    private async Task EnsureSidecarLogTailOnReuseAsync(
+        ContainerExecutorOptions targetOptions,
+        string sidecarName,
+        SandboxScopeDescriptor scope)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        if (_logTailHandles.TryGetValue(sidecarName, out var existing) && !existing.TailTask.IsCompleted)
+        {
+            return;
+        }
+
+        // Re-attaching after restart/completion: start from --tail 0 to avoid replaying historical BLOCKED alerts.
+        await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: true).ConfigureAwait(false);
+    }
+
+    private async Task StartSidecarLogTailAsync(
+        ContainerExecutorOptions targetOptions,
+        string sidecarName,
+        SandboxScopeDescriptor scope,
+        bool onlyNewEntries)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        await StopSidecarLogTailAsync(sidecarName).ConfigureAwait(false);
+
+        string[] logArgs = onlyNewEntries
+            ? ["logs", "-f", "--tail", "0", sidecarName]
+            : ["logs", "-f", sidecarName];
+
+        var logSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+            targetOptions,
+            logArgs,
+            timeoutSeconds: LogTailTimeoutSeconds);
+
+        var cts = new CancellationTokenSource();
+        var workspaceId = scope.WorkspaceId;
+        var taskId = scope.TaskId;
+
+        var tailTask = Task.Run(
+            () => RunLogTailLoopAsync(logSpec, sidecarName, workspaceId, taskId, cts.Token),
+            CancellationToken.None);
+
+        var handle = new SidecarLogTailHandle(cts, tailTask);
+        if (!_logTailHandles.TryAdd(sidecarName, handle))
+        {
+            await StopHandleAsync(sidecarName, handle).ConfigureAwait(false);
+            return;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0 &&
+            _logTailHandles.TryRemove(new KeyValuePair<string, SidecarLogTailHandle>(sidecarName, handle)))
+        {
+            await StopHandleAsync(sidecarName, handle).ConfigureAwait(false);
+        }
+    }
+
+    private async Task StopSidecarLogTailAsync(string sidecarName)
+    {
+        if (_logTailHandles.TryRemove(sidecarName, out var existing))
+        {
+            await StopHandleAsync(sidecarName, existing).ConfigureAwait(false);
+        }
+    }
+
+    private async Task StopHandleAsync(string sidecarName, SidecarLogTailHandle handle)
+    {
+        try
+        {
+            handle.Cts.Cancel();
+        }
+        catch (ObjectDisposedException ex)
+        {
+            _logger.LogDebug(ex, "Log tail CTS for sidecar '{SidecarName}' was already disposed.", sidecarName);
+        }
+
+        try
+        {
+            await handle.TailTask.WaitAsync(TimeSpan.FromMilliseconds(LogTailStopTimeoutMs)).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogDebug("Timed out waiting for Envoy sidecar log tail '{SidecarName}' to stop.", sidecarName);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected during cancellation/teardown.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Envoy sidecar log tail '{SidecarName}' ended with exception during shutdown.", sidecarName);
+        }
+        finally
+        {
+            DisposeCtsWhenTaskCompletes(handle.Cts, handle.TailTask);
+        }
+    }
+
+    private static void DisposeCtsWhenTaskCompletes(CancellationTokenSource cts, Task tailTask)
+    {
+        if (tailTask.IsCompleted)
+        {
+            cts.Dispose();
+            return;
+        }
+
+        _ = tailTask.ContinueWith(
+            static (_, state) => ((CancellationTokenSource)state!).Dispose(),
+            cts,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private async Task RunLogTailLoopAsync(
+        ProcessStartSpec logSpec,
+        string sidecarName,
+        int? workspaceId,
+        int? taskId,
+        CancellationToken cancellationToken)
+    {
+        var lineBuffer = new StringBuilder();
+        var discardUntilNewline = false;
+        try
+        {
+            var stream = _processRunner.RunStreamingAsync(logSpec, cancellationToken);
+            if (stream is null)
+            {
+                _logger.LogDebug(
+                    "Process runner returned null stream when tailing Envoy sidecar logs for '{SidecarName}'.",
+                    sidecarName);
+                return;
+            }
+
+            await foreach (var chunk in stream.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                if (chunk.Kind != ProcessStreamKind.StandardOutput || string.IsNullOrEmpty(chunk.Text))
+                {
+                    continue;
+                }
+
+                FlushCompletedLines(lineBuffer, ref discardUntilNewline, chunk.Text, workspaceId, taskId, sidecarName);
+            }
+
+            FlushTrailingBuffer(lineBuffer, ref discardUntilNewline, workspaceId, taskId, sidecarName);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogDebug("Stopped Envoy sidecar log tail for '{SidecarName}'.", sidecarName);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Envoy sidecar log tail failed for '{SidecarName}'.", sidecarName);
+        }
+    }
+
+    private void FlushCompletedLines(
+        StringBuilder lineBuffer,
+        ref bool discardUntilNewline,
+        string text,
+        int? workspaceId,
+        int? taskId,
+        string sidecarName)
+    {
+        var startIndex = 0;
+        while (startIndex < text.Length)
+        {
+            var newlineIndex = text.IndexOf('\n', startIndex);
+            if (newlineIndex < 0)
+            {
+                if (discardUntilNewline)
+                {
+                    break;
+                }
+
+                var remaining = text.AsSpan(startIndex);
+                if (lineBuffer.Length + remaining.Length > MaxLogLineBufferChars)
+                {
+                    _logger.LogDebug(
+                        "Discarding oversized partial Envoy sidecar log line buffer ({Length} chars) for '{SidecarName}'.",
+                        lineBuffer.Length + remaining.Length,
+                        sidecarName);
+                    lineBuffer.Clear();
+                    discardUntilNewline = true;
+                }
+                else
+                {
+                    lineBuffer.Append(remaining);
+                }
+
+                break;
+            }
+
+            if (discardUntilNewline)
+            {
+                lineBuffer.Clear();
+                discardUntilNewline = false;
+                startIndex = newlineIndex + 1;
+                continue;
+            }
+
+            var segment = text.AsSpan(startIndex, newlineIndex - startIndex);
+            string line;
+            if (lineBuffer.Length > 0)
+            {
+                if (lineBuffer.Length + segment.Length > MaxLogLineBufferChars)
+                {
+                    _logger.LogDebug(
+                        "Discarding oversized Envoy sidecar log line ({Length} chars) for '{SidecarName}'.",
+                        lineBuffer.Length + segment.Length,
+                        sidecarName);
+                    lineBuffer.Clear();
+                    startIndex = newlineIndex + 1;
+                    continue;
+                }
+
+                lineBuffer.Append(segment);
+                line = lineBuffer.ToString();
+                lineBuffer.Clear();
+            }
+            else
+            {
+                if (segment.Length > MaxLogLineBufferChars)
+                {
+                    _logger.LogDebug(
+                        "Discarding oversized Envoy sidecar log line ({Length} chars) for '{SidecarName}'.",
+                        segment.Length,
+                        sidecarName);
+                    startIndex = newlineIndex + 1;
+                    continue;
+                }
+
+                line = segment.ToString();
+            }
+
+            var trimmedLine = line.TrimEnd('\r');
+            if (trimmedLine.Length > 0)
+            {
+                _auditService.IngestLogLine(trimmedLine, workspaceId, taskId, sidecarName);
+            }
+
+            startIndex = newlineIndex + 1;
+        }
+    }
+
+    private void FlushTrailingBuffer(
+        StringBuilder lineBuffer,
+        ref bool discardUntilNewline,
+        int? workspaceId,
+        int? taskId,
+        string sidecarName)
+    {
+        if (discardUntilNewline)
+        {
+            lineBuffer.Clear();
+            discardUntilNewline = false;
+            return;
+        }
+
+        if (lineBuffer.Length == 0)
+        {
+            return;
+        }
+
+        var trailing = lineBuffer.ToString().TrimEnd('\r');
+        lineBuffer.Clear();
+        if (trailing.Length > 0)
+        {
+            _auditService.IngestLogLine(trailing, workspaceId, taskId, sidecarName);
+        }
     }
 
     private async Task<EnvoySidecarSession?> TryReuseExistingSidecarAsync(

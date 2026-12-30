@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Hubs;
 
@@ -179,6 +180,21 @@ public class OperationsTelemetryService : InMemoryOperationsTelemetryService
             catch (Exception ex)
             {
                 TelemetryLogger.LogDebug(ex, "Failed to broadcast ReceiveActiveTask (cleared)");
+            }
+        });
+    }
+
+    protected override void NotifyEgressBlocked(EgressBlockedEvent blockedEvent)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _hubContext.Clients.All.ReceiveEgressBlocked(blockedEvent);
+            }
+            catch (Exception ex)
+            {
+                TelemetryLogger.LogDebug(ex, "Failed to broadcast ReceiveEgressBlocked for {EventId}", blockedEvent.EventId);
             }
         });
     }

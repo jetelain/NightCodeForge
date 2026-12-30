@@ -695,4 +695,79 @@ public class TelemetryProcessRunnerTests
 
         innerSession.Verify(s => s.DisposeAsync(), Times.Once);
     }
+
+    [Fact]
+    public async Task RunStreamingAsync_SuppressesPersistentEnvoySidecarLogTailFromShellTelemetry()
+    {
+        var spec = new ProcessStartSpec
+        {
+            FileName = "docker",
+            ArgumentList = ["logs", "-f", "ncf-envoy-ncf-wks-1-task-42"]
+        };
+
+        _innerRunner
+            .Setup(r => r.RunStreamingAsync(spec, It.IsAny<CancellationToken>()))
+            .Returns(EmitChunksAsync());
+
+        var chunks = new List<ProcessStreamChunk>();
+        await foreach (var chunk in _runner.RunStreamingAsync(spec))
+        {
+            chunks.Add(chunk);
+        }
+
+        Assert.Single(chunks);
+        Assert.Equal("{\"action\":\"ALLOWED\"}", chunks[0].Text);
+        _telemetryService.Verify(t => t.RecordShellCommandStarted(It.IsAny<ShellCommandRecord>()), Times.Never);
+        _telemetryService.Verify(t => t.UpdateShellCommandOutput(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RunStreamingAsync_SuppressesWslWrappedPodmanLogsFollowTailZeroSidecar()
+    {
+        var spec = new ProcessStartSpec
+        {
+            FileName = "wsl.exe",
+            Arguments = "-d Ubuntu --exec podman logs -f --tail 0 \"ncf-envoy-task42\""
+        };
+
+        _innerRunner
+            .Setup(r => r.RunStreamingAsync(spec, It.IsAny<CancellationToken>()))
+            .Returns(EmitChunksAsync());
+
+        var chunks = new List<ProcessStreamChunk>();
+        await foreach (var chunk in _runner.RunStreamingAsync(spec))
+        {
+            chunks.Add(chunk);
+        }
+
+        Assert.Single(chunks);
+        _telemetryService.Verify(t => t.RecordShellCommandStarted(It.IsAny<ShellCommandRecord>()), Times.Never);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("docker", "exec ncf-envoy-foo tail -f /var/log/logs")]
+    [InlineData("echo", "logs -f ncf-envoy-123")]
+    [InlineData("docker", "logs -f app-container")]
+    public async Task RunStreamingAsync_DoesNotSuppressUnrelatedCommandsContainingLogsOrSidecarPrefix(
+        string fileName,
+        string arguments)
+    {
+        var spec = new ProcessStartSpec { FileName = fileName, Arguments = arguments };
+        _innerRunner
+            .Setup(r => r.RunStreamingAsync(spec, It.IsAny<CancellationToken>()))
+            .Returns(EmitChunksAsync());
+
+        await foreach (var _ in _runner.RunStreamingAsync(spec)) { }
+
+        _telemetryService.Verify(t => t.RecordShellCommandStarted(It.IsAny<ShellCommandRecord>()), Times.Once);
+        _telemetryService.Verify(t => t.RecordShellCommandCompleted(It.IsAny<ShellCommandRecord>()), Times.Once);
+    }
+
+    private static async IAsyncEnumerable<ProcessStreamChunk> EmitChunksAsync()
+    {
+        yield return new ProcessStreamChunk(ProcessStreamKind.StandardOutput, "{\"action\":\"ALLOWED\"}");
+        await Task.CompletedTask;
+    }
 }

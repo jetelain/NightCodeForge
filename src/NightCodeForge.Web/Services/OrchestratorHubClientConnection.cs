@@ -62,6 +62,7 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
     public event Action<bool, string?, string?>? OnOperationsStatusChanged;
     public event Action<NightCodeForge.Core.Workflow.ActiveTaskSummary?>? OnActiveTaskReceived;
     public event Action<int, int>? OnPendingCountsReceived;
+    public event Action<EgressBlockedEvent>? OnEgressBlockedReceived;
     public event Action<HubConnectionState>? OnConnectionStateChanged;
 
     public OrchestratorHubClientConnection(
@@ -271,7 +272,11 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
         hub.On<bool, string?, string?>("ReceiveOperationsStatusChanged", TriggerOperationsStatusChanged);
         hub.On<NightCodeForge.Core.Workflow.ActiveTaskSummary?>("ReceiveActiveTask", TriggerActiveTask);
         hub.On<int, int>("ReceivePendingCounts", TriggerPendingCounts);
+        hub.On<EgressBlockedEvent>("ReceiveEgressBlocked", TriggerEgressBlocked);
     }
+
+    public void TriggerEgressBlocked(EgressBlockedEvent blockedEvent) =>
+        OnEgressBlockedReceived?.Invoke(blockedEvent);
 
     public void TriggerPendingCounts(int pendingQuestionCount, int pendingReviewCount)
     {

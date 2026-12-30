@@ -105,4 +105,9 @@ public interface IOrchestratorHubClient
     /// Live operations telemetry: authoritative pending clarification question and pending review task counts.
     /// </summary>
     Task ReceivePendingCounts(int pendingQuestionCount, int pendingReviewCount);
+
+    /// <summary>
+    /// Live operations telemetry: an outbound container connection was blocked by the Envoy egress whitelist.
+    /// </summary>
+    Task ReceiveEgressBlocked(NightCodeForge.Core.Security.EgressBlockedEvent blockedEvent);
 }

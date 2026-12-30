@@ -335,6 +335,9 @@ public sealed class DockerImageSystemE2ETests
                         ctx.Runner,
                         new NightCodeForge.Core.Services.Security.EnvoyConfigGenerator(),
                         ctx.RuntimeDetector,
+                        new NightCodeForge.Core.Services.Security.EnvoyEgressAuditService(
+                            new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance),
+                            NullLogger<NightCodeForge.Core.Services.Security.EnvoyEgressAuditService>.Instance),
                         NullLogger<EnvoyEgressProxyManager>.Instance)),
                 ctx.PathResolver,
                 ctx.RuntimeDetector,
