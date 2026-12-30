@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Agents.ExternalProcess;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Infrastructure.Execution;
 
 namespace NightCodeForge.Agents.Acp;
 
@@ -35,6 +36,8 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
 
     private readonly IProcessRunner _processRunner;
     private readonly IWslMetadataService _wslMetadataService;
+    private readonly IContainerRuntimeDetector _runtimeDetector;
+    private readonly IContainerAcpProvisioner _acpProvisioner;
     private readonly Func<string, bool> _fileExists;
     private readonly ILogger<AcpHarnessCatalogService> _logger;
     private readonly ConcurrentDictionary<string, AcpCatalogProviderStatus> _cache = new(StringComparer.OrdinalIgnoreCase);
@@ -43,19 +46,25 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
     public AcpHarnessCatalogService(
         IProcessRunner processRunner,
         IWslMetadataService wslMetadataService,
+        IContainerRuntimeDetector runtimeDetector,
+        IContainerAcpProvisioner acpProvisioner,
         ILogger<AcpHarnessCatalogService> logger)
-        : this(processRunner, wslMetadataService, File.Exists, logger)
+        : this(processRunner, wslMetadataService, runtimeDetector, acpProvisioner, File.Exists, logger)
     {
     }
 
     public AcpHarnessCatalogService(
         IProcessRunner processRunner,
         IWslMetadataService wslMetadataService,
+        IContainerRuntimeDetector runtimeDetector,
+        IContainerAcpProvisioner acpProvisioner,
         Func<string, bool> fileExists,
         ILogger<AcpHarnessCatalogService> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
+        _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
+        _acpProvisioner = acpProvisioner ?? throw new ArgumentNullException(nameof(acpProvisioner));
         _fileExists = fileExists ?? throw new ArgumentNullException(nameof(fileExists));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -112,6 +121,12 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
         var (detectedPath, isWsl, wslDistro) = await DiscoverAgyBinaryAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(detectedPath))
         {
+            var containerStatus = await TryProbeContainerVolumeAsync(cancellationToken);
+            if (containerStatus != null)
+            {
+                return containerStatus;
+            }
+
             return new AcpCatalogProviderStatus(
                 KnownAcpCatalogIds.Antigravity,
                 AntigravityDisplayName,
@@ -121,7 +136,7 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
                 ExecutionTargetDescription: null,
                 ServerVersion: null,
                 AccountTierName: null,
-                DiagnosticMessage: "Antigravity CLI (agy) was not detected in WSL2 (~/.local/bin/agy) or on the host PATH.",
+                DiagnosticMessage: "Antigravity CLI (agy) was not detected in WSL2 (~/.local/bin/agy), host PATH, or container volume (ncf-acp-tools-*).",
                 AvailableModels: DefaultAntigravityModels);
         }
 
@@ -180,6 +195,57 @@ public class AcpHarnessCatalogService : IAcpHarnessCatalogService
                 ? probe.DiagnosticMessage
                 : $"Authentication required. Run '{loginHint}' to sign in.",
             AvailableModels: DefaultAntigravityModels);
+    }
+
+    private async Task<AcpCatalogProviderStatus?> TryProbeContainerVolumeAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var isWindows = OperatingSystem.IsWindows();
+            var distro = isWindows ? _wslMetadataService.GetDefaultDistributionName() : null;
+            var runtime = await _runtimeDetector.DetectAsync(
+                useWsl: isWindows,
+                wslDistribution: distro,
+                wslExecutable: ContainerRuntimeDetector.DefaultWslExecutable,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var version = await _acpProvisioner.ProbeAgyVersionAsync(
+                runtime,
+                useWsl: isWindows,
+                wslDistribution: distro,
+                wslExecutable: ContainerRuntimeDetector.DefaultWslExecutable,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                return null;
+            }
+
+            var volumeName = _acpProvisioner.GetAcpToolsVolumeName(runtime.ContainerArchitecture);
+            var hasToken = await CheckAuthenticationTokenAsync(isWsl: isWindows, distro, cancellationToken).ConfigureAwait(false);
+            return new AcpCatalogProviderStatus(
+                KnownAcpCatalogIds.Antigravity,
+                AntigravityDisplayName,
+                IsInstalled: true,
+                IsAuthenticated: hasToken,
+                DetectedExecutablePath: "/opt/ncf-acp/agy",
+                ExecutionTargetDescription: $"Container Volume ({volumeName})",
+                ServerVersion: version,
+                AccountTierName: null,
+                DiagnosticMessage: hasToken
+                    ? null
+                    : "Authentication required. Run 'agy login' on the host to populate ~/.gemini credentials.",
+                AvailableModels: DefaultAntigravityModels);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Container volume ACP probe failed.");
+            return null;
+        }
     }
 
     private async Task<(string? Path, bool IsWsl, string? WslDistro)> DiscoverAgyBinaryAsync(CancellationToken cancellationToken)

@@ -46,11 +46,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("wsluser");
         pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("wsluser");
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns([]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>()))
             .Returns("1000:1000");
@@ -64,10 +59,11 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             }),
             Options.Create(new SecurityOptions { AirGappedMode = airGappedMode }),
             pathResolverMock.Object,
-            sdkMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = useWsl
@@ -106,7 +102,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
 
     private static string BuildMountsInspectOutput(ContainerExecutorOptions options) =>
         string.Concat(ContainerMountAndDriftBuilder.BuildVolumeMounts(options)
-            .Select(m => $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
+            .Select(m => $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
 
     private static Mock<IProcessRunner> CreateDriftRunner(
         string mountsOut,
@@ -128,7 +124,7 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
                 .Returns(result);
         }
 
-        SetupInspect("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}",
+        SetupInspect("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}",
             new ProcessExecutionResult(0, mountsOut, string.Empty));
         SetupInspect("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}",
             new ProcessExecutionResult(0, string.Empty, string.Empty));
@@ -728,7 +724,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/wsluser/wks/1",
             MountPackageCaches = true,
-            MountHostSdks = false,
             UseWsl = true,
             WslUserName = "wsluser",
             ExpandTildeInMounts = true,
@@ -765,7 +760,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/wsluser/wks/1",
             MountPackageCaches = true,
-            MountHostSdks = false,
             UseWsl = true,
             WslUserName = "wsluser",
             ExpandTildeInMounts = true,
@@ -802,7 +796,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/wsluser/wks/1",
             MountPackageCaches = true,
-            MountHostSdks = false,
             UseWsl = true,
             WslUserName = "wsluser",
             ExpandTildeInMounts = true,
@@ -1132,11 +1125,6 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns(wslUserName!);
         pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns(wslUserName!);
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns([]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>()))
             .Returns("0:0");
@@ -1160,10 +1148,11 @@ public sealed class Step1183DockerDiagnosticsAndNuGetConfigTests : IDisposable
             }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
-            sdkMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
         factory.IsWindowsOverride = true;
 

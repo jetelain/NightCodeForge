@@ -13,6 +13,7 @@ public class CodeStackTests
         Assert.Equal("python", CodeStack.Python);
         Assert.Equal("rust", CodeStack.Rust);
         Assert.Equal("go", CodeStack.Go);
+        Assert.Equal("jvm", CodeStack.Jvm);
         Assert.Equal("universal", CodeStack.Universal);
     }
 
@@ -24,8 +25,9 @@ public class CodeStackTests
         Assert.Contains(CodeStack.Python, CodeStack.All);
         Assert.Contains(CodeStack.Rust, CodeStack.All);
         Assert.Contains(CodeStack.Go, CodeStack.All);
+        Assert.Contains(CodeStack.Jvm, CodeStack.All);
         Assert.Contains(CodeStack.Universal, CodeStack.All);
-        Assert.Equal(6, CodeStack.All.Count);
+        Assert.Equal(7, CodeStack.All.Count);
     }
 
     [Theory]
@@ -56,7 +58,7 @@ public class CodeStackTests
     [InlineData("universal", CodeStack.Universal)]
     [InlineData("UNIVERSAL", CodeStack.Universal)]
     [InlineData("ruby", "ruby")]
-    [InlineData("  JAVA  ", "java")]
+    [InlineData("  JAVA  ", CodeStack.Jvm)]
     public void NormalizeStack_ReturnsExpectedNormalizedValue(string? input, string expected)
     {
         var result = CodeStack.NormalizeStack(input);

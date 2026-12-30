@@ -10,7 +10,8 @@ namespace NightCodeForge.Web.Tests;
 
 public class HostSdkInspectorTabTests : BunitContext
 {
-    private readonly Mock<IHostSdkDiscoveryService> _sdkDiscoveryMock = new();
+    private readonly Mock<IContainerRuntimeDetector> _runtimeDetectorMock = new();
+    private readonly Mock<IContainerAcpProvisioner> _acpProvisionerMock = new();
     private readonly Mock<ICompanionToolInstaller> _companionInstallerMock = new();
     private readonly Mock<IWslMetadataService> _wslServiceMock = new();
     private readonly ToastService _toastService;
@@ -27,46 +28,53 @@ public class HostSdkInspectorTabTests : BunitContext
             new("codecondenser", "Pmad.CodeCondenser", new[] { "dotnet" })
         };
         _companionInstallerMock.SetupGet(c => c.KnownTools).Returns(knownTools);
+        _companionInstallerMock.Setup(c => c.IsToolInstalledAsync("csnav", It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _companionInstallerMock.Setup(c => c.IsToolInstalledAsync("mdfetch", It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        _companionInstallerMock.Setup(c => c.IsToolInstalledAsync("codecondenser", It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
 
-        var details = new HostSdkDiscoveryDetails(
-            MountPaths: new List<string> { "/usr/bin/dotnet" },
-            EnvironmentVariables: new Dictionary<string, string> { ["DOTNET_ROOT"] = "/usr/share/dotnet" },
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["dotnet"] = "/usr/bin/dotnet",
-                ["csnav"] = "/home/user/.dotnet/tools/csnav"
-                // mdfetch and codecondenser are missing
-            });
+        _runtimeDetectorMock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
 
-        _sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetailsAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(details);
+        _acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>()))
+            .Returns<string>(arch => $"ncf-acp-tools-{arch}");
+        _acpProvisionerMock.Setup(p => p.ProbeAgyVersionAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("1.2.3");
 
-        Services.AddSingleton(_sdkDiscoveryMock.Object);
+        Services.AddSingleton(_runtimeDetectorMock.Object);
+        Services.AddSingleton(_acpProvisionerMock.Object);
         Services.AddSingleton(_companionInstallerMock.Object);
         Services.AddSingleton(_wslServiceMock.Object);
         Services.AddSingleton(_toastService);
     }
 
     [Fact]
-    public void HostSdkInspectorTab_RendersCompanionToolsSection_AndStatuses()
+    public void HostSdkInspectorTab_RendersRuntimeVolumesAndCompanionToolsStatuses()
     {
         var cut = Render<HostSdkInspectorTab>();
 
+        Assert.Contains("Container Runtime", cut.Markup);
+        Assert.Contains("docker", cut.Markup);
+        Assert.Contains("amd64", cut.Markup);
+        Assert.Contains("ncf-acp-tools-amd64", cut.Markup);
         Assert.Contains("Stack Companion Tools (csnav, mdfetch, codecondenser)", cut.Markup);
 
-        // csnav is present in CommandPaths -> Installed
         Assert.Contains("csnav", cut.Markup);
         Assert.Contains("🟢 Installed", cut.Markup);
-        Assert.Contains("/home/user/.dotnet/tools/csnav", cut.Markup);
-
-        // mdfetch and codecondenser are missing -> Missing
         Assert.Contains("mdfetch", cut.Markup);
         Assert.Contains("codecondenser", cut.Markup);
         Assert.Contains("🟡 Missing", cut.Markup);
     }
 
     [Fact]
-    public void HostSdkInspectorTab_ClickingAutoInstall_InvokesCompanionInstaller()
+    public void HostSdkInspectorTab_ClickingInstallHostTools_InvokesCompanionInstaller()
     {
         var isWindows = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows);
         _companionInstallerMock.Setup(c => c.EnsureToolsInstalledAsync("dotnet", It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -74,7 +82,7 @@ public class HostSdkInspectorTabTests : BunitContext
 
         var cut = Render<HostSdkInspectorTab>();
 
-        var installBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Auto-Install Missing Tools"));
+        var installBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Install Host Tools"));
         installBtn.Click();
 
         if (isWindows)

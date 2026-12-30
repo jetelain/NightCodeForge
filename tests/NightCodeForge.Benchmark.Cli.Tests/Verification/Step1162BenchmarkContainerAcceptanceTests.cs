@@ -59,8 +59,8 @@ public sealed class Step1162BenchmarkContainerAcceptanceTests : IDisposable
             return;
         }
 
-        var (factory, sdkDiscovery, _) = CreateRuntimeServices();
-        var validator = new BenchmarkToolchainPreflightValidator(sdkDiscovery, factory, Mock.Of<IBenchmarkCustomImageBuilder>());
+        var (factory, runtimeDetector, stackBuilder, _) = CreateRuntimeServices();
+        var validator = new BenchmarkToolchainPreflightValidator(runtimeDetector, stackBuilder, factory, Mock.Of<IBenchmarkCustomImageBuilder>());
 
         foreach (var category in new[] { BenchmarkProblemCategory.Implementation, BenchmarkProblemCategory.CodeReview })
         {
@@ -89,7 +89,7 @@ public sealed class Step1162BenchmarkContainerAcceptanceTests : IDisposable
             return;
         }
 
-        var (factory, _, providerOptions) = CreateRuntimeServices();
+        var (factory, _, _, providerOptions) = CreateRuntimeServices();
 
         // 1. Mocha fixture (pinned Node-18-compatible mocha@10.8.2 + pre-seeded poisoned /tmp/ncf-mocha-junit/node_modules/mocha)
         var mochaDir = Path.Combine(_testRoot, "mocha-wks");
@@ -228,7 +228,7 @@ public sealed class Step1162BenchmarkContainerAcceptanceTests : IDisposable
         Assert.Contains(parsed, o => o.Passed && o.Name.Contains(expectedTestNameFragment, StringComparison.OrdinalIgnoreCase));
     }
 
-    private (ContainerEnvironmentFactory Factory, HostSdkDiscoveryService SdkDiscovery, IOptions<ExecutionEnvironmentProviderOptions> ProviderOptions) CreateRuntimeServices()
+    private (ContainerEnvironmentFactory Factory, ContainerRuntimeDetector RuntimeDetector, ContainerStackImageBuilder StackBuilder, IOptions<ExecutionEnvironmentProviderOptions> ProviderOptions) CreateRuntimeServices()
     {
         var processRunner = new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance);
         var wslMetadata = new WslMetadataService(processRunner, Options.Create(new ExecutionEnvironmentProviderOptions()), NullLogger<WslMetadataService>.Instance);
@@ -236,7 +236,9 @@ public sealed class Step1162BenchmarkContainerAcceptanceTests : IDisposable
         {
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
-        var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadata, providerOptions, NullLogger<HostSdkDiscoveryService>.Instance);
+        var runtimeDetector = new ContainerRuntimeDetector(processRunner, providerOptions, NullLogger<ContainerRuntimeDetector>.Instance);
+        var stackBuilder = new ContainerStackImageBuilder(processRunner, providerOptions, NullLogger<ContainerStackImageBuilder>.Instance);
+        var acpProvisioner = new ContainerAcpProvisioner(processRunner, stackBuilder, providerOptions, NullLogger<ContainerAcpProvisioner>.Instance);
         var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
         var pathResolver = new WorkspacePathResolver(wslMetadata, providerOptions);
         var factory = new ContainerEnvironmentFactory(
@@ -244,13 +246,14 @@ public sealed class Step1162BenchmarkContainerAcceptanceTests : IDisposable
             providerOptions,
             Options.Create(new SecurityOptions()),
             pathResolver,
-            sdkDiscovery,
+            runtimeDetector,
+            stackBuilder,
+            acpProvisioner,
             identityResolver,
             new Mock<IOperationsTelemetryService>().Object,
-            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
 
-        return (factory, sdkDiscovery, providerOptions);
+        return (factory, runtimeDetector, stackBuilder, providerOptions);
     }
 
     private static bool RunQuickCheck(bool useWsl, string command)

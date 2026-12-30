@@ -66,8 +66,7 @@ public sealed class Step1164ShellFramingAndEnvParityTests
         var options = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1164-preamble",
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         };
 
         var defaultPreamble = await CapturePreambleAsync(options);
@@ -109,7 +108,6 @@ public sealed class Step1164ShellFramingAndEnvParityTests
         {
             ContainerNameOrId = "ncf-step1164-offline-preamble",
             MountPackageCaches = true,
-            MountHostSdks = false,
             DisableNetwork = disableNetwork,
             IsRestrictedReadOnly = isRestrictedReadOnly
         };

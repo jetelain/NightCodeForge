@@ -135,9 +135,7 @@ public class AcpProcessLauncher : IAcpProcessLauncher
                 : ContainerMountAndDriftBuilder.ResolveContainerWorkingDirectory(context.WorkspacePath, containerExecutor.Options);
 
             var computedPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(containerExecutor.Options);
-            var effectiveUser = containerExecutor.Options.IsRestrictedReadOnly
-                ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid
-                : containerExecutor.Options.UserUidGid;
+            var effectiveUser = ContainerMountAndDriftBuilder.ResolveEffectiveUser(containerExecutor.Options);
 
             var dockerArgs = BuildDockerExecArgs(
                 containerExecutor.Options.ContainerNameOrId,

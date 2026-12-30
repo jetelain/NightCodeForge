@@ -64,7 +64,6 @@ public class ContainerOutputRedirectionIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60
         };

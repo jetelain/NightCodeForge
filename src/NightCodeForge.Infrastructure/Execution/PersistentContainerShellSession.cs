@@ -170,11 +170,6 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             $"export {ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}");
 
         var isManagedBaseImage = ContainerMountAndDriftBuilder.IsManagedBaseImage(_options.ContainerImage);
-        if (_options.MountHostSdks && isManagedBaseImage)
-        {
-            var dotnetRoot = ContainerMountAndDriftBuilder.ResolveDotnetRootPath(_options);
-            await _stdin.WriteLineAsync($"export {ContainerExecutorOptions.DotNetRootEnvVarName}=\"{dotnetRoot}\"");
-        }
 
         if (isManagedBaseImage)
         {
@@ -211,9 +206,10 @@ public sealed partial class PersistentContainerShellSession : IDisposable
 
         await _stdin.WriteLineAsync("if [ -d \"$HOME/.cargo/bin\" ]; then case \":$PATH:\" in *\":$HOME/.cargo/bin:\"*) ;; *) export PATH=\"$HOME/.cargo/bin:$PATH\" ;; esac; fi");
 
-        foreach (var (sdkEnvName, sdkEnvValue) in ContainerMountAndDriftBuilder.ResolveHostSdkEnvironmentVariables(_options))
+        if (_options.IncludeAndroidSdk)
         {
-            await _stdin.WriteLineAsync($"export {sdkEnvName}={ShellQuoting.QuotePosix(sdkEnvValue)}");
+            await _stdin.WriteLineAsync($"export {ContainerExecutorOptions.AndroidHomeEnvVarName}=\"{ContainerExecutorOptions.ContainerAndroidSdkPath}\"");
+            await _stdin.WriteLineAsync($"export {ContainerExecutorOptions.AndroidSdkRootEnvVarName}=\"{ContainerExecutorOptions.ContainerAndroidSdkPath}\"");
         }
 
         await _stdin.WriteLineAsync($"mkdir -p \"{ContainerExecutorOptions.ContainerVsTestArtifactsBaseDirectory}\" 2>/dev/null || true");
@@ -231,6 +227,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
             foreach (var (name, value) in ContainerExecutorOptions.PackageCacheEnvironment)
             {
                 if (string.Equals(name, ContainerExecutorOptions.CargoHomeEnvVarName, StringComparison.Ordinal) &&
+                    !ContainerMountAndDriftBuilder.ShouldUseNamedVolumeForCache(_options, isOsIndependent: false) &&
                     string.IsNullOrWhiteSpace(_options.CargoCachePath))
                 {
                     continue;
@@ -585,9 +582,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
     public static ProcessStartSpec BuildProcessStartSpec(ContainerExecutorOptions options)
     {
         var dockerArgs = new List<string> { "exec", "-i" };
-        var effectiveUser = options.IsRestrictedReadOnly
-            ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid
-            : options.UserUidGid;
+        var effectiveUser = ContainerMountAndDriftBuilder.ResolveEffectiveUser(options);
 
         if (!string.IsNullOrWhiteSpace(effectiveUser))
         {
@@ -626,9 +621,7 @@ public sealed partial class PersistentContainerShellSession : IDisposable
 
     public static ProcessStartInfo BuildProcessStartInfo(ContainerExecutorOptions options)
     {
-        var effectiveUser = options.IsRestrictedReadOnly
-            ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid
-            : options.UserUidGid;
+        var effectiveUser = ContainerMountAndDriftBuilder.ResolveEffectiveUser(options);
         var userArg = !string.IsNullOrWhiteSpace(effectiveUser) ? $"--user {effectiveUser} " : string.Empty;
         var dockerArgs = $"exec -i {userArg}{options.ContainerNameOrId} bash --noprofile --norc";
 

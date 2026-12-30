@@ -20,31 +20,69 @@ public sealed class BenchmarkToolchainPreflightValidatorTests
         CustomContainerImage = customImage
     };
 
-    private static BenchmarkToolchainPreflightValidator CreateValidator(
-        HostSdkDiscoveryDetails details,
-        IBenchmarkCustomImageBuilder? customImageBuilder = null)
+    private static (
+        BenchmarkToolchainPreflightValidator Validator,
+        Mock<IContainerRuntimeDetector> RuntimeDetector,
+        Mock<IContainerStackImageBuilder> StackBuilder,
+        Mock<IBenchmarkCustomImageBuilder> CustomImageBuilder) CreateSut()
     {
-        var sdkService = new Mock<IHostSdkDiscoveryService>();
-        sdkService
-            .Setup(s => s.DiscoverSdkDetailsAsync("Ubuntu-24.04", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(details);
+        var runtimeDetector = new Mock<IContainerRuntimeDetector>();
+        runtimeDetector.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
 
+        var stackBuilder = new Mock<IContainerStackImageBuilder>();
+        stackBuilder.Setup(b => b.IsManagedStackImage(It.IsAny<string?>()))
+            .Returns<string?>(img => string.IsNullOrWhiteSpace(img) || img.StartsWith("ncf-agent", StringComparison.OrdinalIgnoreCase) || img.StartsWith("ncf-stack-", StringComparison.OrdinalIgnoreCase));
+        stackBuilder.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec(ContainerStackImageBuilder.BaseImageTag, [], new Dictionary<string, string>(), [], false, false, null, "amd64", null, true, [], new Dictionary<string, string>()));
+        stackBuilder.Setup(b => b.EnsureImageReadyAsync(It.IsAny<ContainerStackImageSpec>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var customImageBuilder = new Mock<IBenchmarkCustomImageBuilder>();
         var containerFactory = new Mock<IContainerEnvironmentFactory>();
         containerFactory.SetupGet(f => f.DefaultWslDistribution).Returns("Ubuntu-24.04");
 
-        return new BenchmarkToolchainPreflightValidator(
-            sdkService.Object,
+        var validator = new BenchmarkToolchainPreflightValidator(
+            runtimeDetector.Object,
+            stackBuilder.Object,
             containerFactory.Object,
-            customImageBuilder ?? Mock.Of<IBenchmarkCustomImageBuilder>());
+            customImageBuilder.Object);
+
+        return (validator, runtimeDetector, stackBuilder, customImageBuilder);
     }
 
     [Fact]
-    public async Task ValidateAsync_WhenCargoAndRustcMissingOnHost_FailsFastWithActionableError()
+    public async Task ValidateAsync_WhenManagedRustStackImageReady_ReturnsNullAndMapsLanguageToStack()
     {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/usr/share/dotnet"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>()));
+        var (validator, _, stackBuilder, _) = CreateSut();
+
+        var error = await validator.ValidateAsync(
+            CreateRustInstance(),
+            BenchmarkProblemCategory.Implementation,
+            ExecutionMode.ContainerSandbox);
+
+        Assert.Null(error);
+        stackBuilder.Verify(b => b.EnsureImageReadyAsync(
+            It.Is<ContainerStackImageSpec>(s => s.ImageTag == "ncf-agent-rust:v7" && s.Stacks.Contains("rust")),
+            It.IsAny<bool>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            "docker",
+            false,
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WhenStackImageBuildFails_ReturnsFailFastError()
+    {
+        var (validator, _, stackBuilder, _) = CreateSut();
+        stackBuilder.Setup(b => b.EnsureImageReadyAsync(It.IsAny<ContainerStackImageSpec>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ContainerImageBuildException("ncf-agent-rust:v7", 1, "network error", "Failed to build ncf-agent-rust:v7"));
 
         var error = await validator.ValidateAsync(
             CreateRustInstance(),
@@ -53,236 +91,25 @@ public sealed class BenchmarkToolchainPreflightValidatorTests
 
         Assert.NotNull(error);
         Assert.Contains("burntsushi__ripgrep-2576", error);
-        Assert.Contains("rustup", error, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("custom_container_image", error);
+        Assert.Contains("ncf-agent-rust:v7", error);
     }
 
     [Fact]
-    public async Task ValidateAsync_WhenCargoAndRustcOnlyInExcludedSystemDir_FailsFast()
+    public async Task ValidateAsync_WhenBareHostOrExternalCustomImage_SkipsManagedStackBuild()
     {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/usr/share/dotnet"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/usr/bin/cargo",
-                ["rustc"] = "/usr/bin/rustc"
-            }));
+        var (validator, _, stackBuilder, _) = CreateSut();
 
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.CodeReview,
-            ExecutionMode.ContainerSandbox);
+        Assert.Null(await validator.ValidateAsync(CreateRustInstance(), BenchmarkProblemCategory.Implementation, ExecutionMode.BareHost));
+        Assert.Null(await validator.ValidateAsync(CreateRustInstance("rust:1.80"), BenchmarkProblemCategory.Implementation, ExecutionMode.ContainerSandbox));
 
-        Assert.NotNull(error);
-        Assert.Contains("/usr/bin/cargo", error);
-        Assert.Contains("excluded system directory", error);
-        Assert.Contains("rustup", error, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenCargoUsesCargoProxyWithoutMountableRustup_FailsFast()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/home/user/.cargo"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/home/user/.cargo/bin/cargo",
-                ["rustc"] = "/home/user/.cargo/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.NotNull(error);
-        Assert.Contains("RUSTUP_HOME", error);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenMountableCargoAndRustupPresent_Passes()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/home/user/.cargo", "/home/user/.rustup"],
-            EnvironmentVariables: new Dictionary<string, string> { ["RUSTUP_HOME"] = "/home/user/.rustup" },
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/home/user/.cargo/bin/cargo",
-                ["rustc"] = "/home/user/.cargo/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.Null(error);
-    }
-
-    [Theory]
-    [InlineData(BenchmarkProblemCategory.TaskReview, ExecutionMode.ContainerSandbox, BenchmarkLanguages.Rust, null)]
-    [InlineData(BenchmarkProblemCategory.Implementation, ExecutionMode.BareHost, BenchmarkLanguages.Rust, null)]
-    [InlineData(BenchmarkProblemCategory.Implementation, ExecutionMode.ContainerSandbox, BenchmarkLanguages.CSharp, null)]
-    [InlineData(BenchmarkProblemCategory.Implementation, ExecutionMode.ContainerSandbox, BenchmarkLanguages.Rust, "rust:1.80")]
-    public async Task ValidateAsync_SkipsTaskReviewNonContainerNonRustAndCustomImageInstances(
-        BenchmarkProblemCategory category,
-        ExecutionMode mode,
-        string language,
-        string? customImage)
-    {
-        var sdkService = new Mock<IHostSdkDiscoveryService>(MockBehavior.Strict);
-        var containerFactory = new Mock<IContainerEnvironmentFactory>();
-        var validator = new BenchmarkToolchainPreflightValidator(
-            sdkService.Object,
-            containerFactory.Object,
-            Mock.Of<IBenchmarkCustomImageBuilder>());
-
-        var instance = new BenchmarkInstance
-        {
-            InstanceId = "skip-test",
-            Category = category,
-            Language = language,
-            Repo = "owner/repo",
-            BaseCommit = "abc123",
-            ProblemStatement = "Task",
-            CustomContainerImage = customImage
-        };
-
-        var error = await validator.ValidateAsync(instance, category, mode);
-        Assert.Null(error);
-        sdkService.VerifyNoOtherCalls();
-    }
-
-    [Theory]
-    [InlineData("ncf-agent-base:v6")]
-    [InlineData("ncf-agent-base:v5")]
-    public async Task ValidateAsync_WhenCustomContainerImageIsManagedBaseImage_StillRunsRustPreflight(string managedImage)
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/usr/share/dotnet"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>()));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(managedImage),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.NotNull(error);
-        Assert.Contains("rustup", error, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenNonDotCargoHomeUsedWithoutMountableRustup_FailsFast()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/opt/rust/cargo"],
-            EnvironmentVariables: new Dictionary<string, string>
-            {
-                ["CARGO_HOME"] = "/opt/rust/cargo"
-            },
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/opt/rust/cargo/bin/cargo",
-                ["rustc"] = "/opt/rust/cargo/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.NotNull(error);
-        Assert.Contains("RUSTUP_HOME", error);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenCustomRustupHomeLacksRustupSuffix_FailsFastToMatchRuntimeForwarding()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/home/user/.cargo", "/opt/rust/toolchains"],
-            EnvironmentVariables: new Dictionary<string, string>
-            {
-                ["RUSTUP_HOME"] = "/opt/rust/toolchains"
-            },
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/home/user/.cargo/bin/cargo",
-                ["rustc"] = "/home/user/.cargo/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.NotNull(error);
-        Assert.Contains("RUSTUP_HOME", error);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenDistroPackagedRustupToolchainPresent_Passes()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/etc/ssl/certs", "/home/user/.rustup"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo",
-                ["rustc"] = "/home/user/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.Null(error);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenDistroRustupHasNoActiveToolchain_FailsFast()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/etc/ssl/certs", "/home/user/.rustup"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/usr/bin/cargo",
-                ["rustc"] = "/usr/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.NotNull(error);
-        Assert.Contains("excluded system directory", error);
-        Assert.Contains("rustup default stable", error);
-    }
-
-    [Fact]
-    public async Task ValidateAsync_WhenToolchainPathUsedWithoutMountableRustupHome_FailsFast()
-    {
-        var validator = CreateValidator(new HostSdkDiscoveryDetails(
-            MountPaths: ["/opt/rust/custom-toolchains"],
-            EnvironmentVariables: new Dictionary<string, string>(),
-            CommandPaths: new Dictionary<string, string>
-            {
-                ["cargo"] = "/opt/rust/custom-toolchains/toolchains/stable/bin/cargo",
-                ["rustc"] = "/opt/rust/custom-toolchains/toolchains/stable/bin/rustc"
-            }));
-
-        var error = await validator.ValidateAsync(
-            CreateRustInstance(),
-            BenchmarkProblemCategory.Implementation,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.NotNull(error);
-        Assert.Contains("RUSTUP_HOME", error);
+        stackBuilder.Verify(b => b.EnsureImageReadyAsync(
+            It.IsAny<ContainerStackImageSpec>(),
+            It.IsAny<bool>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            It.IsAny<string>(),
+            It.IsAny<bool>(),
+            It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]
@@ -292,16 +119,10 @@ public sealed class BenchmarkToolchainPreflightValidatorTests
     public async Task ValidateAsync_WhenCustomImageIsManagedPythonChildImageInContainerSandbox_EnsuresImageAcrossAllCategories(
         BenchmarkProblemCategory category)
     {
-        var imageBuilder = new Mock<IBenchmarkCustomImageBuilder>();
+        var (validator, _, _, imageBuilder) = CreateSut();
         imageBuilder.Setup(b => b.IsManagedBenchmarkImage(BenchmarkContainerImages.Python311ChildImage)).Returns(true);
         imageBuilder.Setup(b => b.EnsureImageAsync(BenchmarkContainerImages.Python311ChildImage, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-
-        var sdkService = new Mock<IHostSdkDiscoveryService>(MockBehavior.Strict);
-        var validator = new BenchmarkToolchainPreflightValidator(
-            sdkService.Object,
-            new Mock<IContainerEnvironmentFactory>().Object,
-            imageBuilder.Object);
 
         var instance = new BenchmarkInstance
         {
@@ -314,28 +135,20 @@ public sealed class BenchmarkToolchainPreflightValidatorTests
             CustomContainerImage = BenchmarkContainerImages.Python311ChildImage
         };
 
-        var error = await validator.ValidateAsync(instance, category, ExecutionMode.ContainerSandbox);
-        Assert.Null(error);
+        Assert.Null(await validator.ValidateAsync(instance, category, ExecutionMode.ContainerSandbox));
         imageBuilder.Verify(b => b.EnsureImageAsync(BenchmarkContainerImages.Python311ChildImage, It.IsAny<CancellationToken>()), Times.Once);
 
-        // BareHost mode must skip container image provisioning
-        var bareError = await validator.ValidateAsync(instance, category, ExecutionMode.BareHost);
-        Assert.Null(bareError);
+        Assert.Null(await validator.ValidateAsync(instance, category, ExecutionMode.BareHost));
         imageBuilder.Verify(b => b.EnsureImageAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
     public async Task ValidateAsync_WhenCustomImageBuildFails_ReturnsFailFastErrorMessage()
     {
-        var imageBuilder = new Mock<IBenchmarkCustomImageBuilder>();
+        var (validator, _, _, imageBuilder) = CreateSut();
         imageBuilder.Setup(b => b.IsManagedBenchmarkImage(BenchmarkContainerImages.Python311ChildImage)).Returns(true);
         imageBuilder.Setup(b => b.EnsureImageAsync(BenchmarkContainerImages.Python311ChildImage, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new BenchmarkException("Failed to build benchmark custom image 'ncf-bench-python-3.11:v1' (exit code 1): apt-get failed"));
-
-        var validator = new BenchmarkToolchainPreflightValidator(
-            new Mock<IHostSdkDiscoveryService>(MockBehavior.Strict).Object,
-            new Mock<IContainerEnvironmentFactory>().Object,
-            imageBuilder.Object);
 
         var instance = new BenchmarkInstance
         {

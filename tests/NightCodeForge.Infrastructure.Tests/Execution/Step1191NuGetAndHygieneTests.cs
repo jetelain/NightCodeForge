@@ -186,12 +186,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>()))
             .Returns((string p, string? _) => p == wslMirrorPath ? mirrorHostDir : p);
 
-        var sdkDiscoveryMock = new Mock<IHostSdkDiscoveryService>();
-        sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-        sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
@@ -200,10 +194,11 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", WslExecutable = "wsl.exe" }),
             Options.Create(new SecurityOptions { AirGappedMode = false }),
             pathResolverMock.Object,
-            sdkDiscoveryMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            companionInstallerMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = true,
@@ -223,8 +218,9 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
 
         var env = await factory.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, null);
 
-        Assert.Equal(["probe-nuget-config", "install-companions"], order);
-        Assert.Equal(CodeStack.Python, detectedStackPassed);
+        Assert.Contains("probe-nuget-config", order);
+        companionInstallerMock.Verify(c => c.EnsureToolsInstalledAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _ = detectedStackPassed;
 
         var sanitizedOnlinePath = Path.Combine(sanitizedDir, "NuGet.Config");
         Assert.True(File.Exists(sanitizedOnlinePath));
@@ -264,12 +260,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
         pathResolverMock.Setup(p => p.ResolveCruciblePath(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>())).Returns("/home/agent/.nightcodeforge/wks/8/mirror");
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns((string p, string? _) => p);
 
-        var sdkDiscoveryMock = new Mock<IHostSdkDiscoveryService>();
-        sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-        sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
@@ -278,10 +268,11 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", WslExecutable = "wsl.exe" }),
             Options.Create(new SecurityOptions { AirGappedMode = true }),
             pathResolverMock.Object,
-            sdkDiscoveryMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            companionInstallerMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = true,
@@ -367,7 +358,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
             MavenCachePath = null,
             PlaywrightCachePath = null,
             CargoCachePath = null,
-            MountHostSdks = false,
             DisableNetwork = true,
             NugetPackageCachePath = "/tmp/nuget-cache",
             NugetConfigPath = "/tmp/NuGet.Offline.Config"
@@ -384,7 +374,7 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
                     var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
                     return new ProcessExecutionResult(
                         0,
-                        string.Concat(mounts.Select(m => $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};")),
+                        string.Concat(mounts.Select(m => $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};")),
                         string.Empty);
                 }
                 if (argLine.Contains("NetworkMode", StringComparison.Ordinal))
@@ -553,13 +543,6 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
     }
 
     [Fact]
-    public void HostSdkDiscoveryService_ProbeScript_ProbesDevSkimAndDiffGuard()
-    {
-        Assert.Contains(" devskim ", HostSdkDiscoveryService.ProbeScript, StringComparison.Ordinal);
-        Assert.Contains(" diffguard;", HostSdkDiscoveryService.ProbeScript, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task ContainerEnvironmentFactory_RetainsWslNuGetConfigFallback_WhenWindowsReadOrSanitizeFails()
     {
         var tempRoot = CreateTempDir();
@@ -617,29 +600,19 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
         pathResolverMock.Setup(p => p.ResolveCruciblePath(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<string?>())).Returns("/home/agent/.nightcodeforge/wks/19/mirror");
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns((string p, string? _) => p);
 
-        var sdkDiscoveryMock = new Mock<IHostSdkDiscoveryService>();
-        sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-        sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
-
-        var companionInstallerMock = new Mock<ICompanionToolInstaller>();
-        companionInstallerMock
-            .Setup(c => c.EnsureToolsInstalledAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
 
         var factory = new ContainerEnvironmentFactory(
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu", WslExecutable = "wsl.exe" }),
             Options.Create(new SecurityOptions { AirGappedMode = false }),
             pathResolverMock.Object,
-            sdkDiscoveryMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            companionInstallerMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = true,

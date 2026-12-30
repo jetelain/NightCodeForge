@@ -90,8 +90,6 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
             UseWsl = _useWsl,
             AutoStartContainer = true,
             ProtectCloneWorkingTree = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["/usr/lib/dotnet", "/usr/share/dotnet"],
             ExtraPathDirectories = ["/usr/lib/dotnet"],
             MountPackageCaches = true,
             ExpandTildeInMounts = true,

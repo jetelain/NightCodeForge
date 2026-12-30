@@ -35,15 +35,14 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
     private readonly ExecutionEnvironmentProviderOptions _options;
     private readonly SecurityOptions _securityOptions;
     private readonly IWorkspacePathResolver _pathResolver;
-    private readonly IHostSdkDiscoveryService _sdkDiscoveryService;
+    private readonly IContainerRuntimeDetector _runtimeDetector;
+    private readonly IContainerStackImageBuilder _stackImageBuilder;
+    private readonly IContainerAcpProvisioner _acpProvisioner;
     private readonly IHostUserIdentityResolver _userIdentityResolver;
     private readonly IOperationsTelemetryService _telemetryService;
-    private readonly ICompanionToolInstaller _companionToolInstaller;
     private readonly ILogger<NightCodeForgeContainerExecutor> _containerLogger;
-    private readonly ConcurrentDictionary<(string Stack, bool UseWsl, string Distro), bool> _verifiedCompanionToolStacks = new();
     private readonly ConcurrentDictionary<(bool UseWsl, string Distro), (bool HasAgyBinary, bool HasGeminiDir)> _verifiedAcpHostPaths = new();
     private readonly ConcurrentDictionary<(bool UseWsl, string Distro, string TargetPath), bool> _verifiedPackageCacheTargets = new();
-    private readonly SemaphoreSlim _companionToolLock = new(1, 1);
     private readonly SemaphoreSlim _acpProbeLock = new(1, 1);
     private readonly SemaphoreSlim _packageCacheLock = new(1, 1);
 
@@ -52,20 +51,22 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         IOptions<ExecutionEnvironmentProviderOptions> options,
         IOptions<SecurityOptions> securityOptions,
         IWorkspacePathResolver pathResolver,
-        IHostSdkDiscoveryService sdkDiscoveryService,
+        IContainerRuntimeDetector runtimeDetector,
+        IContainerStackImageBuilder stackImageBuilder,
+        IContainerAcpProvisioner acpProvisioner,
         IHostUserIdentityResolver userIdentityResolver,
         IOperationsTelemetryService telemetryService,
-        ICompanionToolInstaller companionToolInstaller,
         ILogger<NightCodeForgeContainerExecutor> containerLogger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _options = (options ?? throw new ArgumentNullException(nameof(options))).Value ?? new ExecutionEnvironmentProviderOptions();
         _securityOptions = (securityOptions ?? throw new ArgumentNullException(nameof(securityOptions))).Value ?? new SecurityOptions();
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
-        _sdkDiscoveryService = sdkDiscoveryService ?? throw new ArgumentNullException(nameof(sdkDiscoveryService));
+        _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
+        _stackImageBuilder = stackImageBuilder ?? throw new ArgumentNullException(nameof(stackImageBuilder));
+        _acpProvisioner = acpProvisioner ?? throw new ArgumentNullException(nameof(acpProvisioner));
         _userIdentityResolver = userIdentityResolver ?? throw new ArgumentNullException(nameof(userIdentityResolver));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
-        _companionToolInstaller = companionToolInstaller ?? throw new ArgumentNullException(nameof(companionToolInstaller));
         _containerLogger = containerLogger ?? throw new ArgumentNullException(nameof(containerLogger));
     }
 
@@ -228,11 +229,36 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 EnsureHostWorkspaceMountpoint(scope.HostWorkspacePath, AttachmentConstants.AttachmentsDirectoryName, effectiveDistro);
             }
         }
-        var sdkDetails = isWindows && !useWsl
-            ? _sdkDiscoveryService.DiscoverSdkDetails(null, useWsl: false)
-            : _sdkDiscoveryService.DiscoverSdkDetails(useWsl ? targetDistro : null);
-        var sdkMountPaths = sdkDetails?.MountPaths ?? Array.Empty<string>();
-        var mountHostDotnetTools = scope.MountHostDotnetTools && (useWsl || !isWindows);
+        var runtime = await _runtimeDetector.DetectAsync(useWsl, targetDistro, _options.WslExecutable, cancellationToken)
+            .ConfigureAwait(false);
+
+        var isManagedImage = _stackImageBuilder.IsManagedStackImage(scope.ContainerImage);
+        ContainerStackImageSpec? resolvedStackSpec = null;
+        string effectiveImage;
+        if (isManagedImage)
+        {
+            var isLegacyOrDefault = string.IsNullOrWhiteSpace(scope.ContainerImage) ||
+                                    ContainerStackImageBuilder.IsLegacyManagedAlias(scope.ContainerImage);
+            if (isLegacyOrDefault)
+            {
+                resolvedStackSpec = _stackImageBuilder.ResolveStackImage(scope, runtime);
+                effectiveImage = resolvedStackSpec.ImageTag;
+            }
+            else
+            {
+                effectiveImage = scope.ContainerImage!.Trim();
+                var candidateSpec = _stackImageBuilder.ResolveStackImage(scope, runtime);
+                resolvedStackSpec = string.Equals(candidateSpec.ImageTag, effectiveImage, StringComparison.OrdinalIgnoreCase)
+                    ? candidateSpec
+                    : ContainerStackImageBuilder.TryBuildSpecForExplicitManagedImage(effectiveImage, runtime);
+            }
+        }
+        else
+        {
+            effectiveImage = scope.ContainerImage!.Trim();
+        }
+
+        var mountHostDotnetTools = scope.MountHostDotnetTools;
 
         var nugetFallbackPackagesPath = ResolveNuGetFallbackPackagesPath(scope, useWsl);
         var nugetConfigPath = await ResolveNuGetConfigPathAsync(
@@ -242,27 +268,8 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             nugetFallbackPackagesPath,
             cancellationToken);
 
-        if (mountHostDotnetTools)
-        {
-            var candidateMirrorHost = !string.IsNullOrWhiteSpace(scope.Ext4MirrorPath)
-                ? ResolveHostAccessiblePath(scope.Ext4MirrorPath, effectiveDistro)
-                : null;
-            var candidateRepoHost = !string.IsNullOrWhiteSpace(scope.RepositoryPath)
-                ? ResolveHostAccessiblePath(scope.RepositoryPath, effectiveDistro)
-                : null;
-            var detectedPreset = (!string.IsNullOrWhiteSpace(candidateMirrorHost) ? CodeStackPresets.Detect(candidateMirrorHost) : null)
-                ?? (!string.IsNullOrWhiteSpace(candidateRepoHost) ? CodeStackPresets.Detect(candidateRepoHost) : null);
-            var detectedStack = detectedPreset?.Name ?? CodeStack.DotNet;
-
-            await EnsureCompanionToolsOnceAsync(detectedStack, useWsl, targetDistro, cancellationToken);
-        }
-
         var additionalMounts = new List<ContainerVolumeMount>();
         var extraPathDirectories = new List<string>();
-        foreach (var rustBinDir in HostSdkDiscoveryService.ResolveMountableRustToolchainBinDirectories(sdkDetails))
-        {
-            extraPathDirectories.Add(rustBinDir);
-        }
 
         if (scope.ScopeKind != SandboxScopeKind.SystemNightwatch)
         {
@@ -276,20 +283,6 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
                 hostPath: hostSkillsDir,
                 containerPath: ContainerExecutorOptions.HostSkillsContainerPath,
                 isReadOnly: true));
-        }
-
-        if (mountHostDotnetTools)
-        {
-            var hostToolsSource = useWsl
-                ? "~/.dotnet/tools"
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools");
-            if (useWsl || Directory.Exists(hostToolsSource))
-            {
-                additionalMounts.Add(new(
-                    hostPath: hostToolsSource,
-                    containerPath: ContainerExecutorOptions.HostDotnetToolsContainerPath,
-                    isReadOnly: true));
-            }
         }
 
         if (scope.SecurityTier != SandboxSecurityTier.RestrictedReadOnly &&
@@ -316,15 +309,24 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             var (hasAgyBinary, hasGeminiDir) = await ProbeAcpHostPathsOnceAsync(useWsl, targetDistro, cancellationToken);
             var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-            if (hasAgyBinary && (useWsl || !isWindows))
+            if (useWsl && hasAgyBinary)
             {
-                var agySource = useWsl
-                    ? WslAgyBinaryPath
-                    : Path.Combine(userProfile, ".local", "bin", "agy");
                 additionalMounts.Add(new(
-                    hostPath: agySource,
+                    hostPath: WslAgyBinaryPath,
                     containerPath: ContainerExecutorOptions.HostAgyContainerBinaryPath,
                     isReadOnly: true));
+                extraPathDirectories.Add(ContainerExecutorOptions.HostAgyContainerDirectory);
+            }
+            else if (!useWsl)
+            {
+                var volumeArch = resolvedStackSpec?.EffectiveVolumeArchitecture
+                    ?? ContainerRuntimeDetector.NormalizeArchitecture(runtime.ContainerArchitecture);
+                var acpVolumeName = _acpProvisioner.GetAcpToolsVolumeName(volumeArch);
+                additionalMounts.Add(new(
+                    hostPath: acpVolumeName,
+                    containerPath: ContainerExecutorOptions.HostAgyContainerDirectory,
+                    isReadOnly: true,
+                    kind: ContainerMountKind.NamedVolume));
                 extraPathDirectories.Add(ContainerExecutorOptions.HostAgyContainerDirectory);
             }
 
@@ -341,13 +343,29 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var attachmentsPath = ResolveContainerAttachmentsPath(scope, useWsl, effectiveDistro);
+        var isRestrictedReadOnly = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
+        var resolvedUser = _userIdentityResolver.ResolveUserIdentity(
+            runtime,
+            isRestrictedReadOnly,
+            useWsl,
+            targetDistro,
+            _options.WslExecutable);
 
         var options = new ContainerExecutorOptions
         {
             Scope = scope,
             MountTable = scope.MountTable,
             ContainerNameOrId = containerName,
-            ContainerImage = ResolveContainerImageName(scope.ContainerImage),
+            ContainerImage = effectiveImage,
+            ShellExecutable = runtime.ContainerCliExecutable,
+            RuntimeFlavor = runtime.RuntimeFlavor,
+            IsSelinuxEnforcing = runtime.IsSelinuxEnforcing,
+            ContainerArchitecture = runtime.ContainerArchitecture,
+            ContainerPlatform = resolvedStackSpec?.Platform,
+            UseNamedVolumePackageCaches = _options.UseNamedVolumePackageCaches ?? runtime.IsMacOs,
+            BindMountOsIndependentCachesOnMacOs = _options.BindMountOsIndependentCachesOnMacOs,
+            IncludeAndroidSdk = resolvedStackSpec?.IncludeAndroidSdk ?? false,
+            ResolvedStackImageSpec = resolvedStackSpec,
             HostWorkspacePath = scope.HostWorkspacePath,
             CanonicalClonePath = scope.CanonicalClonePath,
             AttachmentsPath = attachmentsPath,
@@ -356,16 +374,11 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             MountPackageCaches = true,
             NugetConfigPath = nugetConfigPath,
             NugetFallbackPackagesPath = nugetFallbackPackagesPath,
-            MountHostSdks = !(isWindows && !useWsl),
             MountHostDotnetTools = mountHostDotnetTools,
-            SdkMountPaths = sdkMountPaths?.ToList() ?? new List<string>(),
-            DotnetRootPath = HostSdkDiscoveryService.ResolveMountableDotnetRoot(sdkDetails),
-            JavaHomePath = HostSdkDiscoveryService.ResolveMountableJavaHome(sdkDetails),
-            AndroidHomePath = HostSdkDiscoveryService.ResolveMountableAndroidHome(sdkDetails),
             AdditionalVolumeMounts = additionalMounts,
             ExtraPathDirectories = extraPathDirectories,
             AutoStartContainer = true,
-            IsRestrictedReadOnly = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly,
+            IsRestrictedReadOnly = isRestrictedReadOnly,
             UseWsl = useWsl,
             WslDistribution = targetDistro,
             WslExecutable = _options.WslExecutable,
@@ -379,10 +392,22 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             DisableNetwork = scope.DisableNetwork,
             AirGappedMode = _securityOptions.AirGappedMode,
             BlockedHosts = scope.BlockedHosts?.ToList() ?? new List<string>(),
-            UserUidGid = _userIdentityResolver.ResolveUserIdentity(useWsl, targetDistro, _options.WslExecutable)
+            UserUidGid = resolvedUser
         };
 
         await EnsureHostPackageCacheDirectoriesOnceAsync(options, cancellationToken);
+
+        if (resolvedStackSpec != null && isManagedImage)
+        {
+            await _stackImageBuilder.EnsureImageReadyAsync(
+                resolvedStackSpec,
+                useWsl,
+                targetDistro,
+                _options.WslExecutable,
+                runtime.ContainerCliExecutable,
+                _securityOptions.AirGappedMode,
+                cancellationToken).ConfigureAwait(false);
+        }
 
         return new NightCodeForgeContainerExecutor(options, _processRunner, _containerLogger, _userIdentityResolver, _telemetryService);
     }
@@ -506,22 +531,6 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
         return ids.ToList();
     }
-
-    private Task EnsureCompanionToolsOnceAsync(
-        string detectedStack,
-        bool useWsl,
-        string? targetDistro,
-        CancellationToken cancellationToken) =>
-        CompanionToolEnsureHelper.EnsureToolsOnceAsync(
-            _companionToolInstaller,
-            _verifiedCompanionToolStacks,
-            _companionToolLock,
-            _containerLogger,
-            detectedStack,
-            useWsl,
-            targetDistro,
-            "stack",
-            cancellationToken);
 
     private async Task<(bool HasAgyBinary, bool HasGeminiDir)> ProbeAcpHostPathsOnceAsync(
         bool useWsl,
@@ -1071,17 +1080,19 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         var distroKey = (options.WslDistribution ?? string.Empty).ToLowerInvariant();
-        var rawCacheCandidates = new (string? RawPath, bool IsCargoCache)[]
+        var rawCacheCandidates = new (string? RawPath, bool IsCargoCache, bool IsOsIndependent, bool AlwaysVolume)[]
         {
-            (options.NugetPackageCachePath, false),
-            (options.NpmCachePath, false),
-            (options.PnpmCachePath, false),
-            (options.UvCachePath, false),
-            (options.MavenCachePath, false),
-            (options.PlaywrightCachePath, false),
-            (options.CargoCachePath, true)
+            (options.NugetPackageCachePath, false, true, false),
+            (options.NpmCachePath, false, false, false),
+            (options.PnpmCachePath, false, false, false),
+            (options.UvCachePath, false, false, false),
+            (options.MavenCachePath, false, true, false),
+            (options.PlaywrightCachePath, false, false, true),
+            (options.CargoCachePath, true, false, false)
         }
-        .Where(c => !string.IsNullOrWhiteSpace(c.RawPath))
+        .Where(c => !c.AlwaysVolume &&
+                    !ContainerMountAndDriftBuilder.ShouldUseNamedVolumeForCache(options, c.IsOsIndependent) &&
+                    !string.IsNullOrWhiteSpace(c.RawPath))
         .Select(c => (RawPath: c.RawPath!.Trim(), c.IsCargoCache))
         .ToList();
 
@@ -1426,31 +1437,12 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
     private static string ResolveContainerImageName(string? containerImage)
     {
-        if (string.IsNullOrWhiteSpace(containerImage))
+        if (ContainerStackImageBuilder.IsLegacyManagedAlias(containerImage))
         {
             return ContainerExecutorOptions.DefaultAgentBaseImage;
         }
 
-        var trimmed = containerImage.Trim();
-        if (trimmed.Equals("ncf-agent-base", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("ncf-agent-base:latest", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("ncf-agent-base:v1", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("ncf-agent-base:v2", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("ncf-agent-base:v3", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("ncf-agent-base:v4", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("ncf-agent-base:v5", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent:latest", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent:v1", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent:v2", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent:v3", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent:v4", StringComparison.OrdinalIgnoreCase) ||
-            trimmed.Equals("nightcodeforge-agent:v5", StringComparison.OrdinalIgnoreCase))
-        {
-            return ContainerExecutorOptions.DefaultAgentBaseImage;
-        }
-
-        return trimmed;
+        return containerImage!.Trim();
     }
 
     private static string TaskContainerName(string baseContainerName, int taskId) =>

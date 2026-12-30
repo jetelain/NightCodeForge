@@ -19,14 +19,79 @@ public class TestExecutionEnvironmentProviderBuilder
     public BareHostExecutionEnvironment? BareHost { get; set; }
     public IOptions<ExecutionEnvironmentProviderOptions> Options { get; set; } = Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions());
     public IOptions<SecurityOptions> SecurityOptions { get; set; } = Microsoft.Extensions.Options.Options.Create(new SecurityOptions());
-    public IHostSdkDiscoveryService SdkDiscoveryService { get; set; } = new Mock<IHostSdkDiscoveryService>().Object;
+    public IContainerRuntimeDetector RuntimeDetector { get; set; } = CreateDefaultRuntimeDetector();
+    public IContainerStackImageBuilder StackImageBuilder { get; set; } = CreateDefaultStackImageBuilder();
+    public IContainerAcpProvisioner AcpProvisioner { get; set; } = CreateDefaultAcpProvisioner();
     public IGitWorkspaceManager GitWorkspaceManager { get; set; } = new Mock<IGitWorkspaceManager>().Object;
-    public IHostUserIdentityResolver UserIdentityResolver { get; set; } = new Mock<IHostUserIdentityResolver>().Object;
+    public IHostUserIdentityResolver UserIdentityResolver { get; set; } = CreateDefaultIdentityResolver();
     public IOperationsTelemetryService TelemetryService { get; set; } = new Mock<IOperationsTelemetryService>().Object;
     public ICompanionToolInstaller CompanionToolInstaller { get; set; } = new Mock<ICompanionToolInstaller>().Object;
     public ILogger<NightCodeForgeContainerExecutor> Logger { get; set; } = NullLogger<NightCodeForgeContainerExecutor>.Instance;
     public ILogger<ExecutionEnvironmentProvider> ProviderLogger { get; set; } = NullLogger<ExecutionEnvironmentProvider>.Instance;
     public bool? IsWindowsOverride { get; set; }
+
+    public static IContainerRuntimeDetector CreateDefaultRuntimeDetector()
+    {
+        var mock = new Mock<IContainerRuntimeDetector>();
+        mock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
+        mock.Setup(d => d.Detect(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .Returns(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
+        return mock.Object;
+    }
+
+    public static IContainerStackImageBuilder CreateDefaultStackImageBuilder()
+    {
+        var mock = new Mock<IContainerStackImageBuilder>();
+        mock.Setup(b => b.IsManagedStackImage(It.IsAny<string?>()))
+            .Returns<string?>(img => ContainerMountAndDriftBuilder.IsManagedBaseImage(img));
+        mock.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec(
+                ContainerStackImageBuilder.BaseImageTag,
+                [],
+                new Dictionary<string, string>(),
+                [],
+                false,
+                false,
+                null,
+                "amd64",
+                null,
+                true,
+                [],
+                new Dictionary<string, string>()));
+        mock.Setup(b => b.EnsureImageReadyAsync(It.IsAny<ContainerStackImageSpec>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        return mock.Object;
+    }
+
+    public static IContainerAcpProvisioner CreateDefaultAcpProvisioner()
+    {
+        var mock = new Mock<IContainerAcpProvisioner>();
+        mock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>()))
+            .Returns<string>(arch => $"ncf-acp-tools-{arch}");
+        return mock.Object;
+    }
+
+    private static IHostUserIdentityResolver CreateDefaultIdentityResolver()
+    {
+        var mock = new Mock<IHostUserIdentityResolver>();
+        mock.Setup(r => r.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .Returns("1000:1000");
+        mock.Setup(r => r.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .Returns<ContainerRuntimeCapabilities, bool, bool, string?, string?>((rt, ro, _, _, _) =>
+                !ro && rt.RuntimeFlavor == ContainerRuntimeFlavor.DockerRootlessLinux ? null : "1000:1000");
+        return mock.Object;
+    }
 
     public IContainerEnvironmentFactory BuildContainerFactory() =>
         new ContainerEnvironmentFactory(
@@ -34,10 +99,11 @@ public class TestExecutionEnvironmentProviderBuilder
             Options,
             SecurityOptions,
             PathResolver,
-            SdkDiscoveryService,
+            RuntimeDetector,
+            StackImageBuilder,
+            AcpProvisioner,
             UserIdentityResolver,
             TelemetryService,
-            CompanionToolInstaller,
             Logger)
         {
             IsWindowsOverride = IsWindowsOverride

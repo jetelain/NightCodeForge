@@ -47,7 +47,6 @@ public class AgentMemoryMountTests
             MountTable = table,
             IsRestrictedReadOnly = isReadOnly,
             MountPackageCaches = false,
-            MountHostSdks = false,
             ProtectCloneWorkingTree = true
         };
     }
@@ -109,7 +108,6 @@ public class AgentMemoryMountTests
             AdditionalVolumeMounts = [new ContainerVolumeMount(skillsPath, ContainerExecutorOptions.HostSkillsContainerPath, isReadOnly: true)],
             IsRestrictedReadOnly = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = true
         };
 
@@ -151,8 +149,7 @@ public class AgentMemoryMountTests
             MountTable = table,
             AdditionalVolumeMounts = [new ContainerVolumeMount(skillsPath, ContainerExecutorOptions.HostSkillsContainerPath, isReadOnly: true)],
             IsRestrictedReadOnly = true,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
@@ -189,8 +186,7 @@ public class AgentMemoryMountTests
             ],
             MountHostDotnetTools = false,
             IsRestrictedReadOnly = true,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
@@ -226,8 +222,7 @@ public class AgentMemoryMountTests
             DefaultWorkingDirectory = "/workspace/clone",
             MountTable = table,
             IsRestrictedReadOnly = true,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var staleInspectOutput =
@@ -270,7 +265,7 @@ public class AgentMemoryMountTests
     {
         var runner = new Mock<IProcessRunner>();
         runner.Setup(r => r.RunAsync(
-                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}")),
+                It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}")),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, mountInspectOutput, string.Empty));
         runner.Setup(r => r.RunAsync(

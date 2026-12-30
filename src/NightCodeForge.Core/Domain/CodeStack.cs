@@ -54,6 +54,34 @@ public class WorkspaceProjectConfig
     public string? BaseBranch { get; set; }
     public string? ParseWarning { get; set; }
     public WorkspaceSkillsConfig? Skills { get; set; }
+    public WorkspaceContainerConfig? Container { get; set; }
+}
+
+/// <summary>
+/// Optional container toolchain and image composition settings in <c>.nightcodeforge/config.json</c>.
+/// </summary>
+public class WorkspaceContainerConfig
+{
+    /// <summary>Explicit stack layers to compose (e.g. ["dotnet", "node"]).</summary>
+    public List<string>? Stacks { get; set; }
+
+    /// <summary>Optional SDK version overrides per stack (e.g. {"dotnet": "9.0", "node": "20"}).</summary>
+    public Dictionary<string, string>? SdkVersions { get; set; }
+
+    /// <summary>Optional .NET workloads installed into the container image at build time (e.g. ["maui-android"]).</summary>
+    public List<string>? DotnetWorkloads { get; set; }
+
+    /// <summary>Explicitly include Playwright OS shared library dependencies in the image.</summary>
+    public bool? IncludePlaywrightDeps { get; set; }
+
+    /// <summary>Explicitly mount the architecture-qualified Android SDK named volume.</summary>
+    public bool? IncludeAndroidSdk { get; set; }
+
+    /// <summary>Optional OCI platform override (e.g. "linux/amd64") for build and run.</summary>
+    public string? Platform { get; set; }
+
+    /// <summary>Optional relative path to a custom Dockerfile (defaults to probing .nightcodeforge/Dockerfile).</summary>
+    public string? CustomDockerfile { get; set; }
 }
 
 public class WorkspaceSkillsConfig
@@ -75,6 +103,7 @@ public static class CodeStack
     public const string Python = "python";
     public const string Rust = "rust";
     public const string Go = "go";
+    public const string Jvm = "jvm";
     public const string Universal = "universal";
 
     public static readonly IReadOnlyList<string> All = new[]
@@ -84,11 +113,12 @@ public static class CodeStack
         Python,
         Rust,
         Go,
+        Jvm,
         Universal
     };
 
     /// <summary>
-    /// Normalizes a tech stack identifier or common alias (e.g. "csharp", "ts", "py")
+    /// Normalizes a tech stack identifier or common alias (e.g. "csharp", "ts", "py", "java")
     /// to standard stack constants. Defaults to Universal if null or unrecognized.
     /// </summary>
     public static string NormalizeStack(string? stack)
@@ -101,6 +131,7 @@ public static class CodeStack
             "python" or "py" => Python,
             "rust" or "cargo" or "rs" => Rust,
             "go" or "golang" => Go,
+            "java" or "jvm" or "kotlin" or "maven" or "gradle" => Jvm,
             "universal" => Universal,
             var other => other
         };
@@ -159,6 +190,16 @@ public static class CodeStackPresets
         DisplayName: "Go",
         DefaultSkills: new[] { "mdfetch" });
 
+    public static readonly CodeStackPreset Jvm = new(
+        Name: CodeStack.Jvm,
+        BuildCommand: "mvn -B compile",
+        TestCommand: "mvn -B test",
+        FormatCommand: null,
+        SastCommand: null,
+        CoverageCommand: "mvn -B test",
+        DisplayName: "Java / JVM",
+        DefaultSkills: new[] { "mdfetch" });
+
     /// <summary>
     /// Attempts to resolve a CodeStackPreset by name or alias without silent fallback.
     /// </summary>
@@ -181,6 +222,9 @@ public static class CodeStackPresets
                 return true;
             case CodeStack.Go:
                 preset = Go;
+                return true;
+            case CodeStack.Jvm:
+                preset = Jvm;
                 return true;
             default:
                 preset = null;
@@ -404,6 +448,9 @@ public static class CodeStackPresets
             if (HasDotNetFiles(dir)) return DotNet;
             if (File.Exists(Path.Combine(dir, "Cargo.toml"))) return Rust;
             if (File.Exists(Path.Combine(dir, "go.mod"))) return Go;
+            if (File.Exists(Path.Combine(dir, "pom.xml")) ||
+                File.Exists(Path.Combine(dir, "build.gradle")) ||
+                File.Exists(Path.Combine(dir, "build.gradle.kts"))) return Jvm;
             if (File.Exists(Path.Combine(dir, "package.json"))) return Node;
             if (File.Exists(Path.Combine(dir, "pyproject.toml")) ||
                 File.Exists(Path.Combine(dir, "setup.py")) ||

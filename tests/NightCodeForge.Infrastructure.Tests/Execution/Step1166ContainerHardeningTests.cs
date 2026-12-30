@@ -24,16 +24,15 @@ public sealed class Step1166ContainerHardeningTests
             PlaywrightCachePath = null,
             CargoCachePath = null,
             NpmCachePath = "/home/user/.npm",
-            MountHostSdks = false,
             DisableNetwork = false,
             IsRestrictedReadOnly = false,
             ProtectCloneWorkingTree = false,
             BlockedHosts = []
         };
 
-        var expectedMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(onlineOptions);
-        var mountsOut = string.Concat(expectedMounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
+        var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(onlineOptions);
+        var mountsOut = string.Concat(mounts.Select(m =>
+            $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
 
         static Mock<IProcessRunner> CreateOnlineDriftRunner(
             string mountsInspectOut,
@@ -45,9 +44,9 @@ public sealed class Step1166ContainerHardeningTests
             string imageOut = "alpine")
         {
             var runner = new Mock<IProcessRunner>();
-            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
+            runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, mountsInspectOut, string.Empty));
-            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}"))))
+            runner.Setup(r => r.Run(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}"))))
                 .Returns(new ProcessExecutionResult(0, mountsInspectOut, string.Empty));
             runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}")), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, tmpfsOut, string.Empty));
@@ -111,7 +110,6 @@ public sealed class Step1166ContainerHardeningTests
             ContainerImage = "alpine",
             HostWorkspacePath = "/tmp/bench-wks",
             MountPackageCaches = false,
-            MountHostSdks = false,
             DisableNetwork = false,
             IsRestrictedReadOnly = false,
             ProtectCloneWorkingTree = false,
@@ -144,7 +142,6 @@ public sealed class Step1166ContainerHardeningTests
             ContainerImage = "alpine",
             HostWorkspacePath = "/tmp/bench-wks",
             MountPackageCaches = false,
-            MountHostSdks = false,
             ProtectCloneWorkingTree = false,
             BlockedHosts = ["github.com"]
         };
@@ -164,32 +161,30 @@ public sealed class Step1166ContainerHardeningTests
         var staleCloneGitDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleCloneGitSubmountRunner.Object, onlineOptions);
         Assert.Contains("/workspace/clone/.git (expected absent)", staleCloneGitDrift);
 
-        // 4. Re-enabled MountHostDotnetTools flags stale tmpfs mask over <dotnet-root>/tools
+        // 4. Re-enabled MountHostDotnetTools flags stale tmpfs mask over /opt/ncf-dotnet-tools
         var dotnetToolsEnabledOptions = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-step1166-tools-on",
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/tmp/bench-wks",
             MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["/home/user/.dotnet"],
             MountHostDotnetTools = true
         };
         var dotnetMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(dotnetToolsEnabledOptions);
         var dotnetMountsOut = string.Concat(dotnetMounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
+            $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
 
         var staleTmpfsRunner = CreateOnlineDriftRunner(
             dotnetMountsOut,
-            envOut: "DOTNET_ROOT=/ncf-home/.dotnet\n",
-            tmpfsOut: $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools=ro,noexec,nosuid,size=1m;",
+            envOut: string.Empty,
+            tmpfsOut: $"{ContainerExecutorOptions.HostDotnetToolsContainerPath}=ro,noexec,nosuid,size=1m;",
             imageOut: ContainerExecutorOptions.DefaultAgentBaseImage);
         var staleTmpfsDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleTmpfsRunner.Object, dotnetToolsEnabledOptions);
-        Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools (stale tmpfs mask)", staleTmpfsDrift);
+        Assert.Contains($"{ContainerExecutorOptions.HostDotnetToolsContainerPath} (stale tmpfs mask)", staleTmpfsDrift);
 
         var cleanToolsRunner = CreateOnlineDriftRunner(
             dotnetMountsOut,
-            envOut: "DOTNET_ROOT=/ncf-home/.dotnet\n",
+            envOut: string.Empty,
             tmpfsOut: string.Empty,
             imageOut: ContainerExecutorOptions.DefaultAgentBaseImage);
         Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(cleanToolsRunner.Object, dotnetToolsEnabledOptions));
@@ -205,8 +200,6 @@ public sealed class Step1166ContainerHardeningTests
             HostWorkspacePath = "/tmp/bench-wks",
             UserUidGid = "1000:1000",
             MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["/home/user/.dotnet"],
             MountHostDotnetTools = false,
             DisableNetwork = false,
             IsRestrictedReadOnly = false
@@ -214,8 +207,8 @@ public sealed class Step1166ContainerHardeningTests
 
         var expectedMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
         var mountsOut = string.Concat(expectedMounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
-        var validTmpfs = $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools=ro,noexec,nosuid,size=1m;";
+            $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
+        var validTmpfs = $"{ContainerExecutorOptions.HostDotnetToolsContainerPath}=ro,noexec,nosuid,size=1m;";
 
         static Mock<IProcessRunner> CreateRunnerReturningNullAt(
             string nullInspectToken,
@@ -232,7 +225,7 @@ public sealed class Step1166ContainerHardeningTests
                     .Returns(result!);
             }
 
-            SetupToken("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}",
+            SetupToken("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}",
                 nullInspectToken == "mounts" ? null : new ProcessExecutionResult(0, mountsOut, string.Empty));
             SetupToken("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}",
                 nullInspectToken == "tmpfs" ? null : new ProcessExecutionResult(0, validTmpfs, string.Empty));
@@ -251,7 +244,7 @@ public sealed class Step1166ContainerHardeningTests
             SetupToken("{{range .HostConfig.ExtraHosts}}{{.}};{{end}}",
                 nullInspectToken == "extraHosts" ? null : new ProcessExecutionResult(0, $"{ContainerExecutorOptions.HostDockerInternalGatewayMapping};", string.Empty));
             SetupToken("{{range .Config.Env}}{{.}}\n{{end}}",
-                nullInspectToken == "env" ? null : new ProcessExecutionResult(0, "DOTNET_ROOT=/ncf-home/.dotnet\n", string.Empty));
+                nullInspectToken == "env" ? null : new ProcessExecutionResult(0, string.Empty, string.Empty));
 
             return runner;
         }
@@ -268,7 +261,7 @@ public sealed class Step1166ContainerHardeningTests
     }
 
     [Fact]
-    public void BuildDockerRunArgs_ExportsDotNetRollForward_And_ExpandsTildeSdkPathsConsistently()
+    public void BuildDockerRunArgs_ExportsDotNetRollForward_And_DoesNotLeakHostSdkPaths()
     {
         var options = new ContainerExecutorOptions
         {
@@ -278,73 +271,10 @@ public sealed class Step1166ContainerHardeningTests
             UseWsl = true,
             WslUserName = "alice",
             ExpandTildeInMounts = true,
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["~/.rustup", "~/.cargo/bin"]
+            MountPackageCaches = false
         };
 
         var args = ContainerMountAndDriftBuilder.BuildDockerRunArgs(options);
         Assert.Contains($"{ContainerExecutorOptions.DotNetRollForwardEnvVar}={ContainerExecutorOptions.DotNetRollForwardLatestMajor}", args);
-        Assert.Contains($"{ContainerExecutorOptions.RustupHomeEnvVarName}=/home/alice/.rustup", args);
-        Assert.Equal("/home/alice/.rustup", ContainerMountAndDriftBuilder.ResolveRustupHomePath(options));
-
-        var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
-        Assert.Contains(mounts, m => m.HostPath == "/home/alice/.rustup" && m.ContainerPath == "/home/alice/.rustup" && m.IsReadOnly);
-        Assert.DoesNotContain(mounts, m => m.ContainerPath.StartsWith('~'));
-
-        var path = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(options);
-        var pathEntries = path.Split(':');
-        Assert.Contains("/home/alice/.cargo/bin", pathEntries);
-        Assert.DoesNotContain(pathEntries, p => p.StartsWith('~'));
-
-        // 1. MountHostSdks = false on managed base image must default DOTNET_ROOT to /usr/share/dotnet even when DefaultSdkMountPaths contains /usr/lib/dotnet
-        var noHostSdkOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-step1166-no-sdk",
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/home/alice/wks",
-            MountPackageCaches = false,
-            MountHostSdks = false
-        };
-        var noHostSdkArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(noHostSdkOptions);
-        Assert.Contains("DOTNET_ROOT=/usr/share/dotnet", noHostSdkArgs);
-        Assert.DoesNotContain("DOTNET_ROOT=/usr/lib/dotnet", noHostSdkArgs);
-
-        // 2. Tilde-prefixed ~/dotnet expands in DOTNET_ROOT on managed base image, and non-POSIX Windows drive paths are never leaked when UseWsl = false
-        var tildeDotnetOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-step1166-tilde-dotnet",
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/home/alice/wks",
-            UseWsl = true,
-            WslUserName = "alice",
-            ExpandTildeInMounts = true,
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["~/dotnet"]
-        };
-        Assert.Contains("DOTNET_ROOT=/home/alice/dotnet", ContainerMountAndDriftBuilder.BuildDockerRunArgs(tildeDotnetOptions));
-
-        var unexpandedToolsAndWindowsOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-step1166-unexpanded",
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/tmp/wks",
-            UseWsl = false,
-            ExpandTildeInMounts = false,
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            MountHostDotnetTools = true,
-            SdkMountPaths = ["~/.dotnet/tools", @"C:\Program Files\dotnet"]
-        };
-        var unexpandedArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(unexpandedToolsAndWindowsOptions);
-        Assert.Contains("DOTNET_ROOT=/usr/share/dotnet", unexpandedArgs);
-        Assert.DoesNotContain(unexpandedArgs, a => a.Contains("C:", StringComparison.OrdinalIgnoreCase));
-
-        var unexpandedMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(unexpandedToolsAndWindowsOptions);
-        Assert.DoesNotContain(unexpandedMounts, m => m.ContainerPath.StartsWith('~') || m.ContainerPath.Contains("C:", StringComparison.OrdinalIgnoreCase));
-
-        var unexpandedPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(unexpandedToolsAndWindowsOptions).Split(':');
-        Assert.DoesNotContain(unexpandedPath, p => p.StartsWith('~') || p.Contains("C:", StringComparison.OrdinalIgnoreCase));
     }
 }

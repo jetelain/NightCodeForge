@@ -16,10 +16,11 @@ public class ContainerEnvironmentFactoryTests
     private readonly IOptions<ExecutionEnvironmentProviderOptions> _providerOptions;
     private readonly IOptions<SecurityOptions> _securityOptions = Options.Create(new SecurityOptions());
     private readonly Mock<IWorkspacePathResolver> _pathResolverMock = new();
-    private readonly Mock<IHostSdkDiscoveryService> _sdkDiscoveryMock = new();
+    private readonly Mock<IContainerRuntimeDetector> _runtimeDetectorMock = new();
+    private readonly Mock<IContainerStackImageBuilder> _stackImageBuilderMock = new();
+    private readonly Mock<IContainerAcpProvisioner> _acpProvisionerMock = new();
     private readonly Mock<IHostUserIdentityResolver> _identityResolverMock = new();
     private readonly Mock<IOperationsTelemetryService> _telemetryMock = new();
-    private readonly Mock<ICompanionToolInstaller> _companionInstallerMock = new();
     private readonly ILogger<NightCodeForgeContainerExecutor> _logger = NullLogger<NightCodeForgeContainerExecutor>.Instance;
 
     public ContainerEnvironmentFactoryTests()
@@ -36,10 +37,36 @@ public class ContainerEnvironmentFactoryTests
         _pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
         _pathResolverMock.Setup(p => p.GetWslUserName()).Returns("testuser");
         _pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("testuser");
-        _sdkDiscoveryMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/host/dotnet"]);
-        _sdkDiscoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails(["/host/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
+        _runtimeDetectorMock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
+        _stackImageBuilderMock.Setup(b => b.IsManagedStackImage(It.IsAny<string?>()))
+            .Returns<string?>(img => ContainerMountAndDriftBuilder.IsManagedBaseImage(img));
+        _stackImageBuilderMock.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec(
+                ContainerStackImageBuilder.BaseImageTag,
+                [],
+                new Dictionary<string, string>(),
+                [],
+                false,
+                false,
+                null,
+                "amd64",
+                null,
+                true,
+                [],
+                new Dictionary<string, string>()));
+        _stackImageBuilderMock.Setup(b => b.EnsureImageReadyAsync(It.IsAny<ContainerStackImageSpec>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>()))
+            .Returns<string>(arch => $"ncf-acp-tools-{arch}");
         _identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>()))
+            .Returns("1000:1000");
+        _identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .Returns("1000:1000");
     }
 
@@ -48,10 +75,11 @@ public class ContainerEnvironmentFactoryTests
         _providerOptions,
         securityOptions ?? _securityOptions,
         _pathResolverMock.Object,
-        _sdkDiscoveryMock.Object,
+        _runtimeDetectorMock.Object,
+        _stackImageBuilderMock.Object,
+        _acpProvisionerMock.Object,
         _identityResolverMock.Object,
         _telemetryMock.Object,
-        _companionInstallerMock.Object,
         _logger)
     {
         IsWindowsOverride = isWindowsOverride
@@ -60,15 +88,16 @@ public class ContainerEnvironmentFactoryTests
     [Fact]
     public void Constructor_WhenAnyDependencyIsNull_ThrowsArgumentNullException()
     {
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(null!, _providerOptions, _securityOptions, _pathResolverMock.Object, _sdkDiscoveryMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, null!, _securityOptions, _pathResolverMock.Object, _sdkDiscoveryMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, null!, _pathResolverMock.Object, _sdkDiscoveryMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, null!, _sdkDiscoveryMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, null!, _identityResolverMock.Object, _telemetryMock.Object, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _sdkDiscoveryMock.Object, null!, _telemetryMock.Object, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _sdkDiscoveryMock.Object, _identityResolverMock.Object, null!, _companionInstallerMock.Object, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _sdkDiscoveryMock.Object, _identityResolverMock.Object, _telemetryMock.Object, null!, _logger));
-        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _sdkDiscoveryMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _companionInstallerMock.Object, null!));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(null!, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, null!, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, null!, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, null!, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, null!, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, null!, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, null!, _identityResolverMock.Object, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, null!, _telemetryMock.Object, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, null!, _logger));
+        Assert.Throws<ArgumentNullException>(() => new ContainerEnvironmentFactory(_processRunnerMock.Object, _providerOptions, _securityOptions, _pathResolverMock.Object, _runtimeDetectorMock.Object, _stackImageBuilderMock.Object, _acpProvisionerMock.Object, _identityResolverMock.Object, _telemetryMock.Object, null!));
     }
 
     [Fact]
@@ -102,7 +131,6 @@ public class ContainerEnvironmentFactoryTests
         Assert.Equal("/workspace", executor.Options.ContainerWorkspacePath);
         Assert.Equal("/workspace/task-99", executor.Options.DefaultWorkingDirectory);
         Assert.False(executor.Options.IsRestrictedReadOnly);
-        Assert.Contains("/host/dotnet", executor.Options.SdkMountPaths);
         Assert.Equal("1000:1000", executor.Options.UserUidGid);
         Assert.Contains(executor.Options.AdditionalVolumeMounts, m => m.ContainerPath == "/tmp" && !m.IsReadOnly);
         Assert.Contains(executor.Options.AdditionalVolumeMounts, m =>
@@ -145,23 +173,24 @@ public class ContainerEnvironmentFactoryTests
     }
 
     [Fact]
-    public async Task CreateContainerEnvironmentAsync_WhenCompanionToolInstallerThrows_SwallowsAndStillConstructsExecutor()
+    public async Task CreateContainerEnvironmentAsync_NonWsl_MountsNamedVolumeForAcpToolsWithoutRequiringHostAgy()
     {
-        _companionInstallerMock
-            .Setup(c => c.EnsureToolsInstalledAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Installer failed"));
-
-        var sut = CreateSut();
+        var sut = CreateSut(isWindowsOverride: false);
         var workspace = new Workspace
         {
             Id = 5,
-            Name = "Installer Failure WS",
-            Ext4MirrorPath = "/home/user/.ncf/wks/5/clone",
+            Name = "NonWsl ACP Volume WS",
+            RepositoryPath = "/home/user/.ncf/wks/5/clone",
             ExecutionMode = ExecutionMode.ContainerSandbox
         };
 
-        var env = await sut.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: 1);
-        Assert.IsType<NightCodeForgeContainerExecutor>(env);
+        var env = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: 1));
+        Assert.Contains(env.Options.AdditionalVolumeMounts, m =>
+            m.Kind == ContainerMountKind.NamedVolume &&
+            m.HostPath == "ncf-acp-tools-amd64" &&
+            m.ContainerPath == ContainerExecutorOptions.HostAgyContainerDirectory &&
+            m.IsReadOnly);
     }
 
     [Fact]
@@ -312,10 +341,11 @@ public class ContainerEnvironmentFactoryTests
             _providerOptions,
             _securityOptions,
             _pathResolverMock.Object,
-            _sdkDiscoveryMock.Object,
+            _runtimeDetectorMock.Object,
+            _stackImageBuilderMock.Object,
+            _acpProvisionerMock.Object,
             _identityResolverMock.Object,
             _telemetryMock.Object,
-            _companionInstallerMock.Object,
             _logger)
         {
             IsWindowsOverride = true
@@ -569,5 +599,36 @@ public class ContainerEnvironmentFactoryTests
                 Directory.Delete(tempDir, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public async Task CreateContainerEnvironmentAsync_ExplicitManagedStackTag_EnsuresAndConfiguresMatchingStackSpec()
+    {
+        var sut = CreateSut();
+        var workspace = new Workspace
+        {
+            Id = 42,
+            Name = "Explicit Rust Stack",
+            RepositoryPath = "/host/wks/42/clone",
+            ContainerImage = "ncf-agent-rust:v7",
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+
+        await using var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
+            await sut.CreateContainerEnvironmentAsync(workspace, SandboxSecurityTier.Standard, effectiveTaskId: null));
+
+        Assert.Equal("ncf-agent-rust:v7", executor.Options.ContainerImage);
+        Assert.NotNull(executor.Options.ResolvedStackImageSpec);
+        Assert.Equal("ncf-agent-rust:v7", executor.Options.ResolvedStackImageSpec!.ImageTag);
+        Assert.Contains(CodeStack.Rust, executor.Options.ResolvedStackImageSpec.Stacks);
+        Assert.Contains("/usr/local/cargo/bin", executor.Options.ResolvedStackImageSpec.ExtraPathDirectories);
+        _stackImageBuilderMock.Verify(b => b.EnsureImageReadyAsync(
+            It.Is<ContainerStackImageSpec>(s => s.ImageTag == "ncf-agent-rust:v7" && s.Stacks.Contains(CodeStack.Rust)),
+            It.IsAny<bool>(),
+            It.IsAny<string?>(),
+            It.IsAny<string?>(),
+            It.IsAny<string>(),
+            It.IsAny<bool>(),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 }

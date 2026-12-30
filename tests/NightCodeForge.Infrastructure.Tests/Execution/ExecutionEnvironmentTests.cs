@@ -79,95 +79,23 @@ public class ExecutionEnvironmentTests
     }
 
     [Fact]
-    public void ContainerExecutor_MountsToolchainSdks_ReadOnly()
+    public void ContainerExecutor_MountsPlaywrightAsNamedVolume_AndNoHostSdks()
     {
         var options = new ContainerExecutorOptions
         {
-            HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1",
-            MountHostSdks = true
+            HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1"
         };
 
         var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options);
 
-        var dotnetMount = Assert.Single(mounts, m => m.ContainerPath == "/usr/share/dotnet");
-        Assert.True(dotnetMount.IsReadOnly);
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/share/dotnet");
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/lib/jvm");
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/etc/fonts");
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/share/fonts");
 
-        var jvmMount = Assert.Single(mounts, m => m.ContainerPath == "/usr/lib/jvm");
-        Assert.True(jvmMount.IsReadOnly);
-
-        var androidMount = Assert.Single(mounts, m => m.ContainerPath == "/opt/android-sdk");
-        Assert.True(androidMount.IsReadOnly);
-
-        var fontsConfigMount = Assert.Single(mounts, m => m.ContainerPath == "/etc/fonts");
-        Assert.True(fontsConfigMount.IsReadOnly);
-
-        var fontsDirMount = Assert.Single(mounts, m => m.ContainerPath == "/usr/share/fonts");
-        Assert.True(fontsDirMount.IsReadOnly);
-    }
-
-    [Fact]
-    public void ContainerExecutor_MountsUserDotnetToContainerHomeDotnet_ReadWrite()
-    {
-        var options = new ContainerExecutorOptions
-        {
-            HostWorkspacePath = "/home/gruearbre/.nightcodeforge/wks/1",
-            MountHostSdks = true,
-            SdkMountPaths = new List<string>
-            {
-                "/usr/lib/dotnet",
-                "/home/gruearbre/.dotnet/tools",
-                "/home/gruearbre/.dotnet"
-            }
-        };
-
-        var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options);
-
-        var sysDotnetMount = Assert.Single(mounts, m => m.ContainerPath == "/usr/lib/dotnet");
-        Assert.True(sysDotnetMount.IsReadOnly);
-
-        var containerHomeDotnetMount = Assert.Single(mounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
-        Assert.Equal("/home/gruearbre/.dotnet", containerHomeDotnetMount.HostPath);
-        Assert.False(containerHomeDotnetMount.IsReadOnly);
-
-        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/home/gruearbre/.dotnet");
-        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/home/gruearbre/.dotnet/tools");
-
-        // /root/.dotnet is also recognized as a user dotnet root (e.g. when WSL default user is root)
-        var rootUserOptions = new ContainerExecutorOptions
-        {
-            HostWorkspacePath = "/root/.nightcodeforge/wks/1",
-            MountHostSdks = true,
-            SdkMountPaths = new List<string> { "/root/.dotnet" }
-        };
-        var rootUserMounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(rootUserOptions);
-        var rootMappedMount = Assert.Single(rootUserMounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
-        Assert.Equal("/root/.dotnet", rootMappedMount.HostPath);
-        Assert.False(rootMappedMount.IsReadOnly);
-    }
-
-    [Fact]
-    public void ContainerExecutor_RestrictedReadOnly_DoesNotMountUserDotnetReadWrite()
-    {
-        var options = new ContainerExecutorOptions
-        {
-            HostWorkspacePath = "/home/gruearbre/.nightcodeforge/wks/1",
-            MountHostSdks = true,
-            IsRestrictedReadOnly = true,
-            SdkMountPaths = new List<string>
-            {
-                "/usr/lib/dotnet",
-                "/home/gruearbre/.dotnet"
-            }
-        };
-
-        var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options);
-
-        Assert.DoesNotContain(mounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
-        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/home/gruearbre/.dotnet");
-        Assert.Contains(mounts, m =>
-            m.HostPath == "/home/gruearbre/.dotnet" &&
-            m.ContainerPath == ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath &&
-            m.IsReadOnly);
+        var playwrightMount = Assert.Single(mounts, m => m.ContainerPath == ContainerExecutorOptions.ContainerPlaywrightCachePath);
+        Assert.Equal(ContainerMountKind.NamedVolume, playwrightMount.Kind);
+        Assert.Equal("ncf-ms-playwright-amd64", playwrightMount.HostPath);
     }
 
     [Fact]
@@ -178,7 +106,6 @@ public class ExecutionEnvironmentTests
             ContainerNameOrId = "ncf-sandbox-test",
             HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/7",
             MountPackageCaches = true,
-            MountHostSdks = true,
             DefaultWorkingDirectory = "/workspace"
         };
 
@@ -188,9 +115,8 @@ public class ExecutionEnvironmentTests
         Assert.Equal("-d", args[1]);
         Assert.Contains("/home/wsluser/.nightcodeforge/wks/7:/workspace", args);
         Assert.Contains("~/.nuget/packages:/cache/nuget", args);
-        Assert.Contains("~/.cache/ms-playwright:/cache/ms-playwright", args);
+        Assert.Contains("ncf-ms-playwright-amd64:/cache/ms-playwright", args);
         Assert.Contains("PLAYWRIGHT_BROWSERS_PATH=/cache/ms-playwright", args);
-        Assert.Contains("/usr/share/dotnet:/usr/share/dotnet:ro", args);
         Assert.Contains("--shm-size", args);
         Assert.Contains("2g", args);
         Assert.Contains("--ulimit", args);
@@ -219,7 +145,6 @@ public class ExecutionEnvironmentTests
         Assert.Equal("/workspace", containerExecutor.Options.ContainerWorkspacePath);
         Assert.Equal(ContainerExecutorOptions.DefaultAgentBaseImage, containerExecutor.Options.ContainerImage);
         Assert.True(containerExecutor.Options.MountPackageCaches);
-        Assert.True(containerExecutor.Options.MountHostSdks);
         Assert.Equal("wsluser", containerExecutor.Options.WslUserName);
         Assert.Contains(containerExecutor.Options.AdditionalVolumeMounts,
             m => m.ContainerPath == "/tmp" && m.HostPath == "/home/wsluser/.nightcodeforge/wks/42/tmp" && !m.IsReadOnly);
@@ -287,22 +212,18 @@ public class ExecutionEnvironmentTests
     }
 
     [Fact]
-    public void ContainerExecutor_ComputesPathEnvironmentVariable_WithSdksAndStandardPaths()
+    public void ContainerExecutor_ComputesPathEnvironmentVariable_WithExtraAndStandardPaths()
     {
         var options = new ContainerExecutorOptions
         {
-            MountHostSdks = true,
             ExtraPathDirectories = new List<string> { "/custom/tool/bin" }
         };
 
         var path = NightCodeForgeContainerExecutor.ComputePathEnvironmentVariable(options);
 
-        // Prepend custom tools
         Assert.StartsWith("/custom/tool/bin:", path);
-
-        // Contains .NET, cargo, local/bin, standard paths
         Assert.Contains("/usr/share/dotnet", path);
-        Assert.Contains("/root/.dotnet/tools", path);
+        Assert.Contains("/opt/ncf-dotnet-tools", path);
         Assert.Contains("/root/.local/bin", path);
         Assert.Contains("/root/.cargo/bin", path);
         Assert.Contains("/usr/local/bin", path);
@@ -311,88 +232,31 @@ public class ExecutionEnvironmentTests
     }
 
     [Fact]
-    public void ContainerExecutor_ComputesPathEnvironmentVariable_WithGoNodeAndJvmSdks()
+    public void ContainerExecutor_ComputesPathEnvironmentVariable_IncludesResolvedStackImageExtraPaths()
     {
         var options = new ContainerExecutorOptions
         {
-            MountHostSdks = true,
-            SdkMountPaths = new List<string>
-            {
-                "/usr/local/go",
-                "/home/user/.nvm/versions/node/v20.10.0",
-                "/usr/lib/jvm/java-17-openjdk-amd64",
-                "/custom/tools/bin"
-            }
+            ResolvedStackImageSpec = new ContainerStackImageSpec(
+                "ncf-stack-abc123def456:v7",
+                ["go", "jvm"],
+                new Dictionary<string, string>(),
+                [],
+                false,
+                true,
+                null,
+                "amd64",
+                null,
+                false,
+                ["/usr/local/go/bin", "/opt/java/openjdk/bin"],
+                new Dictionary<string, string>()),
+            IncludeAndroidSdk = true
         };
 
         var path = NightCodeForgeContainerExecutor.ComputePathEnvironmentVariable(options);
-
         Assert.Contains("/usr/local/go/bin", path);
-        Assert.Contains("/home/user/.nvm/versions/node/v20.10.0/bin", path);
-        Assert.Contains("/usr/lib/jvm/java-17-openjdk-amd64/bin", path);
-        Assert.DoesNotContain("/usr/lib/jvm/java-17-openjdk-amd64/default-java/bin", path);
-        Assert.Contains("/custom/tools/bin", path);
-    }
-
-    [Fact]
-    public void ContainerExecutor_ComputesPathEnvironmentVariable_SkipsNonBinaryMountsAndDeduplicatesAndroidPaths()
-    {
-        var options = new ContainerExecutorOptions
-        {
-            MountHostSdks = true,
-            SdkMountPaths = new List<string>
-            {
-                "/etc/ssl/certs",
-                "/etc/fonts",
-                "/usr/share/fonts",
-                "/usr/lib/x86_64-linux-gnu",
-                "/usr/lib/snapd",
-                "/home/user/android-sdk",
-                "/home/user/android-sdk/cmdline-tools/latest",
-                "/home/user/.dotnet"
-            }
-        };
-
-        var path = NightCodeForgeContainerExecutor.ComputePathEnvironmentVariable(options);
-        var entries = path.Split(':');
-
-        Assert.DoesNotContain("/etc/ssl/certs", entries);
-        Assert.DoesNotContain("/etc/fonts", entries);
-        Assert.DoesNotContain("/usr/share/fonts", entries);
-        Assert.DoesNotContain("/usr/lib/x86_64-linux-gnu", entries);
-        Assert.DoesNotContain("/usr/lib/snapd", entries);
-        Assert.DoesNotContain("/home/user/android-sdk/cmdline-tools/latest/cmdline-tools/latest/bin", entries);
-        Assert.Contains("/home/user/android-sdk/platform-tools", entries);
-        Assert.Contains("/home/user/android-sdk/cmdline-tools/latest/bin", entries);
-        Assert.DoesNotContain("/home/user/.dotnet/tools", entries);
-        Assert.DoesNotContain("/home/user/.dotnet", entries);
-        Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools", entries);
-        Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet", entries);
-        Assert.Contains(ContainerExecutorOptions.HostDotnetToolsContainerPath, entries);
-    }
-
-    [Fact]
-    public void ContainerExecutor_WhenUserDotnetIsOnlySdk_SetsDotnetRootToContainerHomeDotnet()
-    {
-        var options = new ContainerExecutorOptions
-        {
-            MountHostSdks = true,
-            SdkMountPaths = new List<string>
-            {
-                "/home/user/.dotnet",
-                "/home/user/.dotnet/tools"
-            }
-        };
-
-        var args = NightCodeForgeContainerExecutor.BuildDockerRunArgs(options);
-
-        Assert.Contains($"DOTNET_ROOT={ContainerExecutorOptions.ContainerHomePath}/.dotnet", args);
-        var pathArg = Assert.Single(args, a => a.StartsWith("PATH="));
-        var entries = pathArg["PATH=".Length..].Split(':');
-        Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet", entries);
-        Assert.Contains($"{ContainerExecutorOptions.ContainerHomePath}/.dotnet/tools", entries);
-        Assert.DoesNotContain("/home/user/.dotnet", entries);
-        Assert.DoesNotContain("/home/user/.dotnet/tools", entries);
+        Assert.Contains("/opt/java/openjdk/bin", path);
+        Assert.Contains("/opt/android-sdk/platform-tools", path);
+        Assert.Contains("/opt/android-sdk/cmdline-tools/latest/bin", path);
     }
 
     [Fact]
@@ -502,15 +366,14 @@ public class ExecutionEnvironmentTests
         HostWorkspacePath = "/test/repo",
         ContainerWorkspacePath = "/workspace",
         MountPackageCaches = true,
-        MountHostSdks = false,
         ProtectCloneWorkingTree = false
     };
 
-    /// <summary>Simulates `docker inspect` mount output (destination=source=rw;) for the expected mounts, minus omitted ones.</summary>
+    /// <summary>Simulates `docker inspect` mount output (type=destination=sourceOrName=rw;) for the expected mounts, minus omitted ones.</summary>
     private static string MountInspectOutput(ContainerExecutorOptions options, string? omitDestination = null, string? readOnlyFlipDestination = null) =>
         string.Concat(NightCodeForgeContainerExecutor.BuildVolumeMounts(options)
             .Where(m => m.ContainerPath != omitDestination)
-            .Select(m => $"{m.ContainerPath}={m.HostPath}={(m.ContainerPath == readOnlyFlipDestination ? m.IsReadOnly : !m.IsReadOnly).ToString().ToLowerInvariant()};"));
+            .Select(m => $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(m.ContainerPath == readOnlyFlipDestination ? m.IsReadOnly : !m.IsReadOnly).ToString().ToLowerInvariant()};"));
 
     private static NightCodeForgeContainerExecutor CreateExecutor(ContainerExecutorOptions options, IProcessRunner runner) =>
         new(
@@ -697,8 +560,8 @@ public class ExecutionEnvironmentTests
         // Simulate Docker Desktop returning /host_mnt/c/test/repo for C:\test\repo
         var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options)
             .Select(m => m.ContainerPath == "/workspace"
-                ? $"/workspace=/host_mnt/c/test/repo={(!m.IsReadOnly).ToString().ToLowerInvariant()};"
-                : $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};");
+                ? $"bind=/workspace=/host_mnt/c/test/repo={(!m.IsReadOnly).ToString().ToLowerInvariant()};"
+                : $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};");
         var mountOutput = string.Concat(mounts);
         var runner = DriftRunner(executed, mountOutput, "alpine");
 
@@ -754,7 +617,7 @@ public class ExecutionEnvironmentTests
         var options = StoppedTestOptions();
         // Simulate Docker inspect returning destinations with trailing slashes
         var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options)
-            .Select(m => $"{m.ContainerPath}/={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};");
+            .Select(m => $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}/={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};");
         var mountOutput = string.Concat(mounts);
         var runner = DriftRunner(executed, mountOutput, "alpine");
 

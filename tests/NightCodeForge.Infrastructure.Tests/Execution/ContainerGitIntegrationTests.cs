@@ -98,7 +98,6 @@ public class ContainerGitIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60
         };
@@ -190,7 +189,6 @@ public class ContainerGitIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace/task-88",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60
         };
@@ -258,7 +256,6 @@ public class ContainerGitIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60
         };

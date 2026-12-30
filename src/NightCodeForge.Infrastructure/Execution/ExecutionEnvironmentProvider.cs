@@ -21,9 +21,25 @@ public class ExecutionEnvironmentProviderOptions
     public string WslExecutable { get; set; } = "wsl.exe";
 
     /// <summary>
-    /// Additional host SDK directories to mount into containers.
+    /// Optional explicit container CLI executable (e.g. "docker" or "podman"). When null, auto-detected.
     /// </summary>
-    public IList<string> AdditionalSdkMountPaths { get; set; } = new List<string>();
+    public string? ContainerCliExecutable { get; set; }
+
+    /// <summary>
+    /// When true, forces Docker named volumes for package caches on Linux/WSL2 as well as macOS.
+    /// When null, defaults to named volumes on macOS and bind mounts on Linux/WSL2.
+    /// </summary>
+    public bool? UseNamedVolumePackageCaches { get; set; }
+
+    /// <summary>
+    /// When true on macOS, bind-mounts OS-independent caches (NuGet, Maven) instead of using named volumes.
+    /// </summary>
+    public bool BindMountOsIndependentCachesOnMacOs { get; set; }
+
+    /// <summary>
+    /// Optional directory containing offline <c>.nupkg</c> companion tool and workload packages for air-gapped image builds.
+    /// </summary>
+    public string? OfflineToolPackagesDirectory { get; set; }
 }
 
 /// <summary>

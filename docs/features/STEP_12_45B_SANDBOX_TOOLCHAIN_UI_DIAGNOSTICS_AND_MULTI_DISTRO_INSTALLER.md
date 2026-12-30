@@ -2,7 +2,7 @@
 
 > **Phase 12 Implementation Step (Extend Features — Toolchain UI, Diagnostics & Cross-Platform Installer)**  
 > *Parent Plan:* [Features & Integrations Roadmap](README.md)  
-> *Companion Step:* [Step 12.45A: Cross-Platform Layered Container Images, Named Toolchain Volumes & Runtime Hardening](STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md)  
+> *Companion Step:* [Step 12.45A: Cross-Platform Layered Container Images, Named Toolchain Volumes & Runtime Hardening](../archive/phase-12/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md)  
 > *Related Steps:* [Step 12.18A: Installer Core Services, NuGet Tooling, Air-Gapped Bundle & Uninstaller](../archive/phase-12/STEP_12_18A_INSTALLER_CORE_HARDWARE_RELEASE_AND_PROVISIONER.md) | [Step 12.22A: Container Diagnostic Shell Service, Environment Doctor & SIGINT Cancellation Fix](../archive/phase-12/STEP_12_22A_DIAGNOSTIC_SHELL_SERVICE_AND_CONTAINER_SIGINT_RECOVERY.md) | [Step 12.23B: Standalone Benchmark CLI (`NightCodeForge.Benchmark.Cli`)](../archive/phase-12/STEP_12_23B_BENCHMARK_CLI_AND_LEADERBOARD_WEB_UI.md)  
 > *Source Policy:* [AGENTS.md](../../AGENTS.md) | [docs/ARCHITECTURE.md](../ARCHITECTURE.md)  
 > *Project Target:* `src/NightCodeForge.Web`, `src/NightCodeForge.Agents`, `src/NightCodeForge.Installer`, `tests/NightCodeForge.Web.Tests`, `tests/NightCodeForge.Agents.Tests`, `tests/NightCodeForge.Installer.Tests` | *Status:* Planned (`v0.2`) | *Target Framework:* .NET 10 (C# 13)
@@ -10,13 +10,13 @@
 > This document is a **specification**: it states required behaviors and constraints, not implementations. Implementation choices (signatures, code structure) are left to the implementer, within the constraints of the documents.
 
 > [!NOTE]
-> **Reconciled with `feat/bench` Container & Standalone Benchmark CLI Architecture:** This specification aligns with the container runtime updates in [Step 12.45A](STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) and `Steps 11.55–11.65`. Benchmark execution and comparative reporting remain strictly in the standalone CLI (`NightCodeForge.Benchmark.Cli` / `ncf-bench`); there is no Benchmark Web UI surface in `NightCodeForge.Web`.
+> **Reconciled with `feat/bench` Container & Standalone Benchmark CLI Architecture:** This specification aligns with the container runtime updates in [Step 12.45A](../archive/phase-12/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) and `Steps 11.55–11.65`. Benchmark execution and comparative reporting remain strictly in the standalone CLI (`NightCodeForge.Benchmark.Cli` / `ncf-bench`); there is no Benchmark Web UI surface in `NightCodeForge.Web`.
 
 ---
 
 ## 1. Executive Objective & Motivation
 
-Following the Clean Break in [Step 12.45A](STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) (which eliminates host-ABI SDK bind-mounting in favor of layered `COPY --from=` stack images and architecture-qualified named volumes), the Web UI, container diagnostics, and Native AOT Installer must be updated to match:
+Following the Clean Break in [Step 12.45A](../archive/phase-12/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) (which eliminates host-ABI SDK bind-mounting in favor of layered `COPY --from=` stack images and architecture-qualified named volumes), the Web UI, container diagnostics, and Native AOT Installer must be updated to match:
 
 1. **Replace Host-SDK-Coupled Settings UI:** [`HostSdkInspectorTab.razor`](../../src/NightCodeForge.Web/Components/Settings/HostSdkInspectorTab.razor) currently surfaces host SDK mount paths (`/usr/lib/x86_64-linux-gnu`, `/usr/share/dotnet`) and host `~/.dotnet/tools` installation buttons. It must be replaced by a cross-platform **Sandbox Toolchains** management panel inspecting container runtime capabilities, managed stack images (`v7`), named toolchain volumes, and container-native companion tools (`csnav`, `mdfetch`, `codecondenser`, `ncf`, `agy`).
 2. **Align Workspace Wizard & Environment Doctor:** [`WizardStep3Environment.razor`](../../src/NightCodeForge.Web/Components/Workspaces/Steps/WizardStep3Environment.razor), [`WorkspaceSettingsTab.razor`](../../src/NightCodeForge.Web/Components/Workspaces/WorkspaceSettingsTab.razor), and [`EnvironmentDoctorProbe`](../../src/NightCodeForge.Agents/Diagnostics/EnvironmentDoctorProbe.cs) must reflect layered stack images, named volume health, `/cache/cargo` and `DOTNET_ROLL_FORWARD` parity, rootless/SELinux runtime diagnostics, and hide Windows-only `WslDirect` choices on Linux and macOS.

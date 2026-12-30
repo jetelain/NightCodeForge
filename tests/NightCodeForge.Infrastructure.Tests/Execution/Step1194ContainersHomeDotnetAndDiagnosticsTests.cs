@@ -54,12 +54,6 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns(tempScanDir.FullName);
             pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns(tempScanDir.FullName);
 
-            var sdkMock = new Mock<IHostSdkDiscoveryService>();
-            sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()))
-                .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
-            sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-                .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
             var identityMock = new Mock<IHostUserIdentityResolver>();
             identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
@@ -69,10 +63,11 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
                 providerOptions,
                 Options.Create(new SecurityOptions()),
                 pathResolverMock.Object,
-                sdkMock.Object,
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
                 identityMock.Object,
                 Mock.Of<IOperationsTelemetryService>(),
-                Mock.Of<ICompanionToolInstaller>(),
                 NullLogger<NightCodeForgeContainerExecutor>.Instance)
             {
                 IsWindowsOverride = isWindows
@@ -90,8 +85,6 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             var executor = Assert.IsType<NightCodeForgeContainerExecutor>(
                 await factory.CreateContainerEnvironmentAsync(ws, SandboxSecurityTier.Standard, effectiveTaskId: null));
             Assert.Equal(expectedUseWsl, executor.Options.UseWsl);
-            sdkMock.Verify(s => s.DiscoverSdkDetails(isWindows ? "Ubuntu-24.04" : null), Times.Once);
-            sdkMock.Verify(s => s.DiscoverSdkDetails(It.IsAny<string?>(), false), Times.Never);
 
             // DevSkimSastRunner & DiffGuardCliRunner on ContainerSandbox propagate useWsl = isWindows
             var gitCliMock = new Mock<IGitCliRunner>();
@@ -228,8 +221,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             CanonicalClonePath = null,
             ProtectCloneWorkingTree = true,
             IsRestrictedReadOnly = false,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
@@ -345,7 +337,6 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
                 UserUidGid = "1000:1000",
                 IsRestrictedReadOnly = isRestrictedReadOnly,
                 MountPackageCaches = false,
-                MountHostSdks = false,
                 NugetConfigPath = isRestrictedReadOnly ? null : nugetConfigPath
             };
 
@@ -416,107 +407,6 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
     }
 
     [Fact]
-    public async Task ResolveDotnetRootPath_MatchesPathPrecedence_SupportsRootDotnet_AndDetectsStandardModeDrift()
-    {
-        // 1. HostSdkDiscoveryService.ProbeScript includes "$HOME/.dotnet" in PATH
-        Assert.Contains("\"$HOME/.dotnet\"", HostSdkDiscoveryService.ProbeScript);
-        var discoveredUserFirst = HostSdkDiscoveryService.ParseDiscoveryOutput(
-            """
-            ---ENV---
-            DOTNET_ROOT=/home/alice/.dotnet
-            ---CMD---
-            dotnet=/home/alice/.dotnet/dotnet=/home/alice/.dotnet/dotnet
-            ---DIR---
-            /usr/share/dotnet
-            /home/alice/.dotnet
-            """);
-        Assert.Equal("/home/alice/.dotnet", HostSdkDiscoveryService.ResolveMountableDotnetRoot(discoveredUserFirst));
-
-        // 2. When ~/.dotnet appears before /usr/share/dotnet, BOTH PATH and DOTNET_ROOT select /ncf-home/.dotnet
-        var userFirstOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-user-dotnet-first",
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/home/alice/wks",
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["/home/alice/.dotnet", "/usr/share/dotnet"]
-        };
-        var userFirstPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(userFirstOptions).Split(':');
-        Assert.True(Array.IndexOf(userFirstPath, "/ncf-home/.dotnet") < Array.IndexOf(userFirstPath, "/usr/share/dotnet"));
-        Assert.Equal("/ncf-home/.dotnet", ContainerMountAndDriftBuilder.ResolveDotnetRootPath(userFirstOptions));
-
-        // 3. When /usr/share/dotnet appears before ~/.dotnet without DotnetRootPath, BOTH PATH and DOTNET_ROOT select /usr/share/dotnet
-        var systemFirstOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-sys-dotnet-first",
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/home/alice/wks",
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["/usr/share/dotnet", "/home/alice/.dotnet"]
-        };
-        var systemFirstPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(systemFirstOptions).Split(':');
-        Assert.True(Array.IndexOf(systemFirstPath, "/usr/share/dotnet") < Array.IndexOf(systemFirstPath, "/ncf-home/.dotnet"));
-        Assert.Equal("/usr/share/dotnet", ContainerMountAndDriftBuilder.ResolveDotnetRootPath(systemFirstOptions));
-
-        // 4. Explicit DotnetRootPath overrides order for both PATH and DOTNET_ROOT
-        var explicitRootOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-explicit-dotnet",
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/home/alice/wks",
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            DotnetRootPath = "/home/alice/.dotnet",
-            SdkMountPaths = ["/usr/share/dotnet", "/home/alice/.dotnet"]
-        };
-        var explicitPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(explicitRootOptions).Split(':');
-        Assert.True(Array.IndexOf(explicitPath, "/ncf-home/.dotnet") < Array.IndexOf(explicitPath, "/usr/share/dotnet"));
-        Assert.Equal("/ncf-home/.dotnet", ContainerMountAndDriftBuilder.ResolveDotnetRootPath(explicitRootOptions));
-
-        // 5. /root/.dotnet is recognized as a user dotnet root in both Standard and RestrictedReadOnly
-        Assert.True(ContainerMountAndDriftBuilder.IsUserDotnetRoot("/root/.dotnet"));
-        var rootDotnetStd = new ContainerExecutorOptions
-        {
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/root/wks",
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            SdkMountPaths = ["/root/.dotnet"]
-        };
-        Assert.Equal("/ncf-home/.dotnet", ContainerMountAndDriftBuilder.ResolveDotnetRootPath(rootDotnetStd));
-        Assert.Contains(ContainerMountAndDriftBuilder.BuildVolumeMounts(rootDotnetStd),
-            m => m.HostPath == "/root/.dotnet" && m.ContainerPath == "/ncf-home/.dotnet" && !m.IsReadOnly);
-
-        var rootDotnetRo = new ContainerExecutorOptions
-        {
-            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            HostWorkspacePath = "/root/wks",
-            IsRestrictedReadOnly = true,
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            MountHostDotnetTools = true,
-            DotnetRootPath = "/root/.dotnet",
-            SdkMountPaths = ["/root/.dotnet"]
-        };
-        Assert.Equal(ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath, ContainerMountAndDriftBuilder.ResolveDotnetRootPath(rootDotnetRo));
-        var rootDotnetRoPath = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(rootDotnetRo).Split(':');
-        Assert.Equal($"{ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath}/tools", rootDotnetRoPath[0]);
-        Assert.Equal(ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath, rootDotnetRoPath[1]);
-        Assert.Contains(ContainerMountAndDriftBuilder.BuildVolumeMounts(rootDotnetRo),
-            m => m.HostPath == "/root/.dotnet" && m.ContainerPath == ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath && m.IsReadOnly);
-
-        // 6. Standard-mode managed container flags stale DOTNET_ROOT in drift detection
-        var stdMountsOut = string.Concat(ContainerMountAndDriftBuilder.BuildVolumeMounts(userFirstOptions)
-            .Select(m => $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
-        var staleDotnetRootRunner = CreateDriftRunner(userFirstOptions, stdMountsOut, envOut: "DOTNET_ROOT=/usr/share/dotnet\n");
-        var drift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(staleDotnetRootRunner.Object, userFirstOptions);
-        Assert.NotNull(drift);
-        Assert.Contains("DOTNET_ROOT='/ncf-home/.dotnet'", drift);
-    }
-
-    [Fact]
     public async Task ExitCodeMinus1Diagnostics_ClassifyLocaleIndependentLaunchFailuresAsDockerUnavailable()
     {
         var wslOptions = new ContainerExecutorOptions { UseWsl = true, WslDistribution = "Ubuntu-24.04", ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage };
@@ -579,8 +469,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             ContainerNameOrId = "ncf-img-id-drift",
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/alice/wks",
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
         var mountsOut = string.Concat(ContainerMountAndDriftBuilder.BuildVolumeMounts(options)
             .Select(m => $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
@@ -611,8 +500,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
             ContainerNameOrId = "ncf-shell-isolation",
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             IsRestrictedReadOnly = true,
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         };
 
         var stdinBuffer = new MemoryStream();
@@ -694,7 +582,7 @@ public sealed class Step1194ContainersHomeDotnetAndDiagnosticsTests
         var effectiveUser = options.IsRestrictedReadOnly ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid : (options.UserUidGid ?? string.Empty);
         var isOffline = options.IsRestrictedReadOnly || options.DisableNetwork;
 
-        SetupToken("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}", new ProcessExecutionResult(0, mountsOut, string.Empty));
+        SetupToken("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}", new ProcessExecutionResult(0, mountsOut, string.Empty));
         SetupToken("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}", new ProcessExecutionResult(0, tmpfsOut, string.Empty));
         SetupToken("{{.Config.Image}}", new ProcessExecutionResult(0, (options.ContainerImage ?? ContainerExecutorOptions.DefaultAgentBaseImage) + "\n", string.Empty));
         SetupToken("{{.Image}}", new ProcessExecutionResult(0, containerImageIdOut + "\n", string.Empty));

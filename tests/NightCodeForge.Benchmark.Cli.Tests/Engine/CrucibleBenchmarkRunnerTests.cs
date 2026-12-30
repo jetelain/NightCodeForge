@@ -3592,7 +3592,6 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             ContainerWorkspacePath = scope.VirtualRootPath,
             DefaultWorkingDirectory = scope.DefaultWorkingDirectory,
             MountPackageCaches = false,
-            MountHostSdks = false,
             MountHostDotnetTools = false
         });
 

@@ -89,22 +89,36 @@ public class ExecutionEnvironmentProviderTests
     }
 
     [Fact]
-    public async Task GetEnvironmentAsync_ContainerSandbox_UsesHostSdkDiscoveryServiceWhenAvailable()
+    public async Task GetEnvironmentAsync_ContainerSandbox_UsesResolvedStackImageWhenManaged()
     {
-        var mockDiscovery = new FakeHostSdkDiscoveryService(new[] { "/opt/discovered-dotnet", "/opt/discovered-java" });
-        var envProvider = new TestExecutionEnvironmentProviderBuilder { SdkDiscoveryService = mockDiscovery }.Build();
+        var runtimeMock = new Mock<IContainerRuntimeDetector>();
+        runtimeMock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(ContainerRuntimeFlavor.DockerRootfulLinux, "docker", "arm64", false, false));
+        var stackMock = new Mock<IContainerStackImageBuilder>();
+        stackMock.Setup(b => b.IsManagedStackImage(It.IsAny<string?>())).Returns(true);
+        stackMock.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec("ncf-agent-dotnet:v7", ["dotnet"], new Dictionary<string, string>(), [], false, false, null, "arm64", null, false, ["/usr/share/dotnet"], new Dictionary<string, string>()));
+        stackMock.Setup(b => b.EnsureImageReadyAsync(It.IsAny<ContainerStackImageSpec>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var envProvider = new TestExecutionEnvironmentProviderBuilder
+        {
+            RuntimeDetector = runtimeMock.Object,
+            StackImageBuilder = stackMock.Object
+        }.Build();
+
         var workspace = new Workspace
         {
             Id = 99,
             ExecutionMode = ExecutionMode.ContainerSandbox,
-            ContainerImage = "alpine:latest"
+            ContainerImage = "ncf-agent-base:v6"
         };
 
         var env = await envProvider.GetEnvironmentAsync(workspace);
         var containerExecutor = Assert.IsType<NightCodeForgeContainerExecutor>(env);
 
-        Assert.Contains("/opt/discovered-dotnet", containerExecutor.Options.SdkMountPaths);
-        Assert.Contains("/opt/discovered-java", containerExecutor.Options.SdkMountPaths);
+        Assert.Equal("ncf-agent-dotnet:v7", containerExecutor.Options.ContainerImage);
+        Assert.Equal("arm64", containerExecutor.Options.ContainerArchitecture);
     }
 
     [Fact]
@@ -147,21 +161,6 @@ public class ExecutionEnvironmentProviderTests
         Assert.EndsWith("55", execNo.Options.HostWorkspacePath?.Replace('\\', '/'));
         Assert.Equal("/workspace/clone", execNo.Options.DefaultWorkingDirectory);
         Assert.EndsWith("clone", execNo.Options.CanonicalClonePath?.Replace('\\', '/'));
-    }
-
-    private class FakeHostSdkDiscoveryService : IHostSdkDiscoveryService
-    {
-        private readonly IReadOnlyList<string> _paths;
-        public FakeHostSdkDiscoveryService(IReadOnlyList<string> paths) => _paths = paths;
-
-        public IReadOnlyList<string> DiscoverSdkMountPaths(string? distribution = null) => _paths;
-        public HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution = null) =>
-            new(_paths, new Dictionary<string, string>(), new Dictionary<string, string>());
-        public Task<IReadOnlyList<string>> DiscoverSdkMountPathsAsync(string? distribution = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(_paths);
-        public Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(DiscoverSdkDetails(distribution));
-        public void ClearCache() { }
     }
 
     [Fact]

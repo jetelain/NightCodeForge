@@ -48,6 +48,33 @@ public partial class HostUserIdentityResolver : IHostUserIdentityResolver
         return resolved;
     }
 
+    public string? ResolveUserIdentity(
+        ContainerRuntimeCapabilities runtime,
+        bool isRestrictedReadOnly,
+        bool useWsl,
+        string? wslDistribution,
+        string? wslExecutable)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+
+        if (isRestrictedReadOnly)
+        {
+            return DefaultUserUidGid;
+        }
+
+        return runtime.RuntimeFlavor switch
+        {
+            ContainerRuntimeFlavor.DockerRootlessLinux => null,
+            ContainerRuntimeFlavor.MacOsDockerDesktop => DefaultUserUidGid,
+            ContainerRuntimeFlavor.MacOsOrbStack => DefaultUserUidGid,
+            ContainerRuntimeFlavor.MacOsColima => DefaultUserUidGid,
+            ContainerRuntimeFlavor.PodmanRootless => ResolveUserIdentity(useWsl, wslDistribution, wslExecutable),
+            ContainerRuntimeFlavor.DockerWsl2 => ResolveUserIdentity(useWsl, wslDistribution, wslExecutable),
+            ContainerRuntimeFlavor.DockerRootfulLinux => ResolveUserIdentity(useWsl, wslDistribution, wslExecutable),
+            _ => ResolveUserIdentity(useWsl, wslDistribution, wslExecutable)
+        };
+    }
+
     private string? DiscoverUserIdentity(bool useWsl, string? wslDistribution, string? wslExecutable)
     {
         try
@@ -137,17 +164,29 @@ public partial class HostUserIdentityResolver : IHostUserIdentityResolver
 /// </summary>
 public static class HostUserIdentityResolverExtensions
 {
-    public static string ResolveUserIdentity(this IHostUserIdentityResolver resolver, ContainerExecutorOptions options)
+    public static string? ResolveUserIdentity(this IHostUserIdentityResolver resolver, ContainerExecutorOptions options)
     {
         ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(options);
+
+        if (options.RuntimeFlavor == ContainerRuntimeFlavor.DockerRootlessLinux && !options.IsRestrictedReadOnly)
+        {
+            return null;
+        }
 
         if (!string.IsNullOrWhiteSpace(options.UserUidGid))
         {
             return options.UserUidGid;
         }
 
-        var identity = resolver.ResolveUserIdentity(options.UseWsl, options.WslDistribution, options.WslExecutable);
+        var runtime = new ContainerRuntimeCapabilities(
+            options.RuntimeFlavor,
+            options.ShellExecutable,
+            options.ContainerArchitecture,
+            IsRootless: options.RuntimeFlavor is ContainerRuntimeFlavor.DockerRootlessLinux or ContainerRuntimeFlavor.PodmanRootless,
+            IsSelinuxEnforcing: options.IsSelinuxEnforcing);
+
+        var identity = resolver.ResolveUserIdentity(runtime, options.IsRestrictedReadOnly, options.UseWsl, options.WslDistribution, options.WslExecutable);
         options.UserUidGid = identity;
         return identity;
     }

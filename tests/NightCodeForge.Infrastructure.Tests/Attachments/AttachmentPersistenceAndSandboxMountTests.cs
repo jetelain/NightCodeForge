@@ -225,10 +225,6 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("devuser");
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/usr/share/dotnet"]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
@@ -237,10 +233,11 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
             Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
-            sdkMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
 
         var workspace = new Workspace
@@ -303,7 +300,6 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
             ContainerWorkspacePath = "/workspace",
             DefaultWorkingDirectory = "/workspace/task-3",
             MountPackageCaches = false,
-            MountHostSdks = false,
             ProtectCloneWorkingTree = false,
             IsRestrictedReadOnly = true
         };
@@ -528,7 +524,6 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
             ContainerWorkspacePath = "/workspace",
             DefaultWorkingDirectory = "/workspace/task-3",
             MountPackageCaches = false,
-            MountHostSdks = false,
             ProtectCloneWorkingTree = false,
             IsRestrictedReadOnly = false
         };
@@ -549,7 +544,7 @@ public class AttachmentPersistenceAndSandboxMountTests : IDisposable
     {
         var isOffline = options.IsRestrictedReadOnly || options.DisableNetwork;
         var runnerMock = new Mock<IProcessRunner>();
-        runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
+        runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, mountInspectOutput, string.Empty));
         runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "alpine\n", string.Empty));

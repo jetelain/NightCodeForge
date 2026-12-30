@@ -226,7 +226,9 @@ public sealed class BenchmarkCliDependencyInjectionTests
         Assert.NotNull(provider.GetRequiredService<IGitCliRunner>());
         Assert.NotNull(provider.GetRequiredService<IGitWorkspaceManager>());
         Assert.NotNull(provider.GetRequiredService<IProcessRunner>());
-        Assert.NotNull(provider.GetRequiredService<IHostSdkDiscoveryService>());
+        Assert.NotNull(provider.GetRequiredService<IContainerRuntimeDetector>());
+        Assert.NotNull(provider.GetRequiredService<IContainerStackImageBuilder>());
+        Assert.NotNull(provider.GetRequiredService<IContainerAcpProvisioner>());
         Assert.NotNull(provider.GetRequiredService<IWorkspacePathResolver>());
         Assert.NotNull(provider.GetRequiredService<IContainerEnvironmentFactory>());
         Assert.NotNull(provider.GetRequiredService<IExecutionEnvironmentProvider>());

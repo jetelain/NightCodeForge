@@ -19,19 +19,21 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
 {
     public const string ToolKeyDotNetHost = "dotnet_host";
     public const string ToolKeyDotNetContainer = "dotnet_container";
+    public const string ToolKeyContainerImage = "container_image";
     public const string ToolKeyCsNav = "csnav";
     public const string ToolKeyCodeCondenser = "codecondenser";
 
     private const int ProbeTimeoutSeconds = 5;
     private const int WslProbeTimeoutSeconds = 10;
+    private const int ContainerProbeTimeoutSeconds = 20;
     private const string UnknownValue = "unknown";
     private const string DotNetExecutable = "dotnet";
-    private const string DefaultWslExecutable = "wsl.exe";
-    private const string LinuxSystemDotNetPath = "/usr/share/dotnet/dotnet";
     private const string ContainerDotNetProbeCommand = "dotnet --version 2>/dev/null || /usr/share/dotnet/dotnet --version";
 
     private readonly IProcessRunner _processRunner;
     private readonly IContainerEnvironmentFactory _containerFactory;
+    private readonly IContainerRuntimeDetector _runtimeDetector;
+    private readonly IContainerStackImageBuilder _stackImageBuilder;
     private readonly ExecutionEnvironmentProviderOptions _envOptions;
     private readonly bool? _isWindowsOverride;
     private readonly ILogger<BenchmarkProvenanceProvider> _logger;
@@ -40,21 +42,27 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
     public BenchmarkProvenanceProvider(
         IProcessRunner processRunner,
         IContainerEnvironmentFactory containerFactory,
+        IContainerRuntimeDetector runtimeDetector,
+        IContainerStackImageBuilder stackImageBuilder,
         IOptions<ExecutionEnvironmentProviderOptions> envOptions,
         ILogger<BenchmarkProvenanceProvider> logger)
-        : this(processRunner, containerFactory, envOptions, isWindowsOverride: null, logger)
+        : this(processRunner, containerFactory, runtimeDetector, stackImageBuilder, envOptions, isWindowsOverride: null, logger)
     {
     }
 
     internal BenchmarkProvenanceProvider(
         IProcessRunner processRunner,
         IContainerEnvironmentFactory containerFactory,
+        IContainerRuntimeDetector runtimeDetector,
+        IContainerStackImageBuilder stackImageBuilder,
         IOptions<ExecutionEnvironmentProviderOptions> envOptions,
         bool? isWindowsOverride,
         ILogger<BenchmarkProvenanceProvider> logger)
     {
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _containerFactory = containerFactory ?? throw new ArgumentNullException(nameof(containerFactory));
+        _runtimeDetector = runtimeDetector ?? throw new ArgumentNullException(nameof(runtimeDetector));
+        _stackImageBuilder = stackImageBuilder ?? throw new ArgumentNullException(nameof(stackImageBuilder));
         ArgumentNullException.ThrowIfNull(envOptions);
         _envOptions = envOptions.Value ?? throw new ArgumentException("Options value cannot be null.", nameof(envOptions));
         _isWindowsOverride = isWindowsOverride;
@@ -83,9 +91,13 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
         var toolVersions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var hostDotNetVersion = await ProbeToolVersionAsync(toolVersions, ToolKeyDotNetHost, DotNetExecutable, ["--version"], cancellationToken);
 
-        if (executionMode is ExecutionMode.ContainerSandbox or ExecutionMode.WslDirect)
+        if (executionMode == ExecutionMode.ContainerSandbox)
         {
-            await ProbeContainerDotNetVersionAsync(toolVersions, hostDotNetVersion, cancellationToken).ConfigureAwait(false);
+            await ProbeContainerProvenanceAsync(toolVersions, cancellationToken).ConfigureAwait(false);
+        }
+        else if (executionMode == ExecutionMode.WslDirect)
+        {
+            await ProbeWslDotNetVersionAsync(toolVersions, hostDotNetVersion, cancellationToken).ConfigureAwait(false);
         }
 
         await ProbeToolVersionAsync(toolVersions, ToolKeyCsNav, ToolKeyCsNav, ["--version"], cancellationToken);
@@ -103,7 +115,73 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
             DetectedToolVersions: toolVersions);
     }
 
-    private async Task ProbeContainerDotNetVersionAsync(
+    private async Task ProbeContainerProvenanceAsync(
+        Dictionary<string, string> target,
+        CancellationToken cancellationToken)
+    {
+        var wslExe = !string.IsNullOrWhiteSpace(_envOptions.WslExecutable)
+            ? _envOptions.WslExecutable
+            : ContainerRuntimeDetector.DefaultWslExecutable;
+        var distro = IsWindows ? _containerFactory.DefaultWslDistribution : null;
+
+        var runtime = await _runtimeDetector
+            .DetectAsync(useWsl: IsWindows, distro, wslExe, cancellationToken)
+            .ConfigureAwait(false);
+
+        var scope = SandboxScopeDescriptor.ForWorkspace(new Workspace
+        {
+            Id = 0,
+            Name = "benchmark-provenance",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            WslDistribution = distro,
+            ContainerImage = ContainerStackImageBuilder.DotnetImageTag
+        });
+
+        var spec = _stackImageBuilder.ResolveStackImage(scope, runtime);
+        var imageTag = spec != null &&
+                       !string.IsNullOrWhiteSpace(spec.ImageTag) &&
+                       !string.Equals(spec.ImageTag, ContainerStackImageBuilder.BaseImageTag, StringComparison.OrdinalIgnoreCase)
+            ? spec.ImageTag
+            : ContainerStackImageBuilder.DotnetImageTag;
+        target[ToolKeyContainerImage] = imageTag;
+
+        var dockerArgs = new List<string> { "run", "--rm" };
+        if (runtime.IsSelinuxEnforcing)
+        {
+            dockerArgs.AddRange(["--security-opt", "label=disable"]);
+        }
+        dockerArgs.Add(imageTag);
+        dockerArgs.AddRange(["sh", "-c", ContainerDotNetProbeCommand]);
+
+        var targetOptions = new ContainerExecutorOptions
+        {
+            ShellExecutable = runtime.ContainerCliExecutable,
+            UseWsl = IsWindows,
+            WslDistribution = distro,
+            WslExecutable = wslExe
+        };
+        var startSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(targetOptions, dockerArgs, ContainerProbeTimeoutSeconds);
+        var containerVersion = await ProbeCommandOutputAsync(
+            startSpec.FileName,
+            startSpec.ArgumentList?.ToList() ?? [],
+            ContainerProbeTimeoutSeconds,
+            takeLastLine: true,
+            cancellationToken).ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(containerVersion))
+        {
+            target[ToolKeyDotNetContainer] = containerVersion;
+        }
+        else
+        {
+            _logger.LogDebug(
+                "Could not determine in-container .NET SDK version from image '{Image}'; omitting '{ToolKey}' from provenance.",
+                imageTag,
+                ToolKeyDotNetContainer);
+        }
+    }
+
+    private async Task ProbeWslDotNetVersionAsync(
         Dictionary<string, string> target,
         string? hostDotNetVersion,
         CancellationToken cancellationToken)
@@ -112,7 +190,7 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
         {
             var wslExe = !string.IsNullOrWhiteSpace(_envOptions.WslExecutable)
                 ? _envOptions.WslExecutable
-                : DefaultWslExecutable;
+                : ContainerRuntimeDetector.DefaultWslExecutable;
             var args = new List<string>();
             if (!string.IsNullOrWhiteSpace(_containerFactory.DefaultWslDistribution))
             {
@@ -135,14 +213,9 @@ public sealed class BenchmarkProvenanceProvider : IBenchmarkProvenanceProvider
                 target[ToolKeyDotNetContainer] = wslVersion;
             }
         }
-        else
+        else if (!string.IsNullOrWhiteSpace(hostDotNetVersion))
         {
-            var containerVersion = await ProbeCommandOutputAsync(LinuxSystemDotNetPath, ["--version"], cancellationToken).ConfigureAwait(false);
-            var effective = !string.IsNullOrWhiteSpace(containerVersion) ? containerVersion : hostDotNetVersion;
-            if (!string.IsNullOrWhiteSpace(effective))
-            {
-                target[ToolKeyDotNetContainer] = effective;
-            }
+            target[ToolKeyDotNetContainer] = hostDotNetVersion;
         }
     }
 

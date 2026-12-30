@@ -42,25 +42,31 @@ public class EnvironmentDiagnosticShellServiceTests
         resolverMock.Setup(r => r.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
         resolverMock.Setup(r => r.GetWslUserName()).Returns("testuser");
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/usr/share/dotnet"]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
+        var runtimeMock = new Mock<IContainerRuntimeDetector>();
+        runtimeMock.Setup(r => r.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(ContainerRuntimeFlavor.DockerRootfulLinux, "docker", "amd64", false, false));
+        var stackBuilderMock = new Mock<IContainerStackImageBuilder>();
+        stackBuilderMock.Setup(s => s.IsManagedStackImage(It.IsAny<string?>())).Returns(true);
+        stackBuilderMock.Setup(s => s.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec(ContainerStackImageBuilder.BaseImageTag, [], new Dictionary<string, string>(), [], false, false, null, "amd64", null, true, [], new Dictionary<string, string>()));
+        var acpProvMock = new Mock<IContainerAcpProvisioner>();
+        acpProvMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-acp-tools-{a}");
 
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
-
-        var companionMock = new Mock<ICompanionToolInstaller>();
+        identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .Returns("1000:1000");
 
         return new ContainerEnvironmentFactory(
             processRunner,
             Options.Create(providerOptions ?? new ExecutionEnvironmentProviderOptions()),
             Options.Create(new SecurityOptions()),
             pathResolver ?? resolverMock.Object,
-            sdkMock.Object,
+            runtimeMock.Object,
+            stackBuilderMock.Object,
+            acpProvMock.Object,
             identityMock.Object,
             telemetryService,
-            companionMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
     }
 
@@ -136,7 +142,7 @@ public class EnvironmentDiagnosticShellServiceTests
         Assert.Equal("/workspace/clone", cloneSnapshot.DefaultWorkingDirectory);
         Assert.True(cloneSnapshot.IsContainerRunning);
         Assert.Null(cloneSnapshot.DriftDescription);
-        Assert.Contains("/usr/share/dotnet", cloneSnapshot.SynthesizedPath);
+        Assert.Contains(ContainerExecutorOptions.HostDotnetToolsContainerPath, cloneSnapshot.SynthesizedPath);
         Assert.NotEmpty(cloneSnapshot.ConfiguredMounts);
 
         // 2. TaskWorktree (RestrictedReadOnly -> -ro suffix)

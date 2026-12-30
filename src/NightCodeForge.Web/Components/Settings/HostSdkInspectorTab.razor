@@ -2,8 +2,10 @@
 @using System.Runtime.InteropServices
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
+@using NightCodeForge.Infrastructure.Execution
 @using NightCodeForge.Web.Services
-@inject IHostSdkDiscoveryService SdkDiscoveryService
+@inject IContainerRuntimeDetector RuntimeDetector
+@inject IContainerAcpProvisioner AcpProvisioner
 @inject ICompanionToolInstaller CompanionInstaller
 @inject IWslMetadataService WslService
 @inject ToastService ToastService
@@ -12,22 +14,22 @@
     <div class="hs-header">
         <div>
             <div class="hs-title-row">
-                <span class="hs-header-icon">🔍</span>
-                <h3 class="hs-title">Host SDK &amp; Toolchain Discovery</h3>
+                <span class="hs-header-icon">🐳</span>
+                <h3 class="hs-title">Container Runtime &amp; Toolchains</h3>
                 <span class="forge-badge badge-indigo">Execution Sandboxing</span>
             </div>
             <p class="hs-subtitle">
-                Probed SDK directories, environment variables, and command binaries discovered on the host system (WSL2 or Bare Host). These directories are mounted read-only into execution containers to enable instant toolchain availability without bloating container images.
+                Detected container runtime capabilities, architecture-qualified toolchain volumes, and stack companion tools. Managed stack images bake SDKs and companion tools directly inside containers with zero host-ABI bind mounts.
             </p>
         </div>
-        <button type="button" class="forge-btn forge-btn-outline" @onclick="RefreshSdksAsync" disabled="@_isProbing">
+        <button type="button" class="forge-btn forge-btn-outline" @onclick="RefreshRuntimeAsync" disabled="@(_isProbing || _isInstallingTools)">
             @if (_isProbing)
             {
-                <span>Probing Host...</span>
+                <span>Probing Runtime...</span>
             }
             else
             {
-                <span>🔄 Re-probe Host SDKs</span>
+                <span>🔄 Re-probe Runtime</span>
             }
         </button>
     </div>
@@ -35,109 +37,75 @@
     @if (_isProbing)
     {
         <div class="hs-probing-state">
-            <div class="hs-probing-icon">🔍</div>
-            <p>Probing host SDKs and toolchains...</p>
+            <div class="hs-probing-icon">🐳</div>
+            <p>Probing container runtime capabilities...</p>
         </div>
     }
-    else if (_details != null)
+    else if (_runtime != null)
     {
         <div class="hs-sections-grid">
-            <!-- 1. Read-Only Mount Paths -->
             <div class="hs-section-panel">
                 <div class="hs-panel-header">
-                    <h4 class="hs-panel-title">
-                        📁 Read-Only Mount Paths
-                    </h4>
-                    <span class="forge-badge badge-teal">@_details.MountPaths.Count paths</span>
-                </div>
-                <div class="hs-list-scroll">
-                    @if (_details.MountPaths.Count == 0)
-                    {
-                        <span class="hs-empty-note">No SDK mount paths discovered.</span>
-                    }
-                    else
-                    {
-                        @foreach (var path in _details.MountPaths)
-                        {
-                            <div class="hs-mount-row">
-                                <span class="forge-badge badge-indigo hs-ro-badge">RO</span>
-                                <span class="font-mono hs-path-text">@path</span>
-                            </div>
-                        }
-                    }
-                </div>
-            </div>
-
-            <!-- 2. Discovered Tool Binaries -->
-            <div class="hs-section-panel">
-                <div class="hs-panel-header">
-                    <h4 class="hs-panel-title">
-                        ⚡ Discovered Command Binaries
-                    </h4>
-                    <span class="forge-badge badge-teal">@_details.CommandPaths.Count tools</span>
-                </div>
-                <div class="hs-list-scroll">
-                    @if (_details.CommandPaths.Count == 0)
-                    {
-                        <span class="hs-empty-note">No CLI tool commands discovered.</span>
-                    }
-                    else
-                    {
-                        @foreach (var (tool, path) in _details.CommandPaths)
-                        {
-                            <div class="hs-cmd-row">
-                                <strong class="hs-cmd-name">@tool</strong>
-                                <span class="font-mono hs-cmd-path">@path</span>
-                            </div>
-                        }
-                    }
-                </div>
-            </div>
-
-            <!-- 3. Environment Variables -->
-            <div class="hs-section-panel-wide">
-                <div class="hs-panel-header">
-                    <h4 class="hs-panel-title">
-                        🌐 Toolchain Environment Variables
-                    </h4>
-                    <span class="forge-badge badge-indigo">@_details.EnvironmentVariables.Count variables</span>
+                    <h4 class="hs-panel-title">⚙️ Container Runtime</h4>
+                    <span class="forge-badge badge-teal">@_runtime.RuntimeFlavor</span>
                 </div>
                 <div class="hs-env-grid">
-                    @if (_details.EnvironmentVariables.Count == 0)
-                    {
-                        <span class="hs-empty-note">No SDK environment variables detected.</span>
-                    }
-                    else
-                    {
-                        @foreach (var (key, val) in _details.EnvironmentVariables)
-                        {
-                            <div class="hs-env-item">
-                                <div class="hs-env-key">@key</div>
-                                <div class="font-mono hs-env-val">@val</div>
-                            </div>
-                        }
-                    }
+                    <div class="hs-env-item">
+                        <div class="hs-env-key">CLI Executable</div>
+                        <div class="font-mono hs-env-val">@_runtime.ContainerCliExecutable</div>
+                    </div>
+                    <div class="hs-env-item">
+                        <div class="hs-env-key">Architecture</div>
+                        <div class="font-mono hs-env-val">@_runtime.ContainerArchitecture</div>
+                    </div>
+                    <div class="hs-env-item">
+                        <div class="hs-env-key">Rootless</div>
+                        <div class="font-mono hs-env-val">@(_runtime.IsRootless ? "Yes" : "No")</div>
+                    </div>
+                    <div class="hs-env-item">
+                        <div class="hs-env-key">SELinux Enforcing</div>
+                        <div class="font-mono hs-env-val">@(_runtime.IsSelinuxEnforcing ? "Yes" : "No")</div>
+                    </div>
                 </div>
             </div>
 
-            <!-- 4. Stack Companion Tools Status & Auto-Installation -->
+            <div class="hs-section-panel">
+                <div class="hs-panel-header">
+                    <h4 class="hs-panel-title">📦 Named Toolchain Volumes</h4>
+                    <span class="forge-badge badge-indigo">@_runtime.ContainerArchitecture</span>
+                </div>
+                <div class="hs-list-scroll">
+                    <div class="hs-mount-row">
+                        <span class="forge-badge badge-indigo hs-ro-badge">VOL</span>
+                        <span class="font-mono hs-path-text">ncf-ms-playwright-@_runtime.ContainerArchitecture → /cache/ms-playwright</span>
+                    </div>
+                    <div class="hs-mount-row">
+                        <span class="forge-badge badge-indigo hs-ro-badge">VOL</span>
+                        <span class="font-mono hs-path-text">ncf-android-sdk-@_runtime.ContainerArchitecture → /opt/android-sdk</span>
+                    </div>
+                    <div class="hs-mount-row">
+                        <span class="forge-badge badge-indigo hs-ro-badge">VOL</span>
+                        <span class="font-mono hs-path-text">@AcpProvisioner.GetAcpToolsVolumeName(_runtime.ContainerArchitecture) → /opt/ncf-acp (@(_acpVersion ?? "not provisioned"))</span>
+                    </div>
+                </div>
+            </div>
+
             <div class="hs-section-panel-wide">
                 <div class="hs-panel-header-wrap">
                     <div>
                         <h4 class="hs-panel-title">
                             🧰 Stack Companion Tools (@string.Join(", ", CompanionInstaller.KnownTools.Select(t => t.ToolCommand)))
                         </h4>
-                        <span class="hs-companion-sub">Dedicated CLI tools auto-mounted into container sandboxes and available for agent skills.</span>
+                        <span class="hs-companion-sub">Baked into managed container stack images at build time; host installation applies to Bare Host and WSL Direct modes.</span>
                     </div>
                     <button type="button" class="forge-btn forge-btn-primary hs-install-btn" @onclick="InstallCompanionToolsAsync" disabled="@_isInstallingTools">
-                        @(_isInstallingTools ? "Installing Tools..." : "⚡ Auto-Install Missing Tools")
+                        @(_isInstallingTools ? "Installing Tools..." : "⚡ Install Host Tools (WSL / Bare Host)")
                     </button>
                 </div>
                 <div class="hs-companion-grid">
                     @foreach (var tool in CompanionInstaller.KnownTools)
                     {
-                        var isInstalled = _details.CommandPaths.ContainsKey(tool.ToolCommand);
-                        var path = isInstalled ? _details.CommandPaths[tool.ToolCommand] : "Not found on PATH";
+                        var isInstalled = _hostToolStatus.TryGetValue(tool.ToolCommand, out var installed) && installed;
                         <div class="hs-companion-card">
                             <div class="hs-companion-top">
                                 <strong class="hs-companion-name">@tool.ToolCommand</strong>
@@ -151,7 +119,7 @@
                                 }
                             </div>
                             <div class="hs-companion-pkg">Package: <code>@tool.PackageId</code></div>
-                            <div class="font-mono hs-companion-path">@path</div>
+                            <div class="font-mono hs-companion-path">@(isInstalled ? "Available" : "Not installed on host/WSL")</div>
                         </div>
                     }
                 </div>
@@ -161,13 +129,15 @@
 </div>
 
 @code {
-    private HostSdkDiscoveryDetails? _details;
+    private ContainerRuntimeCapabilities? _runtime;
+    private string? _acpVersion;
+    private readonly Dictionary<string, bool> _hostToolStatus = new(StringComparer.OrdinalIgnoreCase);
     private bool _isProbing;
     private bool _isInstallingTools;
 
     protected override async Task OnInitializedAsync()
     {
-        await LoadSdkDetailsAsync();
+        await ProbeAsync(clearCache: false);
     }
 
     private async Task InstallCompanionToolsAsync()
@@ -175,7 +145,6 @@
         _isInstallingTools = true;
         try
         {
-            CompanionInstaller.ClearCache();
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
                 var distro = WslService.GetDefaultDistributionName();
@@ -188,7 +157,7 @@
             }
 
             ToastService.Show("Companion Tools", "Auto-installation process completed.", ToastLevel.Success);
-            await RefreshSdksAsync();
+            await RefreshRuntimeAsync();
         }
         catch (Exception ex)
         {
@@ -200,36 +169,40 @@
         }
     }
 
-    private async Task LoadSdkDetailsAsync()
+    private async Task RefreshRuntimeAsync()
     {
-        _isProbing = true;
-        try
+        await ProbeAsync(clearCache: true);
+        if (_runtime != null)
         {
-            _details = await SdkDiscoveryService.DiscoverSdkDetailsAsync();
-        }
-        catch (Exception ex)
-        {
-            ToastService.Show("SDK Discovery Error", ex.Message, ToastLevel.Error);
-        }
-        finally
-        {
-            _isProbing = false;
+            ToastService.Show("Runtime Probing Completed", $"Detected {_runtime.RuntimeFlavor} ({_runtime.ContainerCliExecutable}, {_runtime.ContainerArchitecture}).", ToastLevel.Success);
         }
     }
 
-    private async Task RefreshSdksAsync()
+    private async Task ProbeAsync(bool clearCache)
     {
         _isProbing = true;
         try
         {
-            CompanionInstaller.ClearCache();
-            SdkDiscoveryService.ClearCache();
-            _details = await SdkDiscoveryService.DiscoverSdkDetailsAsync();
-            ToastService.Show("SDK Probing Completed", $"Discovered {_details.MountPaths.Count} mount paths and {_details.CommandPaths.Count} CLI tools.", ToastLevel.Success);
+            if (clearCache)
+            {
+                CompanionInstaller.ClearCache();
+                RuntimeDetector.ClearCache();
+            }
+
+            var useWsl = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            var distro = useWsl ? WslService.GetDefaultDistributionName() : null;
+            _runtime = await RuntimeDetector.DetectAsync(useWsl, distro, ContainerRuntimeDetector.DefaultWslExecutable);
+            _acpVersion = await AcpProvisioner.ProbeAgyVersionAsync(_runtime, useWsl, distro, ContainerRuntimeDetector.DefaultWslExecutable);
+
+            _hostToolStatus.Clear();
+            foreach (var tool in CompanionInstaller.KnownTools)
+            {
+                _hostToolStatus[tool.ToolCommand] = await CompanionInstaller.IsToolInstalledAsync(tool.ToolCommand, useWsl, distro);
+            }
         }
         catch (Exception ex)
         {
-            ToastService.Show("SDK Discovery Error", ex.Message, ToastLevel.Error);
+            ToastService.Show("Runtime Detection Error", ex.Message, ToastLevel.Error);
         }
         finally
         {

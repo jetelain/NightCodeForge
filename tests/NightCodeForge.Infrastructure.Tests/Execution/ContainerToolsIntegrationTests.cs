@@ -72,7 +72,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60
         };
@@ -154,7 +153,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60,
             AdditionalVolumeMounts = new List<ContainerVolumeMount>
@@ -224,7 +222,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             ? new WslMetadataService(processRunner, envOptions, NullLogger<WslMetadataService>.Instance)
             : new Mock<IWslMetadataService>().Object;
         var pathResolver = new WorkspacePathResolver(wslMetadataService, envOptions);
-        var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadataService, envOptions, NullLogger<HostSdkDiscoveryService>.Instance);
         var companionInstaller = new CompanionToolInstaller(
             processRunner,
             Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
@@ -236,7 +233,6 @@ public class ContainerToolsIntegrationTests : IDisposable
         {
             ProcessRunner = processRunner,
             PathResolver = pathResolver,
-            SdkDiscoveryService = sdkDiscovery,
             CompanionToolInstaller = companionInstaller,
             UserIdentityResolver = identityResolver
         }.Build();
@@ -283,19 +279,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             "test \"$PLAYWRIGHT_BROWSERS_PATH\" = \"/cache/ms-playwright\" && test -d /cache/ms-playwright && test $(df -k /dev/shm | awk 'NR==2 {print $2}') -ge 1048576 && echo playwright-and-shm-ok");
         Assert.Equal(0, playwrightShmCheck.ExitCode);
         Assert.Contains("playwright-and-shm-ok", playwrightShmCheck.StandardOutput);
-
-        // 2b-workloads. Verify host non-root user .dotnet directory (when discovered on host) is mounted into $HOME/.dotnet
-        var discoveredSdkMounts = sdkDiscovery.DiscoverSdkMountPaths(_useWsl ? wslMetadataService.GetDefaultDistributionName() : null);
-        var hasHostUserDotnet = discoveredSdkMounts.Any(p =>
-            p.TrimEnd('/').StartsWith("/home/", StringComparison.OrdinalIgnoreCase) &&
-            p.TrimEnd('/').EndsWith("/.dotnet", StringComparison.OrdinalIgnoreCase));
-        if (hasHostUserDotnet)
-        {
-            var workloadMountCheck = await env.ExecuteAsync(
-                $"grep -q \" {ContainerExecutorOptions.ContainerHomePath}/.dotnet \" /proc/mounts && echo dotnet-workloads-mounted");
-            Assert.Equal(0, workloadMountCheck.ExitCode);
-            Assert.Contains("dotnet-workloads-mounted", workloadMountCheck.StandardOutput);
-        }
 
         // 2c. Verify /tmp is bind-mounted from {hostWorkspacePath}/tmp and shared between host and container
         var hostTmpFile = pathResolver.ResolveCruciblePath(_testRoot, "/tmp/shared_tmp_check.py");
@@ -369,7 +352,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60,
             AdditionalVolumeMounts =
@@ -408,7 +390,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             DefaultWorkingDirectory = "/workspace",
             AutoStartContainer = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60,
             AdditionalVolumeMounts =
@@ -460,7 +441,6 @@ public class ContainerToolsIntegrationTests : IDisposable
             AutoStartContainer = true,
             IsRestrictedReadOnly = true,
             MountPackageCaches = false,
-            MountHostSdks = false,
             UseWsl = _useWsl,
             DefaultTimeoutSeconds = 60,
             AdditionalVolumeMounts =
@@ -545,20 +525,22 @@ public class ContainerToolsIntegrationTests : IDisposable
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
 
-        var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadataService, envOptions, NullLogger<HostSdkDiscoveryService>.Instance);
+        var runtimeDetector = new ContainerRuntimeDetector(processRunner, envOptions, NullLogger<ContainerRuntimeDetector>.Instance);
+        var stackBuilder = new ContainerStackImageBuilder(processRunner, envOptions, NullLogger<ContainerStackImageBuilder>.Instance);
+        var acpProvisioner = new ContainerAcpProvisioner(processRunner, stackBuilder, envOptions, NullLogger<ContainerAcpProvisioner>.Instance);
         var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
         var telemetryMock = new Mock<IOperationsTelemetryService>();
-        var companionInstallerMock = new Mock<ICompanionToolInstaller>();
 
         var factory = new ContainerEnvironmentFactory(
             processRunner,
             envOptions,
             Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
             pathResolverMock.Object,
-            sdkDiscovery,
+            runtimeDetector,
+            stackBuilder,
+            acpProvisioner,
             identityResolver,
             telemetryMock.Object,
-            companionInstallerMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
 
         var workspace = new Workspace

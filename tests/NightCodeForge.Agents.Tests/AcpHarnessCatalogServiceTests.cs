@@ -11,14 +11,55 @@ public class AcpHarnessCatalogServiceTests
 {
     private readonly Mock<IProcessRunner> _processRunner = new();
     private readonly Mock<IWslMetadataService> _wslMetadata = new();
+    private readonly Mock<IContainerRuntimeDetector> _runtimeDetector = new();
+    private readonly Mock<IContainerAcpProvisioner> _acpProvisioner = new();
 
     public AcpHarnessCatalogServiceTests()
     {
         _wslMetadata.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
+        _runtimeDetector.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
+        _acpProvisioner.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>()))
+            .Returns<string>(arch => $"ncf-acp-tools-{arch}");
     }
 
     private AcpHarnessCatalogService CreateSut(Func<string, bool>? fileExists = null)
-        => new(_processRunner.Object, _wslMetadata.Object, fileExists ?? (_ => false), NullLogger<AcpHarnessCatalogService>.Instance);
+        => new(_processRunner.Object, _wslMetadata.Object, _runtimeDetector.Object, _acpProvisioner.Object, fileExists ?? (_ => false), NullLogger<AcpHarnessCatalogService>.Instance);
+
+    [Fact]
+    public async Task ProbeProviderAsync_WhenHostAgyAbsentButContainerVolumeProvisioned_ReturnsContainerVolumeStatus()
+    {
+        _processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s =>
+                s.ArgumentList == null || !s.ArgumentList.Any(a => a.StartsWith("test -f ", StringComparison.Ordinal))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "not found"));
+        _processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s =>
+                s.ArgumentList != null && s.ArgumentList.Any(a => a.StartsWith("test -f ", StringComparison.Ordinal))),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+        _runtimeDetector.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.MacOsOrbStack,
+                "docker",
+                "arm64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
+        _acpProvisioner.Setup(p => p.ProbeAgyVersionAsync(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("2.0.1");
+
+        var sut = CreateSut();
+        var status = await sut.ProbeProviderAsync(KnownAcpCatalogIds.Antigravity);
+
+        Assert.True(status.IsInstalled);
+        Assert.Equal("/opt/ncf-acp/agy", status.DetectedExecutablePath);
+        Assert.Equal("Container Volume (ncf-acp-tools-arm64)", status.ExecutionTargetDescription);
+        Assert.Equal("2.0.1", status.ServerVersion);
+    }
 
     [Fact]
     public async Task ProbeProviderAsync_WhenAgyNotDetected_ReturnsNotInstalledStatus()

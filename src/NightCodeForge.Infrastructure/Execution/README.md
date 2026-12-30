@@ -1,7 +1,7 @@
 # NightCodeForge.Infrastructure.Execution
 
 > **Assembly:** `NightCodeForge.Infrastructure` | **Layer:** Infrastructure / Execution Environments  
-> **Role:** Implements execution environments (BareHost, WSL, Docker Container), SDK discovery, and process buffering.
+> **Role:** Implements execution environments (BareHost, WSL, Docker/Podman Container), container runtime detection, layered stack images, ACP volume provisioning, and process buffering.
 
 ---
 
@@ -18,7 +18,9 @@
 | `WslExecutionEnvironment` | Class | Dispatches processes into a designated WSL distribution using translated paths and POSIX bash shells. |
 | `NightCodeForgeContainerExecutor` | Class | Executes tasks inside ephemeral Docker containers with bind mounts and isolated network tiers. |
 | `HeadTailBuffer` | Class | Bounded circular memory buffer retaining first N and last M characters of process outputs to prevent memory overflow. |
-| `HostSdkDiscoveryService` | Class | Detects installed SDKs (.NET, Node, Python, Rust) across host and WSL environments. |
+| `ContainerRuntimeDetector` | Class | Probes and caches host or WSL2 container runtime capabilities (CLI, flavor, architecture, rootless, SELinux). |
+| `ContainerStackImageBuilder` | Class | Resolves, generates multi-stage Dockerfiles for, and builds managed container stack images. |
+| `ContainerAcpProvisioner` | Class | Probes and provisions the container-native Linux `agy` binary in `ncf-acp-tools-{arch}`. |
 | `WorkspacePathResolver` | Class | Resolves physical and guest paths for workspaces, worktrees, and cache directories. |
 
 ## 3. Dependencies & Interaction Graph

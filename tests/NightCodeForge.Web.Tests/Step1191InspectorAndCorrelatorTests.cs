@@ -18,20 +18,17 @@ public sealed class Step1191InspectorAndCorrelatorTests : BunitContext
     [Fact]
     public void HostSdkInspectorTab_DynamicallyRendersAllKnownCompanionToolsIncludingDevSkimAndDiffGuard()
     {
-        var details = new HostSdkDiscoveryDetails(
-            ["/usr/share/dotnet"],
-            new Dictionary<string, string>
-            {
-                ["dotnet"] = "/usr/share/dotnet/dotnet",
-                ["devskim"] = "/home/agent/.dotnet/tools/devskim"
-            },
-            new Dictionary<string, string>());
+        var runtimeDetectorMock = new Mock<IContainerRuntimeDetector>();
+        runtimeDetectorMock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
 
-        var discoveryMock = new Mock<IHostSdkDiscoveryService>();
-        discoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>())).Returns(details);
-        discoveryMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>())).Returns(details);
-        discoveryMock.Setup(s => s.DiscoverSdkDetailsAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(details);
-        discoveryMock.Setup(s => s.DiscoverSdkDetailsAsync(It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>())).ReturnsAsync(details);
+        var acpProvisionerMock = new Mock<IContainerAcpProvisioner>();
+        acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-acp-tools-{a}");
 
         var wslMock = new Mock<IWslMetadataService>();
         wslMock.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
@@ -43,7 +40,8 @@ public sealed class Step1191InspectorAndCorrelatorTests : BunitContext
             wslMock.Object,
             NullLogger<CompanionToolInstaller>.Instance);
 
-        Services.AddSingleton(discoveryMock.Object);
+        Services.AddSingleton(runtimeDetectorMock.Object);
+        Services.AddSingleton(acpProvisionerMock.Object);
         Services.AddSingleton<ICompanionToolInstaller>(realInstaller);
         Services.AddSingleton(wslMock.Object);
         Services.AddSingleton(new Mock<IBackgroundTaskRunner>().Object);

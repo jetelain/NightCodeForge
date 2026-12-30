@@ -264,8 +264,7 @@ public class WslDockerExecutionTests
             HostWorkspacePath = "/home/developer/.nightcodeforge/wks/42",
             CanonicalClonePath = "/home/developer/.nightcodeforge/wks/42/clone",
             ContainerWorkspacePath = "/workspace",
-            MountPackageCaches = true,
-            MountHostSdks = true
+            MountPackageCaches = true
         };
 
         var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options);
@@ -283,11 +282,12 @@ public class WslDockerExecutionTests
         Assert.Contains(mounts, m => m.HostPath == "~/.local/share/pnpm/store" && m.ContainerPath == "/cache/pnpm" && !m.IsReadOnly);
         Assert.Contains(mounts, m => m.HostPath == "~/.cache/uv" && m.ContainerPath == "/cache/uv" && !m.IsReadOnly);
         Assert.Contains(mounts, m => m.HostPath == "~/.m2/repository" && m.ContainerPath == "/cache/m2" && !m.IsReadOnly);
+        Assert.Contains(mounts, m => m.Kind == ContainerMountKind.NamedVolume && m.ContainerPath == "/cache/ms-playwright" && !m.IsReadOnly);
 
-        // SDK toolchains (read-only)
-        Assert.Contains(mounts, m => m.HostPath == "/usr/share/dotnet" && m.ContainerPath == "/usr/share/dotnet" && m.IsReadOnly);
-        Assert.Contains(mounts, m => m.HostPath == "/usr/lib/jvm" && m.ContainerPath == "/usr/lib/jvm" && m.IsReadOnly);
-        Assert.Contains(mounts, m => m.HostPath == "/opt/android-sdk" && m.ContainerPath == "/opt/android-sdk" && m.IsReadOnly);
+        // No host SDK bind-mounts (Step 12.45A clean break)
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/share/dotnet");
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/lib/jvm");
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/opt/android-sdk");
     }
 
     [Fact]
@@ -353,8 +353,7 @@ public class WslDockerExecutionTests
             HostWorkspacePath = "/home/developer/.nightcodeforge/wks/42/task-7",
             CanonicalClonePath = "/home/developer/.nightcodeforge/wks/42/clone",
             ContainerWorkspacePath = "/workspace",
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options);
@@ -384,8 +383,7 @@ public class WslDockerExecutionTests
             CanonicalClonePath = "/home/developer/.nightcodeforge/wks/42/clone",
             ContainerWorkspacePath = "/workspace",
             IsRestrictedReadOnly = true,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(options);
@@ -410,8 +408,7 @@ public class WslDockerExecutionTests
             HostWorkspacePath = "/home/dev/.nightcodeforge/wks/123",
             ContainerWorkspacePath = "/workspace",
             DefaultWorkingDirectory = "/workspace",
-            MountPackageCaches = true,
-            MountHostSdks = true
+            MountPackageCaches = true
         };
 
         var args = NightCodeForgeContainerExecutor.BuildDockerRunArgs(options);
@@ -435,11 +432,10 @@ public class WslDockerExecutionTests
             HostWorkspacePath = "/home/dev/.nightcodeforge/wks/123",
             ContainerWorkspacePath = "/workspace",
             DefaultWorkingDirectory = "/workspace",
-            MountPackageCaches = true,
-            MountHostSdks = true
+            MountPackageCaches = true
         };
         var managedArgs = NightCodeForgeContainerExecutor.BuildDockerRunArgs(managedOptions);
-        Assert.Contains("/usr/share/dotnet:/usr/share/dotnet:ro", managedArgs);
+        Assert.DoesNotContain("/usr/share/dotnet:/usr/share/dotnet:ro", managedArgs);
 
         Assert.Contains("-w", args);
         Assert.Contains("/workspace", args);

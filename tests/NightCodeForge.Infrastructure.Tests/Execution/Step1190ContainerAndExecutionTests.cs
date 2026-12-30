@@ -77,7 +77,6 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             ContainerWorkspacePath = "/workspace",
             DefaultWorkingDirectory = "/workspace",
             MountPackageCaches = false,
-            MountHostSdks = false,
             ProtectCloneWorkingTree = true,
             DisableNetwork = true,
             IsRestrictedReadOnly = false
@@ -108,69 +107,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
     }
 
     [Fact]
-    public void CustomDotnetImage_IsolatesHostDotnetSdksAndEnvOverrides_WhileKeepingCertsFontsAndRustup()
-    {
-        var customOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-step1190-dotnet8",
-            ContainerImage = "mcr.microsoft.com/dotnet/sdk:8.0",
-            HostWorkspacePath = "/home/dev/wks/1",
-            UseWsl = true,
-            WslUserName = "dev",
-            ExpandTildeInMounts = true,
-            MountPackageCaches = false,
-            MountHostSdks = true,
-            MountHostDotnetTools = true,
-            SdkMountPaths =
-            [
-                "/usr/share/dotnet",
-                "/usr/lib/dotnet",
-                "/home/dev/.dotnet",
-                "/home/dev/.dotnet/tools",
-                "/etc/ssl/certs",
-                "/usr/share/fonts",
-                "~/.rustup",
-                "~/.cargo/bin",
-                "/usr/lib/x86_64-linux-gnu",
-                "/usr/lib/aarch64-linux-gnu"
-            ]
-        };
-
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/usr/share/dotnet"));
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/home/dev/.dotnet"));
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/ncf-home/.dotnet"));
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/ncf-home/.dotnet/sdk"));
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/root/.dotnet/sdk"));
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/home/dev/.dotnet/sdk"));
-        Assert.True(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/opt/dotnet"));
-        Assert.False(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/workspace/dotnet"));
-        Assert.False(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/workspace/sub/dotnet"));
-        Assert.False(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/root/.dotnet/tools"));
-        Assert.False(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/home/dev/.dotnet/tools"));
-        Assert.False(ContainerMountAndDriftBuilder.IsHostDotnetSdkPath("/etc/ssl/certs"));
-
-        var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(customOptions);
-        Assert.DoesNotContain(mounts, m =>
-            m.ContainerPath == "/usr/share/dotnet" ||
-            m.ContainerPath == "/usr/lib/dotnet" ||
-            m.ContainerPath == "/home/dev/.dotnet");
-        Assert.DoesNotContain(mounts, m => m.ContainerPath.Contains("x86_64-linux-gnu", StringComparison.Ordinal));
-        Assert.DoesNotContain(mounts, m => m.ContainerPath.Contains("aarch64-linux-gnu", StringComparison.Ordinal));
-        Assert.Contains(mounts, m => m.ContainerPath == "/etc/ssl/certs");
-        Assert.Contains(mounts, m => m.ContainerPath == "/usr/share/fonts");
-        Assert.Contains(mounts, m => m.ContainerPath == "/home/dev/.rustup");
-        Assert.Contains(mounts, m => m.ContainerPath == "/home/dev/.cargo/bin");
-
-        var args = ContainerMountAndDriftBuilder.BuildDockerRunArgs(customOptions);
-        Assert.DoesNotContain(args, a => a.StartsWith("DOTNET_ROOT=", StringComparison.Ordinal));
-
-        var pathVar = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(customOptions).Split(':');
-        Assert.DoesNotContain(pathVar, p => p == "/usr/share/dotnet" || p == "/usr/lib/dotnet" || p.EndsWith("/.dotnet", StringComparison.Ordinal));
-        Assert.Contains("/home/dev/.cargo/bin", pathVar);
-    }
-
-    [Fact]
-    public async Task ManagedBaseImage_ExcludesMultiarchSharedLibs_AndDetectsStaleMultiarchMountDrift()
+    public void ManagedBaseImage_NeverMountsHostSdksOrMultiarchSharedLibs_AndDetectsStaleMultiarchMountDrift()
     {
         var options = new ContainerExecutorOptions
         {
@@ -178,27 +115,19 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/home/dev/wks/2",
             MountPackageCaches = false,
-            MountHostSdks = true,
-            DisableNetwork = true,
-            SdkMountPaths =
-            [
-                "/usr/share/dotnet",
-                "/usr/lib/x86_64-linux-gnu",
-                "/usr/lib/aarch64-linux-gnu",
-                "/etc/ssl/certs"
-            ]
+            DisableNetwork = true
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
         Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/lib/x86_64-linux-gnu");
         Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/lib/aarch64-linux-gnu");
-        Assert.Contains(mounts, m => m.ContainerPath == "/usr/share/dotnet");
+        Assert.DoesNotContain(mounts, m => m.ContainerPath == "/usr/share/dotnet");
 
         var staleMultiarchInspect = string.Concat(mounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"))
-            + "/usr/lib/aarch64-linux-gnu=/usr/lib/aarch64-linux-gnu=false;";
+            $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"))
+            + "bind=/usr/lib/aarch64-linux-gnu=/usr/lib/aarch64-linux-gnu=false;";
         var runner = CreateOfflineInspectRunner(options.ContainerImage, staleMultiarchInspect);
-        var drift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(runner.Object, options);
+        var drift = ContainerMountAndDriftBuilder.DetectContainerDrift(runner.Object, options);
 
         Assert.NotNull(drift);
         Assert.Contains("/usr/lib/aarch64-linux-gnu", drift);
@@ -225,7 +154,6 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             HostWorkspacePath = "/home/dev/wks/3",
             NugetConfigPath = nugetConfigHost,
             MountPackageCaches = false,
-            MountHostSdks = false,
             DisableNetwork = true
         };
 
@@ -276,33 +204,15 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             UseWsl = false,
             HostWorkspacePath = "/host/wks",
             MountTable = mountTable,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(mountOptions);
         var customMount = Assert.Single(mounts, m => m.ContainerPath == "/workspace/data");
         Assert.Equal("/host/data", customMount.HostPath);
 
-        // 2. HostSdkDiscoveryService skips wsl.exe on Windows when useWsl == false
+        // 2. ContainerEnvironmentFactory on non-Windows host skips WSL path resolution
         var processRunnerMock = new Mock<IProcessRunner>();
-        processRunnerMock
-            .Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
-            .Returns(new ProcessExecutionResult(0, "", ""));
-        var wslMetaMock = new Mock<IWslMetadataService>();
-        wslMetaMock.Setup(m => m.GetDefaultDistributionName()).Returns("Ubuntu");
-        var sdkService = new HostSdkDiscoveryService(
-            processRunnerMock.Object,
-            wslMetaMock.Object,
-            Options.Create(new ExecutionEnvironmentProviderOptions()),
-            isWindowsOverride: true,
-            NullLogger<HostSdkDiscoveryService>.Instance);
-
-        var noWslDetails = sdkService.DiscoverSdkDetails(distribution: null, useWsl: false);
-        Assert.Empty(noWslDetails.MountPaths);
-        processRunnerMock.Verify(r => r.Run(It.IsAny<ProcessStartSpec>()), Times.Never);
-
-        // 3. ContainerEnvironmentFactory on non-Windows host skips WSL SDK probe and .dotnet/tools mounts
         var pathResolverMock = new Mock<IWorkspacePathResolver>();
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
         pathResolverMock.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string?>())).Returns<string, string?>((p, _) => p);
@@ -310,18 +220,6 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         pathResolverMock.Setup(p => p.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string?>())).Returns<int, string?>((id, _) => Path.Combine(_tempDir, $"mem-{id}"));
         pathResolverMock.Setup(p => p.GetAttachmentsPath(It.IsAny<int>())).Returns<int>(id => Path.Combine(_tempDir, $"att-{id}"));
         pathResolverMock.Setup(p => p.GetAttachmentsPath(It.IsAny<int>(), It.IsAny<string?>())).Returns<int, string?>((id, _) => Path.Combine(_tempDir, $"att-{id}"));
-
-        var emptySdkDetails = new HostSdkDiscoveryDetails(
-            Array.Empty<string>(),
-            new Dictionary<string, string>(),
-            new Dictionary<string, string>());
-        var sdkDiscoveryMock = new Mock<IHostSdkDiscoveryService>();
-        sdkDiscoveryMock
-            .Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()))
-            .Returns(emptySdkDetails);
-        sdkDiscoveryMock
-            .Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(emptySdkDetails);
 
         var identityResolverMock = new Mock<IHostUserIdentityResolver>();
         identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns((string?)null!);
@@ -334,10 +232,11 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
-            sdkDiscoveryMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityResolverMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
-            Mock.Of<ICompanionToolInstaller>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = false
@@ -358,34 +257,13 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         Assert.False(env.Options.UseWsl);
         Assert.Null(env.Options.WslUserName);
 
-        sdkDiscoveryMock.Verify(s => s.DiscoverSdkDetails(null), Times.Once);
-        sdkDiscoveryMock.Verify(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()), Times.Never);
         pathResolverMock.Verify(p => p.GetAttachmentsPath(It.IsAny<int>(), It.IsAny<string>()), Times.Never);
         pathResolverMock.Verify(p => p.GetWorkspaceMemoryPath(It.IsAny<int>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
-    public async Task CustomDotnetImage_DetectsStaleNcfHomeDotnetDrift_AndDeduplicatesWindowsBackslashSubMounts()
+    public void CustomDotnetImage_DeduplicatesWindowsBackslashSubMounts()
     {
-        var customOptions = new ContainerExecutorOptions
-        {
-            ContainerNameOrId = "ncf-step1190-stale-ncf-dotnet",
-            ContainerImage = "mcr.microsoft.com/dotnet/sdk:8.0",
-            HostWorkspacePath = "/home/dev/wks/1",
-            MountPackageCaches = false,
-            MountHostSdks = false,
-            DisableNetwork = true
-        };
-
-        var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(customOptions);
-        var staleNcfDotnetInspect = string.Concat(mounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"))
-            + "/ncf-home/.dotnet=/home/dev/.dotnet=false;";
-        var runner = CreateOfflineInspectRunner(customOptions.ContainerImage, staleNcfDotnetInspect);
-        var drift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(runner.Object, customOptions);
-        Assert.NotNull(drift);
-        Assert.Contains("/ncf-home/.dotnet", drift);
-
         // Windows Docker Desktop (UseWsl = false) backslash mount-table subpath inside HostWorkspacePath is deduplicated
         var winMountTable = SandboxMountTable.ForWorkspace(
             hostWorkingDirectory: @"C:\repos\app",
@@ -408,8 +286,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             UseWsl = false,
             HostWorkspacePath = @"C:\repos\app",
             MountTable = winMountTable,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var winMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(winOptions);
@@ -426,14 +303,6 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
         pathResolverMock.Setup(p => p.GetWorkspaceMemoryPath(It.IsAny<int>())).Returns<int>(id => Path.Combine(_tempDir, $"mem-{id}"));
         pathResolverMock.Setup(p => p.GetAttachmentsPath(It.IsAny<int>())).Returns<int>(id => Path.Combine(_tempDir, $"att-{id}"));
 
-        var sdkDiscoveryMock = new Mock<IHostSdkDiscoveryService>();
-        sdkDiscoveryMock
-            .Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>(), It.IsAny<bool>()))
-            .Returns(new HostSdkDiscoveryDetails(Array.Empty<string>(), new Dictionary<string, string>(), new Dictionary<string, string>()));
-        sdkDiscoveryMock
-            .Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails(Array.Empty<string>(), new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityResolverMock = new Mock<IHostUserIdentityResolver>();
         identityResolverMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns((string?)null!);
 
@@ -445,10 +314,11 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
-            sdkDiscoveryMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityResolverMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
-            Mock.Of<ICompanionToolInstaller>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = false
@@ -548,7 +418,6 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             ContainerImage = "alpine",
             HostWorkspacePath = "/home/dev/wks/10",
             MountPackageCaches = false,
-            MountHostSdks = false,
             DisableNetwork = false,
             IsRestrictedReadOnly = false,
             BlockedHosts = []
@@ -587,7 +456,6 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
             ContainerImage = "alpine",
             HostWorkspacePath = "/home/dev/wks/10",
             MountPackageCaches = false,
-            MountHostSdks = false,
             DisableNetwork = true
         };
         var offlineArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(offlineOptions);
@@ -718,7 +586,7 @@ public sealed class Step1190ContainerAndExecutionTests : IDisposable
                 .Returns(new ProcessExecutionResult(0, output, string.Empty));
         }
 
-        SetupToken("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}", mountsOut);
+        SetupToken("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}", mountsOut);
         SetupToken("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}", string.Empty);
         SetupToken("{{.Config.Image}}", image + "\n");
         SetupToken("{{.Image}}", "sha256:testimageid\n");

@@ -11,34 +11,46 @@ namespace NightCodeForge.Benchmark.Cli.Tests.Engine;
 
 public sealed class BenchmarkProvenanceProviderTests
 {
-    [Theory]
-    [InlineData(ExecutionMode.ContainerSandbox, true)]
-    [InlineData(ExecutionMode.WslDirect, true)]
-    [InlineData(ExecutionMode.BareHost, false)]
-    public async Task CaptureAsync_OnWindows_DistinguishesHostAndContainerDotNetVersionsByExecutionMode(
-        ExecutionMode executionMode,
-        bool expectContainerDotNet)
+    private static (Mock<IContainerRuntimeDetector> RuntimeDetector, Mock<IContainerStackImageBuilder> StackBuilder) CreateContainerMocks(
+        ContainerRuntimeFlavor flavor = ContainerRuntimeFlavor.DockerRootfulLinux,
+        string cli = "docker",
+        string imageTag = "ncf-agent-base:v7",
+        bool isSelinux = false)
+    {
+        var runtimeDetector = new Mock<IContainerRuntimeDetector>();
+        runtimeDetector.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(flavor, cli, "amd64", flavor is ContainerRuntimeFlavor.DockerRootlessLinux or ContainerRuntimeFlavor.PodmanRootless, isSelinux));
+
+        var stackBuilder = new Mock<IContainerStackImageBuilder>();
+        stackBuilder.Setup(b => b.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec(imageTag, [], new Dictionary<string, string>(), [], false, false, null, "amd64", null, true, [], new Dictionary<string, string>()));
+
+        return (runtimeDetector, stackBuilder);
+    }
+
+    [Fact]
+    public async Task CaptureAsync_ContainerSandbox_RecordsStackImageTagAndInContainerDotNetVersion()
     {
         var processRunner = new Mock<IProcessRunner>();
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "git"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "deadbeef", string.Empty));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "11.0.100", string.Empty));
-        processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "10.0.115", string.Empty));
+        processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "docker"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "10.0.115\n", string.Empty));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "csnav"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "1.0.0", string.Empty));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "codecondenser"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "2.0.0", string.Empty));
 
-        var containerFactory = new Mock<IContainerEnvironmentFactory>();
-        containerFactory.SetupGet(f => f.DefaultWslDistribution).Returns("Ubuntu-24.04");
-
+        var (runtimeDetector, stackBuilder) = CreateContainerMocks(imageTag: "ncf-agent-dotnet:v7");
         var provider = new BenchmarkProvenanceProvider(
             processRunner.Object,
-            containerFactory.Object,
+            Mock.Of<IContainerEnvironmentFactory>(),
+            runtimeDetector.Object,
+            stackBuilder.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
-            isWindowsOverride: true,
+            isWindowsOverride: false,
             NullLogger<BenchmarkProvenanceProvider>.Instance);
 
         var provenance = await provider.CaptureAsync(
@@ -46,76 +58,55 @@ public sealed class BenchmarkProvenanceProviderTests
             "http://localhost:11434",
             enableStackSkills: true,
             optimizationFlags: null,
-            executionMode);
+            ExecutionMode.ContainerSandbox);
 
         Assert.Equal("11.0.100", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetHost]);
+        Assert.Equal("ncf-agent-dotnet:v7", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyContainerImage]);
+        Assert.Equal("10.0.115", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetContainer]);
         Assert.Equal("1.0.0", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyCsNav]);
         Assert.Equal("2.0.0", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyCodeCondenser]);
-
-        if (expectContainerDotNet)
-        {
-            Assert.Equal("10.0.115", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetContainer]);
-            processRunner.Verify(r => r.RunAsync(
-                It.Is<ProcessStartSpec>(s =>
-                    s.FileName == "wsl.exe" &&
-                    s.ArgumentList != null &&
-                    s.ArgumentList.Contains("Ubuntu-24.04")),
-                It.IsAny<CancellationToken>()), Times.Once);
-        }
-        else
-        {
-            Assert.False(provenance.DetectedToolVersions.ContainsKey(BenchmarkProvenanceProvider.ToolKeyDotNetContainer));
-            processRunner.Verify(r => r.RunAsync(
-                It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe"),
-                It.IsAny<CancellationToken>()), Times.Never);
-        }
     }
 
     [Fact]
-    public async Task CaptureAsync_OnLinuxContainerSandbox_ProbesMountedSystemDotNetAndFallsBackToHost()
+    public async Task CaptureAsync_ContainerSandbox_UsesDotnetPresetWhenResolvedBase_AndDoesNotFallbackToHostOnProbeFailure()
     {
         var processRunner = new Mock<IProcessRunner>();
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "git"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "abc123", string.Empty));
+            .ReturnsAsync(new ProcessExecutionResult(0, "deadbeef", string.Empty));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "11.0.100", string.Empty));
-        processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "/usr/share/dotnet/dotnet"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "10.0.115", string.Empty));
+        processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "docker"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "container probe failed"));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "csnav" || s.FileName == "codecondenser"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "not found"));
+            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "missing"));
 
+        var (runtimeDetector, stackBuilder) = CreateContainerMocks(imageTag: ContainerStackImageBuilder.BaseImageTag);
         var provider = new BenchmarkProvenanceProvider(
             processRunner.Object,
             Mock.Of<IContainerEnvironmentFactory>(),
+            runtimeDetector.Object,
+            stackBuilder.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
             isWindowsOverride: false,
             NullLogger<BenchmarkProvenanceProvider>.Instance);
 
-        var withSystemDotNet = await provider.CaptureAsync(
+        var provenance = await provider.CaptureAsync(
             LlmProviderType.Ollama,
             "http://localhost:11434",
-            enableStackSkills: false,
+            enableStackSkills: true,
             optimizationFlags: null,
             ExecutionMode.ContainerSandbox);
 
-        Assert.Equal("11.0.100", withSystemDotNet.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetHost]);
-        Assert.Equal("10.0.115", withSystemDotNet.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetContainer]);
-
-        processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "/usr/share/dotnet/dotnet"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "missing"));
-
-        var fallbackToHost = await provider.CaptureAsync(
-            LlmProviderType.Ollama,
-            "http://localhost:11434",
-            enableStackSkills: false,
-            optimizationFlags: null,
-            ExecutionMode.ContainerSandbox);
-
-        Assert.Equal("11.0.100", fallbackToHost.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetContainer]);
+        Assert.Equal("11.0.100", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetHost]);
+        Assert.Equal(ContainerStackImageBuilder.DotnetImageTag, provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyContainerImage]);
+        Assert.False(provenance.DetectedToolVersions.ContainsKey(BenchmarkProvenanceProvider.ToolKeyDotNetContainer));
+        processRunner.Verify(r => r.RunAsync(
+            It.Is<ProcessStartSpec>(s => s.FileName == "docker" && s.ArgumentList != null && s.ArgumentList.Contains(ContainerStackImageBuilder.DotnetImageTag)),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task CaptureAsync_OnWindows_IgnoresWslLoginBannerLinesAndUsesWslTimeout()
+    public async Task CaptureAsync_WslDirectOnWindows_ProbesWslDotNetAndIgnoresLoginBanner()
     {
         var processRunner = new Mock<IProcessRunner>();
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "git"), It.IsAny<CancellationToken>()))
@@ -129,10 +120,13 @@ public sealed class BenchmarkProvenanceProviderTests
 
         var containerFactory = new Mock<IContainerEnvironmentFactory>();
         containerFactory.SetupGet(f => f.DefaultWslDistribution).Returns("Ubuntu-24.04");
+        var (runtimeDetector, stackBuilder) = CreateContainerMocks(ContainerRuntimeFlavor.DockerWsl2);
 
         var provider = new BenchmarkProvenanceProvider(
             processRunner.Object,
             containerFactory.Object,
+            runtimeDetector.Object,
+            stackBuilder.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
             isWindowsOverride: true,
             NullLogger<BenchmarkProvenanceProvider>.Instance);
@@ -142,31 +136,30 @@ public sealed class BenchmarkProvenanceProviderTests
             "http://localhost:11434",
             enableStackSkills: false,
             optimizationFlags: null,
-            ExecutionMode.ContainerSandbox);
+            ExecutionMode.WslDirect);
 
         Assert.Equal("11.0.100", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetHost]);
         Assert.Equal("10.0.115", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetContainer]);
-        processRunner.Verify(r => r.RunAsync(
-            It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe" && s.TimeoutSeconds == 10),
-            It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(provenance.DetectedToolVersions.ContainsKey(BenchmarkProvenanceProvider.ToolKeyContainerImage));
     }
 
     [Fact]
-    public async Task CaptureAsync_OnWindows_DoesNotFallbackToHostDotNetWhenWslProbeFails()
+    public async Task CaptureAsync_BareHost_DoesNotProbeContainerOrWsl()
     {
         var processRunner = new Mock<IProcessRunner>();
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "git"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(0, "deadbeef", string.Empty));
+            .ReturnsAsync(new ProcessExecutionResult(0, "abc", string.Empty));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "dotnet"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "11.0.100", string.Empty));
-        processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "WSL probe failed"));
         processRunner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "csnav" || s.FileName == "codecondenser"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "missing"));
 
+        var (runtimeDetector, stackBuilder) = CreateContainerMocks();
         var provider = new BenchmarkProvenanceProvider(
             processRunner.Object,
             Mock.Of<IContainerEnvironmentFactory>(),
+            runtimeDetector.Object,
+            stackBuilder.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
             isWindowsOverride: true,
             NullLogger<BenchmarkProvenanceProvider>.Instance);
@@ -174,12 +167,13 @@ public sealed class BenchmarkProvenanceProviderTests
         var provenance = await provider.CaptureAsync(
             LlmProviderType.Ollama,
             "http://localhost:11434",
-            enableStackSkills: false,
+            enableStackSkills: true,
             optimizationFlags: null,
-            ExecutionMode.ContainerSandbox);
+            ExecutionMode.BareHost);
 
-        Assert.Equal("11.0.100", provenance.DetectedToolVersions[BenchmarkProvenanceProvider.ToolKeyDotNetHost]);
         Assert.False(provenance.DetectedToolVersions.ContainsKey(BenchmarkProvenanceProvider.ToolKeyDotNetContainer));
+        Assert.False(provenance.DetectedToolVersions.ContainsKey(BenchmarkProvenanceProvider.ToolKeyContainerImage));
+        processRunner.Verify(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.FileName == "wsl.exe" || s.FileName == "docker"), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -189,9 +183,12 @@ public sealed class BenchmarkProvenanceProviderTests
         processRunner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(1, string.Empty, "missing"));
 
+        var (runtimeDetector, stackBuilder) = CreateContainerMocks();
         var provider = new BenchmarkProvenanceProvider(
             processRunner.Object,
             Mock.Of<IContainerEnvironmentFactory>(),
+            runtimeDetector.Object,
+            stackBuilder.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
             isWindowsOverride: false,
             NullLogger<BenchmarkProvenanceProvider>.Instance);
@@ -205,10 +202,6 @@ public sealed class BenchmarkProvenanceProviderTests
 
         Assert.NotNull(defaultProvenance.OptimizationFlags);
         Assert.True(defaultProvenance.OptimizationFlags!.GuidedGrammarDecoding);
-        Assert.True(defaultProvenance.OptimizationFlags.DeterministicSymbolMap);
-        Assert.True(defaultProvenance.OptimizationFlags.SmartCliOutputFiltering);
-        Assert.True(defaultProvenance.OptimizationFlags.JitModelPreload);
-        Assert.True(defaultProvenance.OptimizationFlags.SyntheticConversationPriming);
 
         var customFlags = new LocalOptimizationFlags { GuidedGrammarDecoding = false, JitModelPreload = false };
         var customProvenance = await provider.CaptureAsync(
@@ -222,6 +215,5 @@ public sealed class BenchmarkProvenanceProviderTests
         Assert.NotSame(customFlags, customProvenance.OptimizationFlags);
         Assert.False(customProvenance.OptimizationFlags!.GuidedGrammarDecoding);
         Assert.False(customProvenance.OptimizationFlags.JitModelPreload);
-        Assert.True(customProvenance.OptimizationFlags.DeterministicSymbolMap);
     }
 }

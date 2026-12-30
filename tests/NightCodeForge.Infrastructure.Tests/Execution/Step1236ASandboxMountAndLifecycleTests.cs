@@ -69,8 +69,7 @@ public class Step1236ASandboxMountAndLifecycleTests
             DefaultWorkingDirectory = nwScope.DefaultWorkingDirectory,
             IsRestrictedReadOnly = true,
             UseWsl = true,
-            MountPackageCaches = false,
-            MountHostSdks = false
+            MountPackageCaches = false
         };
 
         var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
@@ -100,26 +99,21 @@ public class Step1236ASandboxMountAndLifecycleTests
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("testuser");
         pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("testuser");
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/usr/share/dotnet"]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
         var telemetryMock = new Mock<IOperationsTelemetryService>();
-        var companionMock = new Mock<ICompanionToolInstaller>();
 
         var factory = new ContainerEnvironmentFactory(
             runnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
             Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
             pathResolverMock.Object,
-            sdkMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             telemetryMock.Object,
-            companionMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = true
@@ -131,12 +125,6 @@ public class Step1236ASandboxMountAndLifecycleTests
         await factory.CreateContainerEnvironmentAsync(ws1, SandboxSecurityTier.Standard, effectiveTaskId: null);
         await factory.CreateContainerEnvironmentAsync(ws2, SandboxSecurityTier.RestrictedReadOnly, effectiveTaskId: 7);
 
-        // Both workspaces resolve to the same (DotNet, UseWsl, Ubuntu) tuple -> EnsureToolsInstalledAsync is awaited only ONCE
-        companionMock.Verify(
-            c => c.EnsureToolsInstalledAsync(It.IsAny<string>(), true, "Ubuntu", It.IsAny<CancellationToken>()),
-            Times.Once);
-
-        // SystemNightwatch scope can be provisioned directly without any Workspace entity
         var nwScope = SandboxScopeDescriptor.ForNightwatch(
             hostNcfLogsPath: "/logs",
             wslNcfLogsPath: "/logs",
@@ -399,7 +387,6 @@ public class Step1236ASandboxMountAndLifecycleTests
             DefaultWorkingDirectory = "/workspace/task-4",
             MountTable = mountTable,
             MountPackageCaches = false,
-            MountHostSdks = false,
             ProtectCloneWorkingTree = true
         };
 
@@ -416,7 +403,7 @@ public class Step1236ASandboxMountAndLifecycleTests
                 ? "/workspace/attachments=/external/attachments-v1=false;"
                 : $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
 
-        runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
+        runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, staleInspectOutput, string.Empty));
         runnerMock.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}")), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ProcessExecutionResult(0, "alpine\n", string.Empty));
@@ -444,16 +431,10 @@ public class Step1236ASandboxMountAndLifecycleTests
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("testuser");
         pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("testuser");
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(["/usr/share/dotnet"]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
-
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
         var telemetryMock = new Mock<IOperationsTelemetryService>();
-        var companionMock = new Mock<ICompanionToolInstaller>();
         var gitMock = new Mock<IGitWorkspaceManager>();
 
         var factory = new ContainerEnvironmentFactory(
@@ -461,10 +442,11 @@ public class Step1236ASandboxMountAndLifecycleTests
             Options.Create(new ExecutionEnvironmentProviderOptions { DefaultWslDistribution = "Ubuntu" }),
             Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
             pathResolverMock.Object,
-            sdkMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             telemetryMock.Object,
-            companionMock.Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = true

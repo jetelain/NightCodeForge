@@ -422,16 +422,11 @@ public class StartupRecoveryIntegrationTests : IDisposable
             Assert.Contains(task.Id, jobQueue.TaskReviewQueue);
 
             // 11. Verify ExecutionEnvironmentProvider also normalizes paths
-            var containerFactory = new ContainerEnvironmentFactory(
-                _processRunner,
-                Microsoft.Extensions.Options.Options.Create(new ExecutionEnvironmentProviderOptions()),
-                Microsoft.Extensions.Options.Options.Create(new NightCodeForge.Core.Security.SecurityOptions()),
-                _pathResolver,
-                new Mock<IHostSdkDiscoveryService>().Object,
-                new Mock<IHostUserIdentityResolver>().Object,
-                new Mock<IOperationsTelemetryService>().Object,
-                new Mock<ICompanionToolInstaller>().Object,
-                NullLogger<NightCodeForgeContainerExecutor>.Instance);
+            var containerFactory = new NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder
+            {
+                ProcessRunner = _processRunner,
+                PathResolver = _pathResolver
+            }.BuildContainerFactory();
 
             var envProvider = new ExecutionEnvironmentProvider(
                 new BareHostExecutionEnvironment(_processRunner, _pathResolver),

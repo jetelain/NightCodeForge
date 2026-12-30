@@ -38,7 +38,6 @@ public class SettingsComponentTests : BunitContext, IDisposable
     private readonly MockGlobalOptimizationSettingsService _optService;
     private readonly MockModelCatalogService _catalogService;
     private readonly MockOpenAiEndpointProbeService _openAiProbeService;
-    private readonly MockHostSdkDiscoveryService _sdkService;
     private readonly MockOllamaRouterGatewayService _gatewayService;
     private readonly MockWslMetadataService _wslService;
     private readonly MockGitMirrorSyncService _mirrorService;
@@ -77,7 +76,6 @@ public class SettingsComponentTests : BunitContext, IDisposable
         _optService = new MockGlobalOptimizationSettingsService();
         _catalogService = new MockModelCatalogService();
         _openAiProbeService = new MockOpenAiEndpointProbeService();
-        _sdkService = new MockHostSdkDiscoveryService();
         _gatewayService = new MockOllamaRouterGatewayService();
         _wslService = new MockWslMetadataService();
         _mirrorService = new MockGitMirrorSyncService();
@@ -120,7 +118,18 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<IOpenAiEndpointProbeService>(_openAiProbeService);
         Services.AddSingleton<IOpenAiModelAllowlistCache>(_allowlistCache);
         Services.AddSingleton<IAcpHarnessCatalogService>(_acpCatalogService);
-        Services.AddSingleton<IHostSdkDiscoveryService>(_sdkService);
+        var runtimeDetectorMock = new Mock<IContainerRuntimeDetector>();
+        runtimeDetectorMock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(
+                ContainerRuntimeFlavor.DockerRootfulLinux,
+                "docker",
+                "amd64",
+                IsRootless: false,
+                IsSelinuxEnforcing: false));
+        var acpProvisionerMock = new Mock<IContainerAcpProvisioner>();
+        acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-acp-tools-{a}");
+        Services.AddSingleton(runtimeDetectorMock.Object);
+        Services.AddSingleton(acpProvisionerMock.Object);
         Services.AddSingleton<ILlmGatewayService>(_gatewayService);
         Services.AddSingleton<IWslMetadataService>(_wslService);
         Services.AddSingleton<IGitMirrorSyncService>(_mirrorService);
@@ -2757,15 +2766,6 @@ public class SettingsComponentTests : BunitContext, IDisposable
             LastSavedAllowedModels = allowedModels.ToList();
             return Task.CompletedTask;
         }
-    }
-
-    private class MockHostSdkDiscoveryService : IHostSdkDiscoveryService
-    {
-        public IReadOnlyList<string> DiscoverSdkMountPaths(string? distribution = null) => Array.Empty<string>();
-        public HostSdkDiscoveryDetails DiscoverSdkDetails(string? distribution = null) => new(Array.Empty<string>(), new Dictionary<string, string>(), new Dictionary<string, string>());
-        public Task<IReadOnlyList<string>> DiscoverSdkMountPathsAsync(string? distribution = null, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
-        public Task<HostSdkDiscoveryDetails> DiscoverSdkDetailsAsync(string? distribution = null, CancellationToken cancellationToken = default) => Task.FromResult(new HostSdkDiscoveryDetails(Array.Empty<string>(), new Dictionary<string, string>(), new Dictionary<string, string>()));
-        public void ClearCache() { }
     }
 
     private class MockOllamaRouterGatewayService : ILlmGatewayService

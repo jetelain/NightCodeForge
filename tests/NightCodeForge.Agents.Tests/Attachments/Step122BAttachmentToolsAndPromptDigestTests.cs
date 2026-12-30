@@ -591,25 +591,31 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
                 return Task.FromResult(new ProcessExecutionResult(0, string.Empty, string.Empty));
             });
 
-        var hostSdkMock = new Mock<IHostSdkDiscoveryService>();
-        hostSdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns(Array.Empty<string>());
-        hostSdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
-        hostSdkMock.Setup(s => s.DiscoverSdkDetailsAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
+        var runtimeMock = new Mock<IContainerRuntimeDetector>();
+        runtimeMock.Setup(r => r.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerRuntimeCapabilities(ContainerRuntimeFlavor.DockerRootfulLinux, "docker", "amd64", false, false));
+        var stackBuilderMock = new Mock<IContainerStackImageBuilder>();
+        stackBuilderMock.Setup(s => s.IsManagedStackImage(It.IsAny<string?>())).Returns(true);
+        stackBuilderMock.Setup(s => s.ResolveStackImage(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<ContainerRuntimeCapabilities>()))
+            .Returns(new ContainerStackImageSpec(ContainerStackImageBuilder.BaseImageTag, [], new Dictionary<string, string>(), [], false, false, null, "amd64", null, true, [], new Dictionary<string, string>()));
+        var acpProvMock = new Mock<IContainerAcpProvisioner>();
+        acpProvMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-acp-tools-{a}");
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
             .Returns("1000:1000");
+        identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<ContainerRuntimeCapabilities>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
+            .Returns<ContainerRuntimeCapabilities, bool, bool, string?, string?>((_, ro, _, _, _) => "1000:1000");
 
         var envFactory = new ContainerEnvironmentFactory(
             processRunnerMock.Object,
             Options.Create(new ExecutionEnvironmentProviderOptions()),
             Options.Create(new SecurityOptions()),
             pathResolver,
-            hostSdkMock.Object,
+            runtimeMock.Object,
+            stackBuilderMock.Object,
+            acpProvMock.Object,
             identityMock.Object,
             Mock.Of<IOperationsTelemetryService>(),
-            Mock.Of<ICompanionToolInstaller>(),
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
 
         var containerEnv = await envFactory.CreateContainerEnvironmentAsync(triageScope);

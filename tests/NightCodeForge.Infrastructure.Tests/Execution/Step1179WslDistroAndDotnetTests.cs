@@ -218,9 +218,6 @@ public sealed class Step1179WslDistroAndDotnetTests
                 It.IsAny<CancellationToken>()), Times.AtLeast(3));
 
             // ContainerEnvironmentFactory DefaultWslDistribution falls back to pathResolver.GetWslDistributionName()
-            var sdkMock = new Mock<IHostSdkDiscoveryService>();
-            sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-                .Returns(new HostSdkDiscoveryDetails(["/usr/share/dotnet"], new Dictionary<string, string>(), new Dictionary<string, string>()));
             var identityMock = new Mock<IHostUserIdentityResolver>();
             identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>()))
                 .Returns("1000:1000");
@@ -230,10 +227,11 @@ public sealed class Step1179WslDistroAndDotnetTests
                 Options.Create(new ExecutionEnvironmentProviderOptions()),
                 Options.Create(new SecurityOptions()),
                 pathResolver,
-                sdkMock.Object,
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+                NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
                 identityMock.Object,
                 new Mock<IOperationsTelemetryService>().Object,
-                new Mock<ICompanionToolInstaller>().Object,
                 NullLogger<NightCodeForgeContainerExecutor>.Instance);
 
             Assert.Equal("Ubuntu-Default", factory.DefaultWslDistribution);
@@ -496,67 +494,27 @@ public sealed class Step1179WslDistroAndDotnetTests
         {
             ContainerNameOrId = "ncf-test-ro",
             HostWorkspacePath = "/home/alice/repo",
-            MountHostSdks = true,
             MountHostDotnetTools = false,
-            IsRestrictedReadOnly = true,
-            SdkMountPaths = ["/home/alice/.dotnet", "/home/alice/.dotnet/tools"]
+            IsRestrictedReadOnly = true
         };
 
-        var mounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(optionsNoTools);
-        Assert.Contains(mounts, m =>
-            m.HostPath == "/home/alice/.dotnet" &&
-            m.ContainerPath == ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath &&
-            m.IsReadOnly);
-        Assert.DoesNotContain(mounts, m => m.ContainerPath == $"{ContainerExecutorOptions.ContainerHomePath}/.dotnet");
-
         var argsNoTools = ContainerMountAndDriftBuilder.BuildDockerRunArgs(optionsNoTools);
-        Assert.Contains($"DOTNET_ROOT={ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath}", argsNoTools);
-        Assert.Contains("/opt/ncf-dotnet/tools:ro,noexec,nosuid,size=1m", argsNoTools);
+        Assert.Contains($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}:ro,noexec,nosuid,size=1m", argsNoTools);
 
         var pathNoTools = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(optionsNoTools);
-        Assert.Contains("/opt/ncf-dotnet", pathNoTools);
-        Assert.DoesNotContain("/opt/ncf-dotnet/tools", pathNoTools);
+        Assert.DoesNotContain(ContainerExecutorOptions.HostDotnetToolsContainerPath, pathNoTools);
 
         var optionsWithTools = new ContainerExecutorOptions
         {
             ContainerNameOrId = "ncf-test-ro-tools",
             HostWorkspacePath = "/home/alice/repo",
-            MountHostSdks = true,
             MountHostDotnetTools = true,
-            IsRestrictedReadOnly = true,
-            SdkMountPaths = ["/home/alice/.dotnet", "/home/alice/.dotnet/tools"]
+            IsRestrictedReadOnly = true
         };
         var pathWithTools = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(optionsWithTools);
-        Assert.Contains("/opt/ncf-dotnet/tools", pathWithTools);
-        Assert.Contains("/opt/ncf-dotnet:", pathWithTools);
+        Assert.Contains(ContainerExecutorOptions.HostDotnetToolsContainerPath, pathWithTools);
 
-        // Drift detection catches stale RO containers with DOTNET_ROOT=/usr/share/dotnet
-        var inspectRunner = new Mock<IProcessRunner>();
-        var actualMountsOutput = string.Concat(mounts.Select(m => $"{m.ContainerPath}={m.HostPath}={( !m.IsReadOnly ).ToString().ToLowerInvariant()};"));
-        inspectRunner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
-            {
-                var args = string.Join(' ', spec.ArgumentList ?? []);
-                if (args.Contains("HostConfig.Binds")) return new ProcessExecutionResult(0, string.Empty, string.Empty);
-                if (args.Contains("Tmpfs")) return new ProcessExecutionResult(0, "/opt/ncf-dotnet/tools=ro,noexec,nosuid,size=1m;", string.Empty);
-                if (args.Contains(".Config.Image")) return new ProcessExecutionResult(0, ContainerExecutorOptions.DefaultAgentBaseImage, string.Empty);
-                if (args.Contains("{{.Image}}") || args.Contains("{{.Id}}")) return new ProcessExecutionResult(0, "sha256:testimageid", string.Empty);
-                if (args.Contains(".Config.User")) return new ProcessExecutionResult(0, "1000:1000", string.Empty);
-                if (args.Contains("ReadonlyRootfs")) return new ProcessExecutionResult(0, "true", string.Empty);
-                if (args.Contains("NetworkMode")) return new ProcessExecutionResult(0, "none", string.Empty);
-                if (args.Contains(".Config.Env"))
-                {
-                    return new ProcessExecutionResult(0, "DOTNET_ROOT=/usr/share/dotnet\nNPM_CONFIG_OFFLINE=true\nnpm_config_offline=true\n", string.Empty);
-                }
-                if (args.Contains(".Mounts")) return new ProcessExecutionResult(0, actualMountsOutput, string.Empty);
-                return new ProcessExecutionResult(0, string.Empty, string.Empty);
-            });
-
-        var drift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(inspectRunner.Object, optionsNoTools);
-        Assert.NotNull(drift);
-        Assert.Contains("DOTNET_ROOT", drift);
-
-        // PersistentContainerShellSession preamble exports DOTNET_ROOT="/opt/ncf-dotnet" and preserves writable /ncf-home
+        // PersistentContainerShellSession preamble preserves writable /ncf-home
         var stdinBuffer = new MemoryStream();
         var stdinWriter = new StreamWriter(stdinBuffer, Encoding.UTF8, leaveOpen: true);
         var streamSession = new Mock<IProcessStreamSession>();
@@ -577,7 +535,6 @@ public sealed class Step1179WslDistroAndDotnetTests
         using var reader = new StreamReader(stdinBuffer, Encoding.UTF8);
         var preamble = await reader.ReadToEndAsync();
 
-        Assert.Contains($"export DOTNET_ROOT=\"{ContainerExecutorOptions.RestrictedReadOnlyUserDotnetContainerPath}\"", preamble);
         Assert.Contains("if [ ! -w /ncf-home ] && [ -w /tmp ]; then", preamble);
         Assert.DoesNotContain("[ ! -w /ncf-home/.dotnet ]", preamble);
     }

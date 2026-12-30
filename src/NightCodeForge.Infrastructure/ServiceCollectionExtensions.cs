@@ -203,7 +203,7 @@ public static class ServiceCollectionExtensions
 
     /// <summary>
     /// Registers DB-free, SignalR-free, and Hangfire-free execution infrastructure services:
-    /// Git CLI/workspaces, Docker container executor, process runner, host SDK discovery, and path resolution.
+    /// Git CLI/workspaces, Docker/Podman container executor, process runner, runtime detection, layered stack image builder, ACP volume provisioner, and path resolution.
     /// </summary>
     public static IServiceCollection AddNightCodeForgeExecutionInfrastructure(this IServiceCollection services)
     {
@@ -231,7 +231,9 @@ public static class ServiceCollectionExtensions
             sp.GetRequiredService<IOperationsTelemetryService>(),
             sp.GetRequiredService<ILogger<Execution.TelemetryProcessRunner>>()));
         services.TryAddSingleton<IWslMetadataService, Execution.WslMetadataService>();
-        services.TryAddSingleton<IHostSdkDiscoveryService, Execution.HostSdkDiscoveryService>();
+        services.TryAddSingleton<IContainerRuntimeDetector, Execution.ContainerRuntimeDetector>();
+        services.TryAddSingleton<IContainerStackImageBuilder, Execution.ContainerStackImageBuilder>();
+        services.TryAddSingleton<IContainerAcpProvisioner, Execution.ContainerAcpProvisioner>();
         services.TryAddSingleton<ICompanionToolInstaller, Execution.CompanionToolInstaller>();
         services.TryAddSingleton<IDevSkimSastRunner, Execution.DevSkimSastRunner>();
         services.TryAddSingleton<IDiffGuardConfigManager, Execution.DiffGuardConfigManager>();

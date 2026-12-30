@@ -4,7 +4,7 @@
 > **Target Framework:** .NET 10 (C# 13)  
 > **Status:** Planned (`v0.2` — align with Step 12.45A/B)  
 > **Target Projects:** `NightCodeForge.Core`, `NightCodeForge.Infrastructure`, `NightCodeForge.Benchmark.Cli`, `NightCodeForge.Infrastructure.Tests`, `NightCodeForge.Benchmark.Cli.Tests`  
-> **Dependencies:** [Step 11.66](../archive/phase-11/STEP_11_66_TOOL_BINDING_PARSER_DRIFT_AND_CONTAINER_HARDENING.md), [Step 11.67](../archive/phase-11/STEP_11_67_BENCHMARK_ANTICHEAT_PYTHON_IMAGE_AND_TASKREVIEW_PARITY.md), [Step 12.45A](../features/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md), `SandboxScopeDescriptor`, `ContainerMountAndDriftBuilder`, `ContainerEnvironmentFactory`, `PersistentContainerShellSession`, `CrucibleBenchmarkRunner`, `BenchmarkVerifier`, `BenchmarkTestCommandResolver`, `BenchmarkWorkspaceManager`  
+> **Dependencies:** [Step 11.66](../archive/phase-11/STEP_11_66_TOOL_BINDING_PARSER_DRIFT_AND_CONTAINER_HARDENING.md), [Step 11.67](../archive/phase-11/STEP_11_67_BENCHMARK_ANTICHEAT_PYTHON_IMAGE_AND_TASKREVIEW_PARITY.md), [Step 12.45A](../archive/phase-12/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md), `SandboxScopeDescriptor`, `ContainerMountAndDriftBuilder`, `ContainerEnvironmentFactory`, `PersistentContainerShellSession`, `CrucibleBenchmarkRunner`, `BenchmarkVerifier`, `BenchmarkTestCommandResolver`, `BenchmarkWorkspaceManager`  
 > **Aligns With:** `AGENTS.md`, `docs/PLAN.md`
 
 > [!IMPORTANT]
@@ -15,7 +15,7 @@
 > Per repository branch rules, `feat/bench` MUST NOT modify `NightCodeForge.Core` or `NightCodeForge.Infrastructure` directly.
 > - **Phase A (Section 2.1)** MUST be implemented on `main` first (and merged into `feat/bench`).
 > - **Phase B (Sections 2.2–2.4)** is implemented in `NightCodeForge.Benchmark.Cli` on `feat/bench` once Phase A is merged.
-> - Once [Step 12.45A](../features/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) lands, its container-native stack images and named volumes supersede the interim host-`.dotnet` `:ro` and allowlist mount hardening in Section 2.1.
+> - Once [Step 12.45A](../archive/phase-12/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) lands, its container-native stack images and named volumes supersede the interim host-`.dotnet` `:ro` and allowlist mount hardening in Section 2.1.
 
 ---
 
@@ -38,7 +38,7 @@ While [Step 11.67](../archive/phase-11/STEP_11_67_BENCHMARK_ANTICHEAT_PYTHON_IMA
 
 ### 2.1 Main-Branch Infrastructure Prerequisites (`NightCodeForge.Core`, `NightCodeForge.Infrastructure` — Land on `main` First)
 - **Read-Only Host `~/.dotnet` Mount & Container-Local `DOTNET_CLI_HOME`:**
-  - Until [Step 12.45A](../features/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) eliminates host SDK bind-mounts, mount user `.dotnet` roots read-only (`isReadOnly: true`) in `ContainerMountAndDriftBuilder.BuildVolumeMounts` instead of `isReadOnly: false`.
+  - Until [Step 12.45A](../archive/phase-12/STEP_12_45A_CROSS_PLATFORM_LAYERED_CONTAINER_IMAGES_AND_TOOLCHAIN_VOLUMES.md) eliminates host SDK bind-mounts, mount user `.dotnet` roots read-only (`isReadOnly: true`) in `ContainerMountAndDriftBuilder.BuildVolumeMounts` instead of `isReadOnly: false`.
   - Export `DOTNET_CLI_HOME=/tmp/ncf-dotnet-home` (and `DOTNET_CLI_TELEMETRY_OPTOUT=1`) in `BuildDockerRunArgs` and `PersistentContainerShellSession.WriteEnvironmentPreambleAsync` (ensuring `/tmp/ncf-dotnet-home` is created writable in `/tmp`) so `dotnet` CLI operations do not require write access to `/ncf-home/.dotnet`.
 - **Allowlisted Companion Tool Exposure (No `ilspycmd` / Arbitrary Global Tool Leakage):**
   - Add an optional allowlist (e.g., `AllowedHostDotnetTools` on `SandboxScopeDescriptor` / `ContainerExecutorOptions`) or a scoped staging directory for `MountHostDotnetTools == true`: when specified (used by benchmark scopes), expose **only** the explicitly allowlisted NCF companion binaries/shims (`csnav`, `codecondenser`, `mdfetch` when enabled) inside `/opt/ncf-dotnet-tools` rather than bind-mounting the user's entire `~/.dotnet/tools` directory.

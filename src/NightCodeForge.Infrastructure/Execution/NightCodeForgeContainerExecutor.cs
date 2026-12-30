@@ -10,21 +10,36 @@ using NightCodeForge.Core.Workflow;
 namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
-/// Represents a Docker volume bind mount mapping a host directory to a container path.
+/// Distinguishes host bind mounts from Docker/Podman named volumes.
+/// </summary>
+public enum ContainerMountKind
+{
+    Bind = 0,
+    NamedVolume = 1
+}
+
+/// <summary>
+/// Represents a Docker volume mount (bind mount or named volume) mapping a host path or volume name to a container path.
 /// </summary>
 public class ContainerVolumeMount
 {
     public string HostPath { get; set; } = string.Empty;
     public string ContainerPath { get; set; } = string.Empty;
     public bool IsReadOnly { get; set; }
+    public ContainerMountKind Kind { get; set; } = ContainerMountKind.Bind;
 
     public ContainerVolumeMount() { }
 
-    public ContainerVolumeMount(string hostPath, string containerPath, bool isReadOnly = false)
+    public ContainerVolumeMount(
+        string hostPath,
+        string containerPath,
+        bool isReadOnly = false,
+        ContainerMountKind kind = ContainerMountKind.Bind)
     {
         HostPath = hostPath;
         ContainerPath = containerPath;
         IsReadOnly = isReadOnly;
+        Kind = kind;
     }
 
     public string ToDockerArgument() =>
@@ -36,8 +51,8 @@ public class ContainerVolumeMount
 
 public class ContainerExecutorOptions
 {
-    public const string DefaultAgentBaseImage = "ncf-agent-base:v6";
-    public const string AlternateAgentBaseImage = "nightcodeforge-agent:v6";
+    public const string DefaultAgentBaseImage = "ncf-agent-base:v7";
+    public const string AlternateAgentBaseImage = "nightcodeforge-agent:v7";
     public const string ContainerHomePath = "/ncf-home";
     public const string CustomImageDefaultHomePath = "/tmp";
     public const string CustomImageHomePrefix = "/tmp/ncf-home";
@@ -70,7 +85,18 @@ public class ContainerExecutorOptions
     public const string HostSkillsContainerPath = SandboxMountTable.GlobalSkillsVirtualPath;
     public const string HostAgyContainerDirectory = "/opt/ncf-acp";
     public const string HostAgyContainerBinaryPath = "/opt/ncf-acp/agy";
+    public const string ContainerAndroidSdkPath = "/opt/android-sdk";
+    public const string ContainerPlaywrightCachePath = "/cache/ms-playwright";
     public const string ContainerGeminiConfigPath = "/ncf-home/.gemini";
+    public const string PlaywrightVolumePrefix = "ncf-ms-playwright-";
+    public const string AndroidSdkVolumePrefix = "ncf-android-sdk-";
+    public const string AcpToolsVolumePrefix = "ncf-acp-tools-";
+    public const string NuGetCacheVolumePrefix = "ncf-cache-nuget-";
+    public const string NpmCacheVolumePrefix = "ncf-cache-npm-";
+    public const string PnpmCacheVolumePrefix = "ncf-cache-pnpm-";
+    public const string UvCacheVolumePrefix = "ncf-cache-uv-";
+    public const string MavenCacheVolumePrefix = "ncf-cache-m2-";
+    public const string CargoCacheVolumePrefix = "ncf-cache-cargo-";
     public const string VsTestArtifactsBaseDirectoryEnvVar = "VSTEST_ARTIFACTS_BASE_DIRECTORY";
     public const string VsTestArtifactsSubDirectoryName = ".vstest-artifacts";
     public const string ContainerVsTestArtifactsBaseDirectory = $"{ContainerHomePath}/{VsTestArtifactsSubDirectoryName}";
@@ -133,14 +159,15 @@ RUN for attempt in 1 2 3; do \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p /cache/nuget /cache/nuget-fallback /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.nuget/NuGet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet /opt/ncf-dotnet-tools \
+RUN mkdir -p /cache/nuget /cache/nuget-fallback /cache/npm /cache/pnpm /cache/uv /cache/m2 /cache/ms-playwright /cache/cargo /ncf-home/.dotnet /ncf-home/.nuget/NuGet /ncf-home/.local/bin /ncf-home/.vstest-artifacts /opt/ncf-dotnet /opt/ncf-dotnet-tools /opt/ncf-acp /opt/android-sdk \
     && chown -R 1000:1000 /ncf-home/.nuget \
-    && chmod -R 777 /cache /ncf-home
+    && chmod -R 777 /cache /ncf-home /opt/ncf-acp /opt/android-sdk
 
 ENV HOME=/ncf-home
 ENV DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1
 ENV DOTNET_NOLOGO=1
+ENV DOTNET_ROLL_FORWARD=LatestMajor
 ENV MSBUILDDISABLENODEREUSE=1
 ENV DOTNET_CLI_UI_LANGUAGE=en
 ENV VSTEST_ARTIFACTS_BASE_DIRECTORY=/ncf-home/.vstest-artifacts
@@ -263,24 +290,15 @@ ENV CARGO_HOME=/cache/cargo
     public string? PlaywrightCachePath { get; set; } = "~/.cache/ms-playwright";
     public string? CargoCachePath { get; set; } = DefaultCargoCachePath;
 
-    public bool MountHostSdks { get; set; } = true;
     public bool MountHostDotnetTools { get; set; } = true;
-
-    public static readonly IReadOnlyList<string> DefaultSdkMountPaths = new[]
-    {
-        "/usr/share/dotnet",
-        "/usr/lib/dotnet",
-        "/usr/lib/jvm",
-        "/opt/android-sdk",
-        "/etc/ssl/certs",
-        "/etc/fonts",
-        "/usr/share/fonts"
-    };
-
-    public IList<string> SdkMountPaths { get; set; } = new List<string>(DefaultSdkMountPaths);
-    public string? DotnetRootPath { get; set; }
-    public string? JavaHomePath { get; set; }
-    public string? AndroidHomePath { get; set; }
+    public ContainerRuntimeFlavor RuntimeFlavor { get; set; } = ContainerRuntimeFlavor.DockerRootfulLinux;
+    public bool IsSelinuxEnforcing { get; set; } = false;
+    public string? ContainerPlatform { get; set; }
+    public string ContainerArchitecture { get; set; } = ContainerRuntimeDetector.ArchAmd64;
+    public bool UseNamedVolumePackageCaches { get; set; } = false;
+    public bool BindMountOsIndependentCachesOnMacOs { get; set; } = false;
+    public bool IncludeAndroidSdk { get; set; } = false;
+    public ContainerStackImageSpec? ResolvedStackImageSpec { get; set; }
     public IList<ContainerVolumeMount> AdditionalVolumeMounts { get; set; } = new List<ContainerVolumeMount>();
     public IList<string> ExtraPathDirectories { get; set; } = new List<string>();
     public bool ExpandTildeInMounts { get; set; } = false;
@@ -348,7 +366,8 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _shellSession = new PersistentContainerShellSession(_options, _processRunner, _telemetryService, _logger);
 
-        if (string.IsNullOrWhiteSpace(_options.UserUidGid))
+        if (string.IsNullOrWhiteSpace(_options.UserUidGid) &&
+            !(_options.RuntimeFlavor == ContainerRuntimeFlavor.DockerRootlessLinux && !_options.IsRestrictedReadOnly))
         {
             _options.UserUidGid = _userIdentityResolver.ResolveUserIdentity(_options);
         }
@@ -518,7 +537,7 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
         try
         {
             var reaperScript = BuildInContainerReaperScript(_options.ProcessKillWhitelist);
-            var effectiveUser = _options.IsRestrictedReadOnly ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid : _options.UserUidGid;
+            var effectiveUser = ContainerMountAndDriftBuilder.ResolveEffectiveUser(_options);
             var dockerArgs = new List<string> { "exec" };
             if (!string.IsNullOrWhiteSpace(effectiveUser))
             {
@@ -538,7 +557,7 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
     {
         try
         {
-            var effectiveUser = _options.IsRestrictedReadOnly ? ContainerExecutorOptions.RestrictedReadOnlyUserUidGid : _options.UserUidGid;
+            var effectiveUser = ContainerMountAndDriftBuilder.ResolveEffectiveUser(_options);
             var dockerArgs = new List<string> { "exec" };
             if (!string.IsNullOrWhiteSpace(effectiveUser))
             {

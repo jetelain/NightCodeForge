@@ -28,10 +28,10 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
     }
 
     [Fact]
-    public void BaseImageConstantsAndDockerfile_UseV6WithTzdataLegacyAndCargoCache()
+    public void BaseImageConstantsAndDockerfile_UseV7WithTzdataLegacyAndCargoCache()
     {
-        Assert.Equal("ncf-agent-base:v6", ContainerExecutorOptions.DefaultAgentBaseImage);
-        Assert.Equal("nightcodeforge-agent:v6", ContainerExecutorOptions.AlternateAgentBaseImage);
+        Assert.Equal("ncf-agent-base:v7", ContainerExecutorOptions.DefaultAgentBaseImage);
+        Assert.Equal("nightcodeforge-agent:v7", ContainerExecutorOptions.AlternateAgentBaseImage);
 
         var dockerfile = ContainerExecutorOptions.DefaultAgentBaseDockerfile;
         Assert.Contains("ENV DEBIAN_FRONTEND=noninteractive", dockerfile);
@@ -40,17 +40,16 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         Assert.Contains("rm -rf /var/lib/apt/lists/*", dockerfile);
         Assert.Contains("/cache/cargo", dockerfile);
         Assert.Contains("ENV CARGO_HOME=/cache/cargo", dockerfile);
+        Assert.Contains("ENV DOTNET_ROLL_FORWARD=LatestMajor", dockerfile);
     }
 
     [Fact]
-    public void BuildVolumeMounts_MountsCargoCacheSeparateFromHostCargoSdk_RespectingReadOnlyScope()
+    public void BuildVolumeMounts_MountsCargoCacheRespectingReadOnlyScope_AndPlaywrightAsNamedVolume()
     {
         var standardOptions = new ContainerExecutorOptions
         {
             HostWorkspacePath = "/home/wsluser/.nightcodeforge/wks/1",
             MountPackageCaches = true,
-            MountHostSdks = true,
-            SdkMountPaths = ["/home/wsluser/.cargo", "/home/wsluser/.rustup"],
             IsRestrictedReadOnly = false
         };
 
@@ -59,10 +58,9 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         Assert.Equal(ContainerExecutorOptions.DefaultCargoCachePath, cargoCacheMount.HostPath);
         Assert.False(cargoCacheMount.IsReadOnly);
 
-        var hostCargoSdkMount = Assert.Single(standardMounts, m => m.ContainerPath == "/home/wsluser/.cargo");
-        Assert.True(hostCargoSdkMount.IsReadOnly);
-        var hostRustupSdkMount = Assert.Single(standardMounts, m => m.ContainerPath == "/home/wsluser/.rustup");
-        Assert.True(hostRustupSdkMount.IsReadOnly);
+        var playwrightMount = Assert.Single(standardMounts, m => m.ContainerPath == ContainerExecutorOptions.ContainerPlaywrightCachePath);
+        Assert.Equal(ContainerMountKind.NamedVolume, playwrightMount.Kind);
+        Assert.False(playwrightMount.IsReadOnly);
 
         var roOptions = new ContainerExecutorOptions
         {
@@ -73,6 +71,9 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         var roMounts = NightCodeForgeContainerExecutor.BuildVolumeMounts(roOptions);
         var roCargoCacheMount = Assert.Single(roMounts, m => m.ContainerPath == ContainerExecutorOptions.ContainerCargoCachePath);
         Assert.True(roCargoCacheMount.IsReadOnly);
+        var roPlaywrightMount = Assert.Single(roMounts, m => m.ContainerPath == ContainerExecutorOptions.ContainerPlaywrightCachePath);
+        Assert.Equal(ContainerMountKind.NamedVolume, roPlaywrightMount.Kind);
+        Assert.True(roPlaywrightMount.IsReadOnly);
     }
 
     [Fact]
@@ -83,21 +84,24 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             ContainerNameOrId = "ncf-cargo-drift",
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/wks/1",
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         };
 
         var expectedMounts = ContainerMountAndDriftBuilder.BuildVolumeMounts(options);
         var matchingMounts = string.Concat(expectedMounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
+            $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(!m.IsReadOnly).ToString().ToLowerInvariant()};"));
 
         static Mock<IProcessRunner> BuildDriftRunner(string mountsOut, string imageOut, string envOut)
         {
             var runner = new Mock<IProcessRunner>();
             runner.Setup(r => r.RunAsync(
-                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Destination}}={{.Source}}={{.RW}};{{end}}")),
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range .Mounts}}{{.Type}}={{.Destination}}={{if eq .Type \"volume\"}}{{.Name}}{{else}}{{.Source}}{{end}}={{.RW}};{{end}}")),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ProcessExecutionResult(0, mountsOut, string.Empty));
+            runner.Setup(r => r.RunAsync(
+                    It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{range $k, $v := .HostConfig.Tmpfs}}{{$k}}={{$v}};{{end}}")),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
             runner.Setup(r => r.RunAsync(
                     It.Is<ProcessStartSpec>(s => s.ArgumentList != null && s.ArgumentList.Contains("{{.Config.Image}}")),
                     It.IsAny<CancellationToken>()))
@@ -130,25 +134,25 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         }
 
         // 1. Clean match
-        var cleanEnv = $"DOTNET_ROOT=/usr/share/dotnet\nCARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n";
+        var cleanEnv = $"CARGO_HOME=/cache/cargo\n{ContainerExecutorOptions.NpmCacheEnvVarName}={ContainerExecutorOptions.ContainerNpmCachePath}\n";
         var cleanRunner = BuildDriftRunner(matchingMounts, ContainerExecutorOptions.DefaultAgentBaseImage, cleanEnv);
         Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(cleanRunner.Object, options));
 
-        // 2. Legacy v5 container image triggers drift
-        var legacyRunner = BuildDriftRunner(matchingMounts, "ncf-agent-base:v5", cleanEnv);
+        // 2. Legacy v6 container image triggers drift
+        var legacyRunner = BuildDriftRunner(matchingMounts, "ncf-agent-base:v6", cleanEnv);
         var legacyDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(legacyRunner.Object, options);
         Assert.NotNull(legacyDrift);
         Assert.Contains("Image mismatch", legacyDrift);
 
         // 3. Missing CARGO_HOME=/cache/cargo triggers drift
-        var missingCargoEnvRunner = BuildDriftRunner(matchingMounts, ContainerExecutorOptions.DefaultAgentBaseImage, "DOTNET_ROOT=/usr/share/dotnet\nPATH=/usr/bin\n");
+        var missingCargoEnvRunner = BuildDriftRunner(matchingMounts, ContainerExecutorOptions.DefaultAgentBaseImage, "PATH=/usr/bin\n");
         var envDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(missingCargoEnvRunner.Object, options);
         Assert.NotNull(envDrift);
         Assert.Contains("CARGO_HOME='/cache/cargo'", envDrift);
 
         // 4. Mode mismatch (:ro instead of :rw) on /cache/cargo triggers drift
         var roCargoMounts = string.Concat(expectedMounts.Select(m =>
-            $"{m.ContainerPath}={m.HostPath}={(m.ContainerPath == "/cache/cargo" ? "false" : (!m.IsReadOnly).ToString().ToLowerInvariant())};"));
+            $"{(m.Kind == ContainerMountKind.NamedVolume ? "volume" : "bind")}={m.ContainerPath}={m.HostPath}={(m.ContainerPath == "/cache/cargo" ? "false" : (!m.IsReadOnly).ToString().ToLowerInvariant())};"));
         var roCargoRunner = BuildDriftRunner(roCargoMounts, ContainerExecutorOptions.DefaultAgentBaseImage, cleanEnv);
         var mountDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(roCargoRunner.Object, options);
         Assert.NotNull(mountDrift);
@@ -189,10 +193,6 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         pathResolverMock.Setup(p => p.GetWslUserName()).Returns("wsluser");
         pathResolverMock.Setup(p => p.GetWslUserName(It.IsAny<string?>())).Returns("wsluser");
 
-        var sdkMock = new Mock<IHostSdkDiscoveryService>();
-        sdkMock.Setup(s => s.DiscoverSdkMountPaths(It.IsAny<string?>())).Returns([]);
-        sdkMock.Setup(s => s.DiscoverSdkDetails(It.IsAny<string?>()))
-            .Returns(new HostSdkDiscoveryDetails([], new Dictionary<string, string>(), new Dictionary<string, string>()));
         var identityMock = new Mock<IHostUserIdentityResolver>();
         identityMock.Setup(i => i.ResolveUserIdentity(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>())).Returns("1000:1000");
 
@@ -205,10 +205,11 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             }),
             Options.Create(new SecurityOptions()),
             pathResolverMock.Object,
-            sdkMock.Object,
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultRuntimeDetector(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultStackImageBuilder(),
+            NightCodeForge.Infrastructure.Tests.Fixtures.TestExecutionEnvironmentProviderBuilder.CreateDefaultAcpProvisioner(),
             identityMock.Object,
             new Mock<IOperationsTelemetryService>().Object,
-            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance)
         {
             IsWindowsOverride = useWsl
@@ -221,8 +222,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         var managedOptions = new ContainerExecutorOptions
         {
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         };
 
         var defaultPreamble = await CapturePreambleAsync(managedOptions);
@@ -241,8 +241,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         var customImageOptions = new ContainerExecutorOptions
         {
             ContainerImage = "python:3.9",
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         };
         var customPreamble = await CapturePreambleAsync(customImageOptions);
         Assert.DoesNotContain("\nexport LANG=en_US.UTF-8\n", customPreamble);
@@ -256,8 +255,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         var customImageOptions = new ContainerExecutorOptions
         {
             ContainerImage = "python:3.9",
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         };
 
         var basePreamble = await CapturePreambleAsync(customImageOptions);
@@ -290,7 +288,6 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
             ContainerNameOrId = "ncf-no-cargo-cache",
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             MountPackageCaches = true,
-            MountHostSdks = false,
             CargoCachePath = null
         };
 
@@ -310,8 +307,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         {
             ContainerNameOrId = "ncf-py39",
             ContainerImage = "python:3.9",
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         });
 
         Assert.Contains($"HOME={ContainerExecutorOptions.CustomImageHomePrefix}", customArgs);
@@ -323,8 +319,7 @@ public sealed class Step1160BaseImageCargoCacheAndCustomImageTests : IDisposable
         {
             ContainerNameOrId = "ncf-v6",
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
-            MountPackageCaches = true,
-            MountHostSdks = false
+            MountPackageCaches = true
         });
 
         Assert.Contains($"HOME={ContainerExecutorOptions.ContainerHomePath}", managedArgs);

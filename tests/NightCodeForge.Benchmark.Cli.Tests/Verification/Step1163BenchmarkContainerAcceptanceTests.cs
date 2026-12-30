@@ -118,7 +118,9 @@ public sealed class Step1163BenchmarkContainerAcceptanceTests : IDisposable
             DefaultWslDistribution = _useWsl ? wslMetadata.GetDefaultDistributionName() : null
         });
 
-        var sdkDiscovery = new HostSdkDiscoveryService(processRunner, wslMetadata, providerOptions, NullLogger<HostSdkDiscoveryService>.Instance);
+        var runtimeDetector = new ContainerRuntimeDetector(processRunner, providerOptions, NullLogger<ContainerRuntimeDetector>.Instance);
+        var stackBuilder = new ContainerStackImageBuilder(processRunner, providerOptions, NullLogger<ContainerStackImageBuilder>.Instance);
+        var acpProvisioner = new ContainerAcpProvisioner(processRunner, stackBuilder, providerOptions, NullLogger<ContainerAcpProvisioner>.Instance);
         var identityResolver = new HostUserIdentityResolver(processRunner, NullLogger<HostUserIdentityResolver>.Instance);
         var pathResolver = new WorkspacePathResolver(wslMetadata, providerOptions);
         return new ContainerEnvironmentFactory(
@@ -126,10 +128,11 @@ public sealed class Step1163BenchmarkContainerAcceptanceTests : IDisposable
             providerOptions,
             Options.Create(new SecurityOptions()),
             pathResolver,
-            sdkDiscovery,
+            runtimeDetector,
+            stackBuilder,
+            acpProvisioner,
             identityResolver,
             new Mock<IOperationsTelemetryService>().Object,
-            new Mock<ICompanionToolInstaller>().Object,
             NullLogger<NightCodeForgeContainerExecutor>.Instance);
     }
 
