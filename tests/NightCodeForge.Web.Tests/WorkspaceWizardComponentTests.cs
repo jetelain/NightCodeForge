@@ -1206,4 +1206,86 @@ public class WorkspaceWizardComponentTests : BunitContext
         var warningBanner = cut.Find("#provisioning-warnings-banner");
         Assert.Contains("Skipped auto-commit because staged user changes exist.", warningBanner.TextContent);
     }
+
+    [Fact]
+    public void WizardStep3Environment_OnNonWindows_HidesWslDirect_ShowsV7PreviewAndCapabilityToggles()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), "ncf-wiz-stack-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRepo);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempRepo, "Demo.csproj"), "<Project />");
+            var model = new WorkspaceCreationModel
+            {
+                RepositoryPath = tempRepo,
+                ExecutionMode = ExecutionMode.ContainerSandbox
+            };
+
+            var cut = Render<WizardStep3Environment>(ps => ps
+                .Add(p => p.Model, model)
+                .Add(p => p.IsWindowsOverride, false));
+
+            Assert.Empty(cut.FindAll("#mode-card-wsl-direct"));
+            Assert.Contains("ncf-agent-dotnet:v7", cut.Find("#wizard-stack-image-preview").TextContent);
+
+            cut.Find("#wizard-cap-playwright").Change(true);
+            cut.Find("#wizard-cap-android").Change(true);
+            cut.Find("#wizard-cap-workloads").Input("maui-android");
+            cut.Find("#wizard-cap-platform").Input("linux/amd64");
+
+            Assert.True(model.IncludePlaywrightDeps);
+            Assert.True(model.IncludeAndroidSdk);
+            Assert.Equal("maui-android", model.DotnetWorkloadsText);
+            Assert.Equal("linux/amd64", model.ContainerPlatform);
+            Assert.True(model.HasContainerCapabilityOverrides);
+            Assert.Contains("ncf-stack-<composed>:v7", cut.Find("#wizard-stack-image-preview").TextContent);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo)) Directory.Delete(tempRepo, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WizardStep3Environment_OnWindows_ShowsWslDirect()
+    {
+        var model = new WorkspaceCreationModel { ExecutionMode = ExecutionMode.ContainerSandbox };
+        var cut = Render<WizardStep3Environment>(ps => ps
+            .Add(p => p.Model, model)
+            .Add(p => p.IsWindowsOverride, true));
+
+        Assert.NotEmpty(cut.FindAll("#mode-card-wsl-direct"));
+    }
+
+    [Fact]
+    public void WizardStep3Environment_PreviewReadsExistingRepoConfigForStacksAndCustomDockerfile()
+    {
+        var tempRepo = Path.Combine(Path.GetTempPath(), "ncf-wiz-cfg-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(tempRepo, ".nightcodeforge"));
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(tempRepo, ".nightcodeforge", "config.json"),
+                """{"container":{"stacks":["rust","node"],"customDockerfile":".nightcodeforge/Dockerfile"}}""");
+            File.WriteAllText(Path.Combine(tempRepo, ".nightcodeforge", "Dockerfile"), "FROM ubuntu:24.04\n");
+
+            var model = new WorkspaceCreationModel
+            {
+                RepositoryPath = tempRepo,
+                ExecutionMode = ExecutionMode.ContainerSandbox
+            };
+
+            var cut = Render<WizardStep3Environment>(ps => ps
+                .Add(p => p.Model, model)
+                .Add(p => p.IsWindowsOverride, false));
+
+            var previewText = cut.Find("#wizard-stack-image-preview").TextContent;
+            Assert.Contains("ncf-stack-custom:v7", previewText);
+            Assert.Contains("custom repository Dockerfile", previewText);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRepo)) Directory.Delete(tempRepo, recursive: true);
+        }
+    }
 }

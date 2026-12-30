@@ -164,12 +164,14 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         var hostDocker = await ProbeDockerRuntimeAsync(_platform.Platform, cancellationToken).ConfigureAwait(false);
         if (!hostDocker)
         {
-            notes.Add("Docker runtime is not reachable.");
+            notes.Add(_platform.Platform == HostPlatformType.MacOS
+                ? "Container runtime is not reachable (start Docker Desktop, OrbStack, or Colima)."
+                : "Container runtime (Docker or Podman) is not reachable. Enable docker.service or run: systemctl --user enable --now podman.socket");
         }
 
         if (!hostDotNet10)
         {
-            notes.Add(".NET 10+ SDK is not installed.");
+            notes.Add(".NET 10+ SDK is not installed on host (optional for ContainerSandbox; required for host ncf/ncf-bench/nightcodeassay or BareHost).");
         }
 
         if (!hostRipgrep)
@@ -279,10 +281,18 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
     }
 
     public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker) =>
-        BuildLinuxToolchainScript(isWsl, skipDocker, InstallerConstants.DefaultWslUserName);
+        BuildLinuxToolchainScript(isWsl, skipDocker, InstallerConstants.DefaultWslUserName, installDotNet: true);
 
-    public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker, string defaultWslUserName)
+    public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker, string defaultWslUserName) =>
+        BuildLinuxToolchainScript(isWsl, skipDocker, defaultWslUserName, installDotNet: true);
+
+    public static string BuildLinuxToolchainScript(bool isWsl, bool skipDocker, string defaultWslUserName, bool installDotNet)
     {
+        if (!isWsl)
+        {
+            return BuildNativeLinuxMultiDistroScript(skipDocker, installDotNet);
+        }
+
         var sanitizedDefaultWslUser = SanitizeWslUserName(defaultWslUserName);
         var sb = new StringBuilder();
         sb.Append("#!/usr/bin/env bash\n");
@@ -1339,7 +1349,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             ReportItem(progress, StepDockerEngine, "Provisioning Docker Engine on Linux...", InstallerLogLevel.Info, ProgressToolchainStart, ProvisioningStatus.InProgress);
         }
 
-        var script = BuildLinuxToolchainScript(isWsl: false, skipDocker: !dockerEnabled);
+        var script = BuildLinuxToolchainScript(
+            isWsl: false,
+            skipDocker: !dockerEnabled,
+            defaultWslUserName: InstallerConstants.DefaultWslUserName,
+            installDotNet: options.ProvisionHostDotNet);
         var tempScript = Path.Combine(Path.GetTempPath(), $"ncf-provision-{Guid.NewGuid():N}.sh");
 
         try
@@ -1531,7 +1545,10 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         if (!_platform.IsCommandOnPath(InstallerConstants.BrewExecutable))
         {
-            RecordStep(steps, progress, stepName, ProvisioningStatus.Failed, $"Missing macOS prerequisite: {stepName} (Homebrew not available).", InstallerLogLevel.Error, null);
+            var hint = string.Equals(binaryName, InstallerConstants.GitExecutable, StringComparison.Ordinal)
+                ? "Install Xcode Command Line Tools ('xcode-select --install') or Homebrew (https://brew.sh) and re-run setup."
+                : $"Install Homebrew (https://brew.sh) and run 'brew install {brewPackage}', then re-run setup.";
+            RecordStep(steps, progress, stepName, ProvisioningStatus.Failed, $"Missing macOS prerequisite: {stepName}. {hint}", InstallerLogLevel.Error, null);
             return;
         }
 
@@ -1725,6 +1742,14 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             return true;
         }
 
+        if (platform == HostPlatformType.Linux)
+        {
+            if (await ProbeSimpleSuccessAsync(InstallerConstants.PodmanExecutable, ["info"], cancellationToken).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
         if (platform == HostPlatformType.MacOS)
         {
             if (await ProbeSimpleSuccessAsync(InstallerConstants.ColimaExecutable, ["status"], cancellationToken).ConfigureAwait(false))
@@ -1739,6 +1764,115 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         }
 
         return false;
+    }
+
+    private static string BuildNativeLinuxMultiDistroScript(bool skipDocker, bool installDotNet)
+    {
+        var sb = new StringBuilder();
+        sb.Append("#!/usr/bin/env bash\n");
+        sb.Append("set -euo pipefail\n\n");
+        sb.Append("detect_pkg_mgr() {\n");
+        sb.Append("    if [ -f /etc/os-release ]; then\n");
+        sb.Append("        . /etc/os-release\n");
+        sb.Append("        case \"${ID:-}\" in\n");
+        sb.Append("            nixos|silverblue|bazzite|kinoite|sericea|aurora|bluefin)\n");
+        sb.Append("                echo \"immutable\"; return 0 ;;\n");
+        sb.Append("        esac\n");
+        sb.Append("    fi\n");
+        sb.Append("    if [ -f /run/ostree-booted ]; then\n");
+        sb.Append("        echo \"immutable\"; return 0\n");
+        sb.Append("    fi\n");
+        sb.Append("    if command -v apt-get >/dev/null 2>&1; then echo \"apt-get\"\n");
+        sb.Append("    elif command -v dnf >/dev/null 2>&1; then echo \"dnf\"\n");
+        sb.Append("    elif command -v pacman >/dev/null 2>&1; then echo \"pacman\"\n");
+        sb.Append("    elif command -v zypper >/dev/null 2>&1; then echo \"zypper\"\n");
+        sb.Append("    elif command -v apk >/dev/null 2>&1; then echo \"apk\"\n");
+        sb.Append("    else echo \"unknown\"\n");
+        sb.Append("    fi\n");
+        sb.Append("}\n\n");
+        sb.Append("has_container_cli() {\n");
+        sb.Append("    command -v docker >/dev/null 2>&1 || command -v podman >/dev/null 2>&1\n");
+        sb.Append("}\n\n");
+        sb.Append("PKG_MGR=\"$(detect_pkg_mgr)\"\n");
+        sb.Append("echo \"--> Detected Linux package manager: ${PKG_MGR}\"\n\n");
+        sb.Append("if [ \"$PKG_MGR\" = \"immutable\" ] || [ \"$PKG_MGR\" = \"unknown\" ]; then\n");
+        sb.Append("    if command -v git >/dev/null 2>&1 && command -v rg >/dev/null 2>&1 && has_container_cli; then\n");
+        sb.Append("        echo \"--> Immutable or unsupported distro detected, but git, ripgrep, and a container runtime (docker/podman) are already available on PATH.\"\n");
+        sb.Append("        exit 0\n");
+        sb.Append("    fi\n");
+        sb.Append("    echo \"Manual provisioning required for this Linux distribution (e.g. NixOS, Fedora Silverblue, Bazzite).\" >&2\n");
+        sb.Append("    echo \"Install git, ripgrep (rg), curl, ca-certificates, and either docker or podman (with rootless socket enabled via 'systemctl --user enable --now podman.socket').\" >&2\n");
+        sb.Append("    exit 1\n");
+        sb.Append("fi\n\n");
+
+        sb.Append("case \"$PKG_MGR\" in\n");
+        sb.Append("    apt-get)\n");
+        sb.Append("        export DEBIAN_FRONTEND=noninteractive\n");
+        sb.Append("        apt-get update -y\n");
+        sb.Append("        apt-get install -y --no-install-recommends ca-certificates curl git ripgrep tar jq procps\n");
+        sb.Append("        ;;\n");
+        sb.Append("    dnf)\n");
+        sb.Append("        dnf install -y ca-certificates curl git ripgrep tar jq procps-ng\n");
+        sb.Append("        ;;\n");
+        sb.Append("    pacman)\n");
+        sb.Append("        pacman -Sy --noconfirm --needed ca-certificates curl git ripgrep tar jq procps-ng\n");
+        sb.Append("        ;;\n");
+        sb.Append("    zypper)\n");
+        sb.Append("        zypper --non-interactive install ca-certificates curl git ripgrep tar jq procps\n");
+        sb.Append("        ;;\n");
+        sb.Append("    apk)\n");
+        sb.Append("        apk add --no-cache ca-certificates curl git ripgrep tar jq procps bash\n");
+        sb.Append("        ;;\n");
+        sb.Append("esac\n\n");
+
+        if (installDotNet)
+        {
+            sb.Append($"if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -qE '{InstallerConstants.DotNet10PlusGrepPattern}'; then\n");
+            sb.Append("    echo \"--> .NET 10+ SDK is already installed.\"\n");
+            sb.Append("else\n");
+            sb.Append("    echo \"--> Installing optional host .NET 10 SDK...\"\n");
+            sb.Append("    case \"$PKG_MGR\" in\n");
+            sb.Append("        apt-get) apt-get install -y --no-install-recommends dotnet-sdk-10.0 ;;\n");
+            sb.Append("        dnf) dnf install -y dotnet-sdk-10.0 ;;\n");
+            sb.Append("        pacman) pacman -S --noconfirm --needed dotnet-sdk ;;\n");
+            sb.Append("        zypper) zypper --non-interactive install dotnet-sdk-10.0 ;;\n");
+            sb.Append("        apk) apk add --no-cache dotnet10-sdk ;;\n");
+            sb.Append("    esac\n");
+            sb.Append("fi\n\n");
+        }
+        else
+        {
+            sb.Append("echo \"--> Skipping host .NET 10 SDK installation (ContainerSandbox uses self-contained stack images).\"\n\n");
+        }
+
+        if (!skipDocker)
+        {
+            sb.Append("if has_container_cli; then\n");
+            sb.Append("    if command -v podman >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1; then\n");
+            sb.Append("        echo \"--> Podman detected; keeping Podman as container runtime (enable socket with: systemctl --user enable --now podman.socket).\"\n");
+            sb.Append("    else\n");
+            sb.Append("        echo \"--> Container runtime CLI (docker/podman) is already installed.\"\n");
+            sb.Append("    fi\n");
+            sb.Append("else\n");
+            sb.Append("    echo \"--> Installing container runtime...\"\n");
+            sb.Append("    case \"$PKG_MGR\" in\n");
+            sb.Append("        apt-get) apt-get install -y --no-install-recommends docker.io ;;\n");
+            sb.Append("        dnf) dnf install -y podman ;;\n");
+            sb.Append("        pacman) pacman -S --noconfirm --needed docker ;;\n");
+            sb.Append("        zypper) zypper --non-interactive install docker ;;\n");
+            sb.Append("        apk) apk add --no-cache docker ;;\n");
+            sb.Append("    esac\n");
+            sb.Append("fi\n\n");
+            sb.Append("if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then\n");
+            sb.Append("    if command -v docker >/dev/null 2>&1 && systemctl list-unit-files docker.service >/dev/null 2>&1; then\n");
+            sb.Append("        systemctl enable --now docker\n");
+            sb.Append("    elif command -v podman >/dev/null 2>&1; then\n");
+            sb.Append("        echo \"--> For rootless Podman, run as your user: systemctl --user enable --now podman.socket\"\n");
+            sb.Append("    fi\n");
+            sb.Append("fi\n");
+        }
+
+        return sb.ToString();
     }
 
     private async Task<bool> ProbeSimpleSuccessAsync(

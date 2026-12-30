@@ -29,7 +29,7 @@ public sealed class SetupWizardState
         Discovery = plan.Discovery;
 
         ProvisionWsl = true;
-        ProvisionHostDotNet = true;
+        ProvisionHostDotNet = platform == HostPlatformType.Windows;
         ProvisionHostGit = true;
         ProvisionLinuxOrWslToolchain = true;
         IncludeDocker = true;

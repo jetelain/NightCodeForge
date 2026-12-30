@@ -168,6 +168,7 @@ public static class InstallerConstants
     public const string PkexecExecutable = "pkexec";
     public const string BrewExecutable = "brew";
     public const string DockerExecutable = "docker";
+    public const string PodmanExecutable = "podman";
     public const string ColimaExecutable = "colima";
     public const string OrbExecutable = "orb";
     public const string OpenExecutable = "open";
@@ -322,7 +323,11 @@ public static class InstallerConstants
 
     public const string ZipExtension = ".zip";
     public const string TarGzExtension = ".tar.gz";
+    public const string OciTarExtension = ".tar";
     public const string NupkgExtension = ".nupkg";
+    public const string ManagedBaseImageTarPrefix = "ncf-agent-base-v7-";
+    public const string ManagedStackImageTarPrefix = "ncf-agent-";
+    public const string ManagedStackImageTarVersionMarker = "-v7-";
 
     public const string AlreadyInstalledMarker = "is already installed";
     public const string NotInstalledMarker = "is not installed";

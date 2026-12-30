@@ -278,8 +278,9 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         var (scope, _) = await ResolveTargetScopeAsync(target, cancellationToken);
         var env = await _environmentProvider.GetEnvironmentAsync(scope, cancellationToken);
         var expectedMounts = ResolveConfiguredMounts(scope, env);
+        var doctorContext = await BuildDoctorContextAsync(env, cancellationToken);
 
-        var script = EnvironmentDoctorProbe.BuildScript(scope, expectedMounts, env.Tier);
+        var script = EnvironmentDoctorProbe.BuildScript(scope, expectedMounts, env.Tier, doctorContext);
         var probeTarget = target with
         {
             Pipeline = DiagnosticExecutionPipeline.RawExecutionEnvironment,
@@ -288,6 +289,44 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
 
         var result = await ExecuteCommandAsync(probeTarget, script, cancellationToken);
         return EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, scope, env.Tier);
+    }
+
+    private static async Task<EnvironmentDoctorContext> BuildDoctorContextAsync(
+        IExecutionEnvironment env,
+        CancellationToken cancellationToken)
+    {
+        if (env is not NightCodeForgeContainerExecutor containerExecutor)
+        {
+            return EnvironmentDoctorContext.Empty;
+        }
+
+        var opts = containerExecutor.Options;
+        var spec = opts.ResolvedStackImageSpec;
+        var includeAcpTools = opts.AdditionalVolumeMounts.Any(m =>
+            string.Equals(m.ContainerPath, ContainerExecutorOptions.HostAgyContainerDirectory, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(m.ContainerPath, ContainerExecutorOptions.HostAgyContainerBinaryPath, StringComparison.OrdinalIgnoreCase));
+        var includeGeminiConfig = opts.AdditionalVolumeMounts.Any(m =>
+            string.Equals(m.ContainerPath, ContainerExecutorOptions.ContainerGeminiConfigPath, StringComparison.OrdinalIgnoreCase));
+        var includeCargoCache = opts.AdditionalVolumeMounts.Any(m =>
+                                    string.Equals(m.ContainerPath, ContainerExecutorOptions.ContainerCargoCachePath, StringComparison.OrdinalIgnoreCase)) ||
+                                (opts.MountPackageCaches &&
+                                 (opts.UseNamedVolumePackageCaches || !string.IsNullOrWhiteSpace(opts.CargoCachePath)));
+        var imageCreatedAtUtc = await containerExecutor.InspectImageCreatedUtcAsync(cancellationToken);
+
+        return new EnvironmentDoctorContext(
+            RuntimeFlavor: opts.RuntimeFlavor,
+            ContainerArchitecture: opts.ContainerArchitecture,
+            IsRootless: opts.RuntimeFlavor is ContainerRuntimeFlavor.DockerRootlessLinux or ContainerRuntimeFlavor.PodmanRootless,
+            IsSelinuxEnforcing: opts.IsSelinuxEnforcing,
+            ContainerImage: opts.ContainerImage,
+            Stacks: spec?.Stacks ?? [],
+            DotnetWorkloads: spec?.DotnetWorkloads ?? [],
+            IncludeAndroidSdk: opts.IncludeAndroidSdk || spec?.IncludeAndroidSdk == true,
+            IncludePlaywrightDeps: spec?.IncludePlaywrightDeps == true,
+            IncludeAcpTools: includeAcpTools,
+            IncludeGeminiConfig: includeGeminiConfig,
+            IncludeCargoCache: includeCargoCache,
+            ImageCreatedAtUtc: imageCreatedAtUtc);
     }
 
     public async Task RecreateEnvironmentContainerAsync(

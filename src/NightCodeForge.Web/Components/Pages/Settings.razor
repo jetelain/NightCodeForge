@@ -59,9 +59,9 @@
             🔀 Workflows &amp; Stages
         </button>
         <button type="button" 
-                class="forge-btn @(_activeGlobalTab == "sdks" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn" 
-                @onclick='() => _activeGlobalTab = "sdks"'>
-            🔍 Host SDK Inspector
+                class="forge-btn @(_activeGlobalTab == "toolchains" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn" 
+                @onclick='() => _activeGlobalTab = "toolchains"'>
+            📦 Sandbox Toolchains
         </button>
         <button type="button" 
                 class="forge-btn @(_activeGlobalTab == "skills" ? "forge-btn-primary" : "forge-btn-outline") settings-tab-btn" 
@@ -119,8 +119,8 @@
             case "workflows":
                 <WorkflowManagementTab WorkspaceId="@(WorkspaceState.ActiveWorkspace?.Id)" WorkspaceName="@(WorkspaceState.ActiveWorkspace?.Name)" />
                 break;
-            case "sdks":
-                <HostSdkInspectorTab />
+            case "toolchains":
+                <ContainerToolchainsTab />
                 break;
             case "skills":
                 <GlobalSkillsManagementTab />

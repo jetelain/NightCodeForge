@@ -130,6 +130,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-acp-tools-{a}");
         Services.AddSingleton(runtimeDetectorMock.Object);
         Services.AddSingleton(acpProvisionerMock.Object);
+        Services.AddSingleton(Mock.Of<ISandboxToolchainManagementService>());
         Services.AddSingleton<ILlmGatewayService>(_gatewayService);
         Services.AddSingleton<IWslMetadataService>(_wslService);
         Services.AddSingleton<IGitMirrorSyncService>(_mirrorService);
@@ -267,7 +268,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Local LLM Optimizations"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Agent Profiles"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Workflows & Stages"));
-        Assert.Contains(globalTabs, b => b.TextContent.Contains("Host SDK Inspector"));
+        Assert.Contains(globalTabs, b => b.TextContent.Contains("Sandbox Toolchains"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("OllamaRouter Gateway"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Cloud & Web Search"));
         Assert.Contains(globalTabs, b => b.TextContent.Contains("Global Skills Store"));

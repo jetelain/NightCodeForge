@@ -30,7 +30,17 @@ public class WorkspaceCreationModel
 
     public ExecutionMode ExecutionMode { get; set; } = ExecutionMode.ContainerSandbox;
 
-    public string? ContainerImage { get; set; } = "ncf-agent-base:latest";
+    public string? ContainerImage { get; set; } = string.Empty;
+
+    public bool IncludePlaywrightDeps { get; set; }
+
+    public bool IncludeAndroidSdk { get; set; }
+
+    public string DotnetWorkloadsText { get; set; } = string.Empty;
+
+    public string? ContainerPlatform { get; set; }
+
+    public bool HasContainerCapabilityOverrides { get; set; }
 
     public string? WslDistribution { get; set; }
 

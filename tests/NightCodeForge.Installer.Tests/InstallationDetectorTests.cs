@@ -177,4 +177,17 @@ public sealed class InstallationDetectorTests : IDisposable
         Assert.Null(result.DetectedBundleDirectory);
         Assert.Equal(InstallSourceMode.Online, result.RecommendedSourceMode);
     }
+
+    [Theory]
+    [InlineData("ncf-agent-base-v7-amd64.tar", true)]
+    [InlineData("ncf-agent-base-v7-x64.tar", true)]
+    [InlineData("ncf-agent-base-v7-x86_64.tar", true)]
+    [InlineData("ncf-agent-dotnet-v7-arm64.tar", true)]
+    [InlineData("ncf-agent-rust-v7-aarch64.tar", true)]
+    [InlineData("ncf-agent-base-v6-amd64.tar", false)]
+    [InlineData("random-image.tar", false)]
+    public void IsBundleAssetFile_RecognizesV7OciImageTarballsWithNormalizedArches(string fileName, bool expected)
+    {
+        Assert.Equal(expected, InstallationDetector.IsBundleAssetFile(fileName));
+    }
 }

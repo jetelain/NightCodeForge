@@ -1,4 +1,5 @@
 @namespace NightCodeForge.Web.Components.Workspaces
+@using System.Runtime.InteropServices
 @using Microsoft.Extensions.Logging
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
@@ -186,18 +187,33 @@
 
                 <!-- Execution Mode -->
                 <div>
-                    <label class="forge-field-label">Execution Mode</label>
-                    <select class="forge-input ws-control-full" @bind="ws.ExecutionMode">
+                    <label class="forge-field-label" for="ws-execution-mode-select">Execution Mode</label>
+                    <select id="ws-execution-mode-select" class="forge-input ws-control-full" @bind="ws.ExecutionMode">
                         <option value="@ExecutionMode.BareHost">BareHost (Unrestricted Local Execution)</option>
-                        <option value="@ExecutionMode.WslDirect">WslDirect (Native Linux inside WSL2)</option>
+                        @if (_isWindows)
+                        {
+                            <option value="@ExecutionMode.WslDirect">WslDirect (Native Linux inside WSL2)</option>
+                        }
+                        else if (ws.ExecutionMode == ExecutionMode.WslDirect)
+                        {
+                            <option value="@ExecutionMode.WslDirect">WslDirect (Windows-only — migrated workspace)</option>
+                        }
                         <option value="@ExecutionMode.ContainerSandbox">ContainerSandbox (Isolated Docker Container)</option>
                     </select>
                 </div>
 
                 <!-- Container Image (Visible when ContainerSandbox) -->
                 <div>
-                    <label class="forge-field-label">Container Image</label>
-                    <input type="text" class="forge-input font-mono ws-control-full" @bind="ws.ContainerImage" placeholder="mcr.microsoft.com/dotnet/sdk:8.0" />
+                    <label class="forge-field-label" for="ws-container-image-input">Container Image</label>
+                    <input id="ws-container-image-input" type="text" class="forge-input font-mono ws-control-full" @bind="ws.ContainerImage" @bind:event="oninput" placeholder="Auto-resolve (e.g. ncf-agent-dotnet:v7)" />
+                    @{
+                        var preview = GetContainerImagePreview(ws);
+                    }
+                    <div class="ws-image-preview" id="ws-stack-image-preview">
+                        <span class="forge-badge @(preview.IsAutoResolved ? "badge-teal" : "badge-indigo") ws-id-badge">@(preview.IsAutoResolved ? "Auto" : "Override")</span>
+                        <code class="font-mono">@preview.ImageTag</code>
+                        <span class="ws-image-preview-summary">@preview.Summary</span>
+                    </div>
                 </div>
 
                 <!-- Build Timeout -->
@@ -210,6 +226,38 @@
                 <div>
                     <label class="forge-field-label">Test Timeout (Seconds)</label>
                     <input type="number" min="10" max="3600" step="30" class="forge-input font-mono ws-control-full" @bind="ws.TestTimeoutSeconds" />
+                </div>
+            </div>
+
+            <!-- Container Capabilities (.nightcodeforge/config.json) -->
+            <div class="ws-capabilities-panel" id="ws-container-capabilities-panel">
+                <div class="ws-capabilities-header">
+                    <strong class="ws-capabilities-title">Container Stack Capabilities</strong>
+                    <span class="ws-capabilities-sub">Persisted to <code>.nightcodeforge/config.json</code> only when modified</span>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(_containerConfigError))
+                {
+                    <div class="ws-config-error" id="ws-container-config-error" role="alert">
+                        ⚠️ @_containerConfigError
+                    </div>
+                }
+                <div class="ws-capabilities-grid">
+                    <label class="ws-cap-check">
+                        <input id="ws-cap-playwright" type="checkbox" checked="@_includePlaywrightDeps" @onchange="OnPlaywrightChanged" />
+                        <span>Include Playwright OS dependencies (<code>includePlaywrightDeps</code>)</span>
+                    </label>
+                    <label class="ws-cap-check">
+                        <input id="ws-cap-android" type="checkbox" checked="@_includeAndroidSdk" @onchange="OnAndroidChanged" />
+                        <span>Include Android SDK volume (<code>includeAndroidSdk</code>)</span>
+                    </label>
+                    <div>
+                        <label class="forge-field-label" for="ws-cap-workloads">.NET Workloads (comma-separated)</label>
+                        <input id="ws-cap-workloads" type="text" class="forge-input font-mono ws-control-full" placeholder="e.g. maui-android, android, wasm-tools" value="@_dotnetWorkloadsText" @oninput="OnWorkloadsChanged" />
+                    </div>
+                    <div>
+                        <label class="forge-field-label" for="ws-cap-platform">OCI Platform Override (optional)</label>
+                        <input id="ws-cap-platform" type="text" class="forge-input font-mono ws-control-full" placeholder="e.g. linux/amd64" value="@_containerPlatform" @oninput="OnPlatformChanged" />
+                    </div>
                 </div>
             </div>
         </div>
@@ -334,20 +382,96 @@
 </div>
 
 @code {
+    [Parameter] public bool? IsWindowsOverride { get; set; }
+
+    private bool _isWindows;
     private bool _isSaving;
     private bool _isSyncing;
     private string? _wslDistro;
     private string? _wslUser;
+    private WorkspaceContainerConfig? _existingContainerConfig;
+    private bool _includePlaywrightDeps;
+    private bool _includeAndroidSdk;
+    private string _dotnetWorkloadsText = string.Empty;
+    private string? _containerPlatform;
+    private bool _containerCapabilitiesDirty;
+    private string? _containerConfigError;
     private WorkspaceSkillsResolutionStatus _skillsStatus = new(true, "Probing...", "badge-teal", Array.Empty<WorkspaceSkillItem>());
 
     protected override void OnInitialized()
     {
-        ProbeWsl();
+        _isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        if (_isWindows)
+        {
+            ProbeWsl();
+        }
+        LoadContainerCapabilities();
     }
 
     protected override async Task OnInitializedAsync()
     {
         await RefreshSkillsStatusAsync();
+    }
+
+    private void LoadContainerCapabilities()
+    {
+        _containerConfigError = null;
+        _containerCapabilitiesDirty = false;
+        var ws = WorkspaceState.ActiveWorkspace;
+        if (ws == null || string.IsNullOrWhiteSpace(ws.RepositoryPath))
+        {
+            return;
+        }
+
+        try
+        {
+            _existingContainerConfig = WorkspaceContainerConfigStore.Read(ws.RepositoryPath);
+            _includePlaywrightDeps = _existingContainerConfig?.IncludePlaywrightDeps == true;
+            _includeAndroidSdk = _existingContainerConfig?.IncludeAndroidSdk == true;
+            _dotnetWorkloadsText = WorkspaceContainerConfigStore.FormatDotnetWorkloads(_existingContainerConfig?.DotnetWorkloads);
+            _containerPlatform = _existingContainerConfig?.Platform;
+        }
+        catch (Exception ex)
+        {
+            _existingContainerConfig = null;
+            _containerConfigError = ex.Message;
+            Logger.LogWarning(ex, "Failed to read container capabilities from .nightcodeforge/config.json for workspace {WorkspaceId}", ws.Id);
+        }
+    }
+
+    private void OnPlaywrightChanged(ChangeEventArgs e)
+    {
+        _includePlaywrightDeps = e.Value is bool b && b;
+        _containerCapabilitiesDirty = true;
+    }
+
+    private void OnAndroidChanged(ChangeEventArgs e)
+    {
+        _includeAndroidSdk = e.Value is bool b && b;
+        _containerCapabilitiesDirty = true;
+    }
+
+    private void OnWorkloadsChanged(ChangeEventArgs e)
+    {
+        _dotnetWorkloadsText = e.Value?.ToString() ?? string.Empty;
+        _containerCapabilitiesDirty = true;
+    }
+
+    private void OnPlatformChanged(ChangeEventArgs e)
+    {
+        _containerPlatform = e.Value?.ToString();
+        _containerCapabilitiesDirty = true;
+    }
+
+    private ContainerImagePreview GetContainerImagePreview(Workspace ws)
+    {
+        var cfg = WorkspaceContainerConfigStore.MergeCapabilityFields(
+            _existingContainerConfig,
+            _includePlaywrightDeps,
+            _includeAndroidSdk,
+            _dotnetWorkloadsText,
+            _containerPlatform);
+        return WorkspaceContainerConfigStore.ResolvePreview(ws.RepositoryPath, ws.ContainerImage, cfg);
     }
 
     private async Task RefreshSkillsStatusAsync()
@@ -445,6 +569,20 @@
 
         try
         {
+            if (_containerCapabilitiesDirty && !string.IsNullOrWhiteSpace(ws.RepositoryPath))
+            {
+                var mergedContainer = WorkspaceContainerConfigStore.MergeCapabilityFields(
+                    _existingContainerConfig,
+                    _includePlaywrightDeps,
+                    _includeAndroidSdk,
+                    _dotnetWorkloadsText,
+                    _containerPlatform);
+                WorkspaceContainerConfigStore.Save(ws.RepositoryPath, mergedContainer);
+                _existingContainerConfig = mergedContainer;
+                _containerCapabilitiesDirty = false;
+                _containerConfigError = null;
+            }
+
             await WorkspaceRepo.UpdateAsync(ws);
             WorkspaceState.NotifyWorkspaceUpdated(ws);
             ToastService.Show("Workspace branding updated.", "Repository execution confinement parameters updated.", ToastLevel.Success);

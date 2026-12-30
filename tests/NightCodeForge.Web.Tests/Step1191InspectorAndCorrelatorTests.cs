@@ -16,51 +16,48 @@ namespace NightCodeForge.Web.Tests;
 public sealed class Step1191InspectorAndCorrelatorTests : BunitContext
 {
     [Fact]
-    public void HostSdkInspectorTab_DynamicallyRendersAllKnownCompanionToolsIncludingDevSkimAndDiffGuard()
+    public void ContainerToolchainsTab_RendersAllContainerCompanionToolsIncludingNcfAndAgy()
     {
-        var runtimeDetectorMock = new Mock<IContainerRuntimeDetector>();
-        runtimeDetectorMock.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ContainerRuntimeCapabilities(
+        var snapshot = new SandboxToolchainSnapshot(
+            HostOsDescription: "Linux",
+            HostArchitecture: "X64",
+            Runtime: new ContainerRuntimeCapabilities(
                 ContainerRuntimeFlavor.DockerRootfulLinux,
                 "docker",
                 "amd64",
                 IsRootless: false,
-                IsSelinuxEnforcing: false));
+                IsSelinuxEnforcing: false),
+            ActiveUserMappingStrategy: "--user 1000:1000",
+            AirGappedMode: false,
+            UseWsl: false,
+            WslDistribution: null,
+            Images: [],
+            Volumes: [],
+            CompanionTools:
+            [
+                new("csnav", "Pmad.CSharpNav", "Installed", true, false, "/opt/ncf-dotnet-tools/csnav"),
+                new("mdfetch", "Pmad.MarkdownFetch", "Installed", true, false, "/opt/ncf-dotnet-tools/mdfetch"),
+                new("codecondenser", "Pmad.CodeCondenser", "Installed", true, false, "/opt/ncf-dotnet-tools/codecondenser"),
+                new("ncf", "NightCodeForge.Cli", "Installed", true, false, "/opt/ncf-dotnet-tools/ncf"),
+                new("agy", "Google Antigravity ACP", "Provisioned", true, false, "/opt/ncf-acp/agy")
+            ],
+            AgyVersion: "1.2.3",
+            DiagnosticError: null);
 
-        var acpProvisionerMock = new Mock<IContainerAcpProvisioner>();
-        acpProvisionerMock.Setup(p => p.GetAcpToolsVolumeName(It.IsAny<string>())).Returns<string>(a => $"ncf-acp-tools-{a}");
+        var toolchainMock = new Mock<ISandboxToolchainManagementService>();
+        toolchainMock.Setup(s => s.LoadSnapshotAsync(It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(snapshot);
 
-        var wslMock = new Mock<IWslMetadataService>();
-        wslMock.Setup(w => w.GetDefaultDistributionName()).Returns("Ubuntu");
-        wslMock.Setup(w => w.ProbeEnvironment()).Returns(new WslProbeResult(false, null, [], null));
-
-        var realInstaller = new CompanionToolInstaller(
-            new Mock<IProcessRunner>().Object,
-            Options.Create(new SecurityOptions()),
-            wslMock.Object,
-            NullLogger<CompanionToolInstaller>.Instance);
-
-        Services.AddSingleton(runtimeDetectorMock.Object);
-        Services.AddSingleton(acpProvisionerMock.Object);
-        Services.AddSingleton<ICompanionToolInstaller>(realInstaller);
-        Services.AddSingleton(wslMock.Object);
+        Services.AddSingleton(toolchainMock.Object);
         Services.AddSingleton(new Mock<IBackgroundTaskRunner>().Object);
         Services.AddSingleton<ToastService>();
 
-        var cut = Render<HostSdkInspectorTab>();
-        var heading = cut.FindAll(".hs-section-panel-wide .hs-panel-title").Last().TextContent;
+        var cut = Render<ContainerToolchainsTab>();
+        var cardsText = cut.Find(".ct-tools-grid").TextContent;
 
-        foreach (var tool in realInstaller.KnownTools)
+        foreach (var tool in snapshot.CompanionTools)
         {
-            Assert.Contains(tool.ToolCommand, heading, StringComparison.Ordinal);
-        }
-
-        var cardsText = cut.Find(".hs-companion-grid").TextContent;
-        Assert.Contains("devskim", cardsText, StringComparison.Ordinal);
-        Assert.Contains("diffguard", cardsText, StringComparison.Ordinal);
-        foreach (var tool in realInstaller.KnownTools)
-        {
-            Assert.Contains(tool.ToolCommand, cardsText, StringComparison.Ordinal);
+            Assert.Contains(tool.Command, cardsText, StringComparison.Ordinal);
             Assert.Contains(tool.PackageId, cardsText, StringComparison.Ordinal);
         }
     }

@@ -873,6 +873,50 @@ public class NightCodeForgeContainerExecutor : IExecutionEnvironment, IAsyncDisp
         ContainerMountAndDriftBuilder.DetectContainerDriftAsync(_processRunner, _options, cancellationToken);
 
     /// <summary>
+    /// Inspects the configured container image's creation timestamp (UTC), returning <see langword="null"/> if unavailable.
+    /// </summary>
+    public async Task<DateTimeOffset?> InspectImageCreatedUtcAsync(CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(_options.ContainerImage))
+        {
+            return null;
+        }
+
+        try
+        {
+            var spec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                _options,
+                ["image", "inspect", "-f", "{{.Created}}", _options.ContainerImage.Trim()],
+                timeoutSeconds: LivenessProbeTimeoutSeconds);
+            var result = await _processRunner.RunAsync(spec, cancellationToken).ConfigureAwait(false);
+            if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StandardOutput))
+            {
+                return null;
+            }
+
+            if (DateTimeOffset.TryParse(
+                    result.StandardOutput.Trim(),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal,
+                    out var parsed))
+            {
+                return parsed.ToUniversalTime();
+            }
+
+            return null;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to inspect creation timestamp for image '{Image}'.", _options.ContainerImage);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Probes whether the container is currently running, returning <see langword="false"/> if stopped or absent and <see langword="null"/> on inspect failure.
     /// </summary>
     public async Task<bool?> IsContainerRunningAsync(CancellationToken cancellationToken = default)

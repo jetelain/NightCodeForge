@@ -185,6 +185,16 @@ public sealed class ReleaseManager : IReleaseManager
                 restarted = await RestartNightCodeForgeAsync(installDir, cancellationToken).ConfigureAwait(false);
             }
 
+            if (asset.IsLocalBundle)
+            {
+                var bundleDir = ResolveBundleDirectoryFromSourceLocation(asset.SourceLocation);
+                if (!string.IsNullOrWhiteSpace(bundleDir))
+                {
+                    await LoadOciImageArchivesInternalAsync(bundleDir, wslDistribution, progress, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+
             Report(progress, StepConfigure, $"NightCodeForge {asset.Version} deployed to '{installDir}'.", InstallerLogLevel.Info, 100);
             return new ReleaseDeploymentResult(
                 ComponentName: asset.ComponentName,
@@ -1841,5 +1851,215 @@ public sealed class ReleaseManager : IReleaseManager
         double? percent)
     {
         progress?.Report(new InstallerProgressEvent(step, message, level, percent));
+    }
+
+    public IReadOnlyList<string> DiscoverOciImageArchives(string bundleDirectory, string? targetArchitecture = null)
+    {
+        if (string.IsNullOrWhiteSpace(bundleDirectory) || !Directory.Exists(bundleDirectory))
+        {
+            return [];
+        }
+
+        var desiredArch = InstallationDetector.NormalizeOciArchiveArch(targetArchitecture);
+        var fileComparer = _platform.Platform == HostPlatformType.Windows
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+        return Directory.EnumerateFiles(bundleDirectory, "*" + InstallerConstants.OciTarExtension)
+            .Where(path =>
+            {
+                var name = Path.GetFileName(path);
+                if (!InstallationDetector.IsManagedOciImageArchive(name))
+                {
+                    return false;
+                }
+
+                if (desiredArch is null)
+                {
+                    return true;
+                }
+
+                var archiveArch = InstallationDetector.ExtractOciArchiveArch(name);
+                return string.Equals(archiveArch, desiredArch, StringComparison.OrdinalIgnoreCase);
+            })
+            .OrderBy(path => Path.GetFileName(path), fileComparer)
+            .ToList();
+    }
+
+    public Task<IReadOnlyList<string>> LoadOciImageArchivesAsync(
+        string bundleDirectory,
+        IProgress<InstallerProgressEvent>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        LoadOciImageArchivesInternalAsync(bundleDirectory, wslDistribution: null, progress, cancellationToken);
+
+    private async Task<IReadOnlyList<string>> LoadOciImageArchivesInternalAsync(
+        string bundleDirectory,
+        string? wslDistribution,
+        IProgress<InstallerProgressEvent>? progress,
+        CancellationToken cancellationToken)
+    {
+        var targetArch = _platform.CurrentRuntimeIdentifier.Contains("arm64", StringComparison.OrdinalIgnoreCase)
+            ? "arm64"
+            : "amd64";
+        var archives = DiscoverOciImageArchives(bundleDirectory, targetArch);
+        if (archives.Count == 0)
+        {
+            return [];
+        }
+
+        var runtimeTarget = await ResolveContainerCliForLoadAsync(wslDistribution, cancellationToken).ConfigureAwait(false);
+        if (runtimeTarget is null)
+        {
+            Report(
+                progress,
+                StepRelease,
+                "Found offline OCI image archive(s), but neither 'docker' nor 'podman' CLI is available to load them.",
+                InstallerLogLevel.Warning,
+                null);
+            return [];
+        }
+
+        var (cli, useWsl, effectiveDistro) = runtimeTarget.Value;
+        var loaded = new List<string>(archives.Count);
+        foreach (var archivePath in archives)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = Path.GetFileName(archivePath);
+            Report(
+                progress,
+                StepRelease,
+                useWsl
+                    ? $"Loading offline container image '{name}' via WSL2 {cli} load..."
+                    : $"Loading offline container image '{name}' via {cli} load...",
+                InstallerLogLevel.Info,
+                null);
+
+            ProcessRunRequest request;
+            if (useWsl)
+            {
+                var wslPath = ConvertWindowsPathToWslMountPath(archivePath);
+                var args = new List<string>();
+                if (!string.IsNullOrWhiteSpace(effectiveDistro))
+                {
+                    args.AddRange(["-d", effectiveDistro]);
+                }
+                args.AddRange(["--exec", cli, "load", "-i", wslPath]);
+                request = new ProcessRunRequest
+                {
+                    FileName = InstallerConstants.WslExecutable,
+                    Arguments = args
+                };
+            }
+            else
+            {
+                request = new ProcessRunRequest
+                {
+                    FileName = cli,
+                    Arguments = ["load", "-i", archivePath]
+                };
+            }
+
+            var result = await _processRunner.RunAsync(request, cancellationToken).ConfigureAwait(false);
+
+            if (result.ExitCode != InstallerConstants.ExitCodeSuccess)
+            {
+                var err = string.IsNullOrWhiteSpace(result.StandardError) ? result.StandardOutput : result.StandardError;
+                throw new InvalidOperationException(
+                    $"Failed to load offline container image archive '{name}' with '{cli} load -i' (exit code {result.ExitCode}): {err}".Trim());
+            }
+
+            loaded.Add(name);
+        }
+
+        return loaded;
+    }
+
+    private async Task<(string Cli, bool UseWsl, string? WslDistribution)?> ResolveContainerCliForLoadAsync(
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        if (_platform.Platform == HostPlatformType.Windows && !string.IsNullOrWhiteSpace(wslDistribution))
+        {
+            var trimmedDistro = wslDistribution.Trim();
+            foreach (var candidate in new[] { InstallerConstants.DockerExecutable, InstallerConstants.PodmanExecutable })
+            {
+                var wslProbe = await _processRunner.RunAsync(
+                    new ProcessRunRequest
+                    {
+                        FileName = InstallerConstants.WslExecutable,
+                        Arguments = ["-d", trimmedDistro, "--exec", candidate, "--version"]
+                    },
+                    cancellationToken).ConfigureAwait(false);
+                if (wslProbe.ExitCode == InstallerConstants.ExitCodeSuccess)
+                {
+                    return (candidate, true, trimmedDistro);
+                }
+            }
+        }
+
+        foreach (var candidate in new[] { InstallerConstants.DockerExecutable, InstallerConstants.PodmanExecutable })
+        {
+            var probe = await _processRunner.RunAsync(
+                new ProcessRunRequest { FileName = candidate, Arguments = ["--version"] },
+                cancellationToken).ConfigureAwait(false);
+            if (probe.ExitCode == InstallerConstants.ExitCodeSuccess)
+            {
+                return (candidate, false, null);
+            }
+        }
+
+        if (_platform.Platform == HostPlatformType.Windows)
+        {
+            var distroArgs = string.IsNullOrWhiteSpace(wslDistribution)
+                ? Array.Empty<string>()
+                : ["-d", wslDistribution.Trim()];
+            foreach (var candidate in new[] { InstallerConstants.DockerExecutable, InstallerConstants.PodmanExecutable })
+            {
+                var args = new List<string>(distroArgs);
+                args.AddRange(["--exec", candidate, "--version"]);
+                var wslProbe = await _processRunner.RunAsync(
+                    new ProcessRunRequest { FileName = InstallerConstants.WslExecutable, Arguments = args },
+                    cancellationToken).ConfigureAwait(false);
+                if (wslProbe.ExitCode == InstallerConstants.ExitCodeSuccess)
+                {
+                    return (candidate, true, string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim());
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? ResolveBundleDirectoryFromSourceLocation(string? sourceLocation)
+    {
+        if (string.IsNullOrWhiteSpace(sourceLocation))
+        {
+            return null;
+        }
+
+        var trimmed = sourceLocation.Trim();
+        if (Directory.Exists(trimmed))
+        {
+            return trimmed;
+        }
+
+        return Path.GetDirectoryName(trimmed);
+    }
+
+    internal static string ConvertWindowsPathToWslMountPath(string windowsPath)
+    {
+        var normalized = windowsPath.Replace('\\', '/');
+        if (normalized.Length >= 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':')
+        {
+            var drive = char.ToLowerInvariant(normalized[0]);
+            var rest = normalized[2..];
+            if (!rest.StartsWith('/'))
+            {
+                rest = "/" + rest;
+            }
+            return $"/mnt/{drive}{rest}";
+        }
+
+        return normalized;
     }
 }

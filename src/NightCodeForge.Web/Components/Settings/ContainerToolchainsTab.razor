@@ -1,0 +1,366 @@
+@namespace NightCodeForge.Web.Components.Settings
+@using NightCodeForge.Web.Services
+@inject ISandboxToolchainManagementService ToolchainService
+@inject ToastService ToastService
+
+<div class="forge-card mt-3 ct-root">
+    <div class="ct-header">
+        <div>
+            <div class="ct-title-row">
+                <span class="ct-header-icon">📦</span>
+                <h3 class="ct-title">Sandbox Toolchains &amp; Container Runtime</h3>
+                <span class="forge-badge badge-indigo">Layered v7 Images</span>
+            </div>
+            <p class="ct-subtitle">
+                Manage the active container runtime, self-contained stack images, architecture-qualified toolchain volumes, and container-native companion tools.
+            </p>
+        </div>
+        <button type="button"
+                id="btn-reprobe-runtime"
+                class="forge-btn forge-btn-outline"
+                @onclick="ReprobeAsync"
+                disabled="@_isBusy">
+            @if (_isLoading)
+            {
+                <span class="forge-spinner"></span>
+                <span>Probing...</span>
+            }
+            else
+            {
+                <span>🔄 Re-probe Runtime</span>
+            }
+        </button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_snapshot?.DiagnosticError))
+    {
+        <div class="ct-alert-banner ct-alert-warning" role="alert">
+            ⚠️ @_snapshot.DiagnosticError
+        </div>
+    }
+
+    @if (_isLoading && _snapshot is null)
+    {
+        <div class="ct-loading-state">
+            <span class="forge-spinner"></span>
+            <p>Probing container runtime, managed images, and named volumes...</p>
+        </div>
+    }
+    else if (_snapshot is not null)
+    {
+        <div class="ct-grid">
+            <!-- Card 1: Host & Container Runtime Summary -->
+            <section class="ct-panel ct-panel-wide" id="ct-card-runtime">
+                <div class="ct-panel-header">
+                    <h4 class="ct-panel-title">⚙️ Host &amp; Container Runtime Summary</h4>
+                    <div class="ct-badge-group">
+                        <span class="forge-badge badge-teal">@_snapshot.Runtime.RuntimeFlavor</span>
+                        @if (_snapshot.Runtime.IsSelinuxEnforcing)
+                        {
+                            <span class="forge-badge badge-amber" id="ct-selinux-badge">SELinux Enforcing</span>
+                        }
+                        else
+                        {
+                            <span class="forge-badge badge-indigo" id="ct-selinux-badge">SELinux Permissive/Off</span>
+                        }
+                    </div>
+                </div>
+                <div class="ct-kv-grid">
+                    <div class="ct-kv-item">
+                        <div class="ct-kv-key">Host OS</div>
+                        <div class="font-mono ct-kv-val">@_snapshot.HostOsDescription</div>
+                    </div>
+                    <div class="ct-kv-item">
+                        <div class="ct-kv-key">Host / Container Arch</div>
+                        <div class="font-mono ct-kv-val">@_snapshot.HostArchitecture / @_snapshot.Runtime.ContainerArchitecture</div>
+                    </div>
+                    <div class="ct-kv-item">
+                        <div class="ct-kv-key">Container CLI</div>
+                        <div class="font-mono ct-kv-val">@_snapshot.Runtime.ContainerCliExecutable (@(_snapshot.Runtime.IsRootless ? "rootless" : "rootful"))</div>
+                    </div>
+                    <div class="ct-kv-item">
+                        <div class="ct-kv-key">UID Mapping Strategy</div>
+                        <div class="font-mono ct-kv-val">@_snapshot.ActiveUserMappingStrategy</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Card 2: Managed Base & Stack Images -->
+            <section class="ct-panel ct-panel-wide" id="ct-card-images">
+                <div class="ct-panel-header ct-panel-header-wrap">
+                    <div>
+                        <h4 class="ct-panel-title">🧱 Managed Base &amp; Stack Images</h4>
+                        <span class="ct-panel-sub">Self-contained multi-stage images (<code>ncf-agent-base:v7</code>, <code>ncf-agent-{stack}:v7</code>, and workspace-composed <code>ncf-stack-*</code>).</span>
+                    </div>
+                    <button type="button"
+                            id="btn-prune-images"
+                            class="forge-btn forge-btn-outline ct-btn-sm"
+                            @onclick="PruneImagesAsync"
+                            disabled="@_isBusy">
+                        🧹 Prune Unused
+                    </button>
+                </div>
+                <div class="ct-list">
+                    @foreach (var img in _snapshot.Images)
+                    {
+                        var statusBadge = img.Status switch
+                        {
+                            ManagedImageStatus.Ready => "badge-teal",
+                            ManagedImageStatus.Stale => "badge-amber",
+                            _ => "badge-indigo"
+                        };
+                        var statusLabel = img.Status switch
+                        {
+                            ManagedImageStatus.Ready => "Ready",
+                            ManagedImageStatus.Stale => "Stale >30d",
+                            _ => "Not Built"
+                        };
+                        <div class="ct-row" data-image-tag="@img.ImageTag">
+                            <div class="ct-row-main">
+                                <div class="ct-row-title-line">
+                                    <span class="font-mono ct-row-name">@img.ImageTag</span>
+                                    <span class="forge-badge @statusBadge ct-badge-sm">@statusLabel</span>
+                                    <span class="forge-badge badge-indigo ct-badge-sm">@img.Category</span>
+                                    @if (img.DotnetWorkloads.Count > 0)
+                                    {
+                                        <span class="forge-badge badge-teal ct-badge-sm">Workloads: @string.Join(", ", img.DotnetWorkloads)</span>
+                                    }
+                                </div>
+                                <div class="ct-row-meta font-mono">
+                                    @if (img.CreatedAtUtc.HasValue)
+                                    {
+                                        <span>Created: @img.CreatedAtUtc.Value.ToString("yyyy-MM-dd HH:mm") UTC</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(img.SizeDisplay))
+                                    {
+                                        <span>Size: @img.SizeDisplay</span>
+                                    }
+                                    @if (img.Status == ManagedImageStatus.NotBuilt)
+                                    {
+                                        <span>Not present locally (no auto-build on tab load)</span>
+                                    }
+                                </div>
+                            </div>
+                            @if (img.CanBuild)
+                            {
+                                <button type="button"
+                                        class="forge-btn @(img.Status == ManagedImageStatus.NotBuilt ? "forge-btn-primary" : "forge-btn-outline") ct-btn-sm"
+                                        @onclick="() => BuildImageAsync(img.ImageTag)"
+                                        disabled="@_isBusy">
+                                    @(img.Status == ManagedImageStatus.NotBuilt ? "Build" : "Rebuild")
+                                </button>
+                            }
+                        </div>
+                    }
+                </div>
+            </section>
+
+            <!-- Card 3: Named Toolchain & Cache Volumes -->
+            <section class="ct-panel ct-panel-wide" id="ct-card-volumes">
+                <div class="ct-panel-header ct-panel-header-wrap">
+                    <div>
+                        <h4 class="ct-panel-title">💾 Named Toolchain &amp; Cache Volumes</h4>
+                        <span class="ct-panel-sub">Architecture-qualified persistent volumes for Playwright, Android SDK, ACP (<code>agy</code>), and package caches.</span>
+                    </div>
+                    <span class="forge-badge badge-indigo">@_snapshot.Runtime.ContainerArchitecture</span>
+                </div>
+                <div class="ct-list">
+                    @foreach (var vol in _snapshot.Volumes)
+                    {
+                        var volBadge = vol.Status switch
+                        {
+                            VolumeStatus.Present => "badge-teal",
+                            VolumeStatus.Missing => "badge-amber",
+                            _ => "badge-indigo"
+                        };
+                        var volStatusText = vol.Status switch
+                        {
+                            VolumeStatus.Present => "Present",
+                            VolumeStatus.Missing => "Missing",
+                            _ => "Unknown"
+                        };
+                        var isConfirming = string.Equals(_pendingClearVolume, vol.VolumeName, StringComparison.OrdinalIgnoreCase);
+                        <div class="ct-row" data-volume-name="@vol.VolumeName">
+                            <div class="ct-row-main">
+                                <div class="ct-row-title-line">
+                                    <span class="font-mono ct-row-name">@vol.VolumeName</span>
+                                    <span class="forge-badge @volBadge ct-badge-sm">@volStatusText</span>
+                                    <span class="forge-badge badge-indigo ct-badge-sm">@vol.Category</span>
+                                </div>
+                                <div class="ct-row-meta font-mono">
+                                    <span>Mount: @vol.ContainerPath</span>
+                                    @if (!string.IsNullOrWhiteSpace(vol.Detail))
+                                    {
+                                        <span>@vol.Detail</span>
+                                    }
+                                </div>
+                            </div>
+                            <div class="ct-row-actions">
+                                @if (vol.CanReprovision)
+                                {
+                                    <button type="button"
+                                            class="forge-btn forge-btn-outline ct-btn-sm"
+                                            @onclick="ProvisionAgyAsync"
+                                            disabled="@(_isBusy || _snapshot.AirGappedMode)">
+                                        Re-provision
+                                    </button>
+                                }
+                                @if (isConfirming)
+                                {
+                                    <button type="button"
+                                            class="forge-btn forge-btn-danger ct-btn-sm"
+                                            data-confirm-clear="@vol.VolumeName"
+                                            @onclick="() => ConfirmClearVolumeAsync(vol.VolumeName)"
+                                            disabled="@_isBusy">
+                                        Confirm Clear
+                                    </button>
+                                    <button type="button"
+                                            class="forge-btn forge-btn-ghost ct-btn-sm"
+                                            @onclick="() => _pendingClearVolume = null"
+                                            disabled="@_isBusy">
+                                        Cancel
+                                    </button>
+                                }
+                                else if (vol.Status == VolumeStatus.Present)
+                                {
+                                    <button type="button"
+                                            class="forge-btn forge-btn-outline ct-btn-sm"
+                                            data-clear-volume="@vol.VolumeName"
+                                            @onclick="() => _pendingClearVolume = vol.VolumeName"
+                                            disabled="@_isBusy">
+                                        Clear
+                                    </button>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </section>
+
+            <!-- Card 4: Container Companion Tools & Antigravity ACP (agy) -->
+            <section class="ct-panel ct-panel-wide" id="ct-card-tools">
+                <div class="ct-panel-header ct-panel-header-wrap">
+                    <div>
+                        <h4 class="ct-panel-title">🧰 Container Companion Tools &amp; Antigravity ACP (<code>agy</code>)</h4>
+                        <span class="ct-panel-sub">Container-native availability of <code>csnav</code>, <code>mdfetch</code>, <code>codecondenser</code>, <code>ncf</code>, and <code>agy</code>.</span>
+                    </div>
+                    <button type="button"
+                            id="btn-provision-agy"
+                            class="forge-btn forge-btn-primary ct-btn-sm"
+                            @onclick="ProvisionAgyAsync"
+                            disabled="@(_isBusy || _snapshot.AirGappedMode)"
+                            title="@(_snapshot.AirGappedMode ? "Disabled while AirGappedMode is active" : "Provision or update agy inside ncf-acp-tools")">
+                        ⚡ Provision / Update agy
+                    </button>
+                </div>
+
+                @if (_snapshot.AirGappedMode)
+                {
+                    <div class="ct-alert-banner ct-alert-info" id="ct-airgap-guidance">
+                        🔒 Air-Gapped Mode is enabled. Online <code>agy</code> provisioning is disabled; pre-populate the <code>ncf-acp-tools-@_snapshot.Runtime.ContainerArchitecture</code> volume offline before running ACP agents.
+                    </div>
+                }
+
+                <div class="ct-tools-grid">
+                    @foreach (var tool in _snapshot.CompanionTools)
+                    {
+                        var badgeClass = tool.IsAvailable
+                            ? "badge-teal"
+                            : (tool.IsImageMissing ? "badge-indigo" : "badge-amber");
+                        <div class="ct-tool-card" data-tool-command="@tool.Command">
+                            <div class="ct-tool-top">
+                                <strong class="ct-tool-name">@tool.Command</strong>
+                                <span class="forge-badge @badgeClass ct-badge-sm">@tool.StatusLabel</span>
+                            </div>
+                            <div class="ct-tool-pkg">@tool.PackageId</div>
+                            <div class="font-mono ct-tool-detail">@tool.Detail</div>
+                        </div>
+                    }
+                </div>
+            </section>
+        </div>
+    }
+</div>
+
+@code {
+    private SandboxToolchainSnapshot? _snapshot;
+    private bool _isLoading;
+    private bool _isBusy;
+    private string? _pendingClearVolume;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync(clearCache: false);
+    }
+
+    private async Task ReprobeAsync()
+    {
+        await LoadAsync(clearCache: true);
+        if (_snapshot is not null)
+        {
+            ToastService.Show(
+                "Runtime Probing Completed",
+                $"Detected {_snapshot.Runtime.RuntimeFlavor} ({_snapshot.Runtime.ContainerCliExecutable}, {_snapshot.Runtime.ContainerArchitecture}).",
+                ToastLevel.Success);
+        }
+    }
+
+    private async Task LoadAsync(bool clearCache)
+    {
+        _isLoading = true;
+        _isBusy = true;
+        try
+        {
+            _snapshot = await ToolchainService.LoadSnapshotAsync(clearCache);
+        }
+        catch (Exception ex)
+        {
+            ToastService.Show("Runtime Detection Error", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isLoading = false;
+            _isBusy = false;
+        }
+    }
+
+    private async Task BuildImageAsync(string imageTag)
+    {
+        await RunActionAsync($"Build {imageTag}", () => ToolchainService.BuildOrRebuildImageAsync(imageTag));
+    }
+
+    private async Task PruneImagesAsync()
+    {
+        await RunActionAsync("Prune Unused Images", () => ToolchainService.PruneUnusedImagesAsync());
+    }
+
+    private async Task ConfirmClearVolumeAsync(string volumeName)
+    {
+        _pendingClearVolume = null;
+        await RunActionAsync($"Clear {volumeName}", () => ToolchainService.ClearVolumeAsync(volumeName));
+    }
+
+    private async Task ProvisionAgyAsync()
+    {
+        await RunActionAsync("Provision Antigravity ACP", () => ToolchainService.ProvisionAgyAsync());
+    }
+
+    private async Task RunActionAsync(string title, Func<Task<ToolchainActionResult>> action)
+    {
+        _isBusy = true;
+        try
+        {
+            var result = await action();
+            ToastService.Show(title, result.Message, result.Succeeded ? ToastLevel.Success : ToastLevel.Error);
+            await LoadAsync(clearCache: false);
+        }
+        catch (Exception ex)
+        {
+            ToastService.Show(title, ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+}

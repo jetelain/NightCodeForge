@@ -780,4 +780,262 @@ public class EnvironmentDiagnosticShellServiceTests
         Assert.Equal(DoctorCheckStatus.Failed, executionCheck.Status);
         Assert.Contains("130", executionCheck.Summary);
     }
+
+    [Fact]
+    public void EnvironmentDoctorProbe_ValidatesRuntimeSelinuxRootlessAndroidCargoFallbacksAndNamedVolumes()
+    {
+        var table = new SandboxMountTable(
+            "/workspace",
+            [new VirtualMountEntry("workspace", "/workspace", "/repo", "/repo", isReadOnly: false)]);
+        var scope = new SandboxScopeDescriptor(
+            SandboxScopeKind.WorkspaceClone,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            table,
+            workspaceId: 7);
+
+        var ctx = new EnvironmentDoctorContext(
+            RuntimeFlavor: ContainerRuntimeFlavor.PodmanRootless,
+            ContainerArchitecture: "arm64",
+            IsRootless: true,
+            IsSelinuxEnforcing: true,
+            ContainerImage: "ncf-stack-abc123def456:v7",
+            Stacks: ["dotnet", "rust", "jvm"],
+            DotnetWorkloads: ["maui-android"],
+            IncludeAndroidSdk: true,
+            IncludePlaywrightDeps: true,
+            IncludeAcpTools: true,
+            IncludeGeminiConfig: true,
+            IncludeCargoCache: true);
+
+        var script = EnvironmentDoctorProbe.BuildScript(
+            scope,
+            [new EnvironmentMountInfo("/repo", "/workspace", IsReadOnly: false)],
+            ExecutionTier.ContainerSandbox,
+            ctx,
+            isWindowsOverride: false);
+
+        Assert.Contains("RUNTIME_FLAVOR=PodmanRootless", script);
+        Assert.Contains("CONTAINER_ARCH=arm64", script);
+        Assert.Contains("ROOTLESS=1", script);
+        Assert.Contains("SELINUX=1", script);
+        Assert.Contains("WORKSPACE_WRITABLE", script);
+        Assert.Contains("DOTNET_ROLL_FORWARD", script);
+        Assert.Contains("dotnet workload list", script);
+        Assert.Contains("JAVA_HOME", script);
+        Assert.Contains("ANDROID_HOME", script);
+        Assert.Contains("/cache/cargo", script);
+        Assert.Contains("/tmp/ncf-npm-cache", script);
+        Assert.Contains("/tmp/ncf-pnpm-store", script);
+        Assert.Contains("MOUNT|/cache/ms-playwright|RW|", script);
+        Assert.Contains("MOUNT|/opt/android-sdk|RW|", script);
+        Assert.Contains("MOUNT|/opt/ncf-acp/agy|RO|", script);
+        Assert.Contains("MOUNT|/ncf-home/.gemini|RW|", script);
+
+        var output = """
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            RUNTIME_FLAVOR=PodmanRootless
+            CONTAINER_ARCH=arm64
+            ROOTLESS=1
+            SELINUX=1
+            WORKSPACE_WRITABLE=0
+            ===NCF_DOC:TMP_CACHES===
+            DIR|/tmp|RW
+            DIR|/cache/nuget|RW
+            DIR|/cache/npm|RO
+            DIR|/tmp/ncf-npm-cache|RW
+            DIR|/cache/pnpm|MISSING
+            DIR|/tmp/ncf-pnpm-store|RW
+            DIR|/cache/cargo|RW
+            DIR|/cache/ms-playwright|RW
+            ===NCF_DOC:MOUNTS===
+            MOUNT|/workspace|RW|RW
+            MOUNT|/cache/ms-playwright|RW|RW
+            MOUNT|/opt/android-sdk|RW|MISSING
+            MOUNT|/opt/ncf-acp/agy|RO|RO
+            MOUNT|/ncf-home/.gemini|RW|RW
+            ===NCF_DOC:TOOLS===
+            IMAGE=ncf-stack-abc123def456:v7
+            DOTNET_ROLL_FORWARD=LatestMajor
+            TOOL|git|/usr/bin/git
+            TOOL|rg|/usr/bin/rg
+            TOOL|dotnet|/usr/share/dotnet/dotnet
+            TOOL|csnav|/opt/ncf-dotnet-tools/csnav
+            TOOL|mdfetch|/opt/ncf-dotnet-tools/mdfetch
+            TOOL|codecondenser|/opt/ncf-dotnet-tools/codecondenser
+            TOOL|ncf|/opt/ncf-dotnet-tools/ncf
+            ANDROID_CHECK=1
+            JAVA_HOME=/opt/java/openjdk
+            ANDROID_HOME=unset
+            TOOL|sdkmanager|
+            TOOL|adb|/opt/android-sdk/platform-tools/adb
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(output, string.Empty, 0, scope, ExecutionTier.ContainerSandbox);
+
+        var identity = Assert.Single(items, c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Failed, identity.Status);
+        Assert.Contains("SELinux", identity.Summary);
+        Assert.Contains("Rootless", identity.Summary);
+
+        var storage = Assert.Single(items, c => c.Category == "Storage");
+        Assert.Equal(DoctorCheckStatus.Warning, storage.Status);
+        Assert.Contains("/tmp/ncf-npm-cache=RW", storage.Summary);
+        Assert.Contains("/tmp/ncf-pnpm-store=RW", storage.Summary);
+
+        var mounts = Assert.Single(items, c => c.Category == "Mounts");
+        Assert.Equal(DoctorCheckStatus.Failed, mounts.Status);
+        Assert.Contains("/opt/android-sdk", mounts.Summary);
+
+        var tools = Assert.Single(items, c => c.Category == "Toolchains");
+        Assert.Equal(DoctorCheckStatus.Warning, tools.Status);
+        Assert.Contains("ncf-stack-abc123def456:v7", tools.Summary);
+        Assert.Contains("DOTNET_ROLL_FORWARD=LatestMajor", tools.Summary);
+        Assert.Contains("ANDROID_HOME unset", tools.Summary);
+        Assert.Contains("sdkmanager missing", tools.Summary);
+    }
+
+    [Fact]
+    public async Task RunEnvironmentDoctorAsync_WslSingleBinaryAcpWithoutGemini_AndImageFreshnessAndCargoAndWorkloads()
+    {
+        var repo = new InMemoryWorkspaceRepository();
+        var workspace = await repo.CreateAsync(new Workspace
+        {
+            Name = "WslDoctorWs",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            RepositoryPath = "/repos/wsl-doc"
+        });
+
+        var runnerMock = new Mock<IProcessRunner>();
+        var staleTimestamp = DateTimeOffset.UtcNow.AddDays(-45).ToString("O");
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var args = string.Join(' ', spec.ArgumentList ?? []);
+                if (args.Contains("image inspect", StringComparison.Ordinal))
+                {
+                    return new ProcessExecutionResult(0, staleTimestamp, string.Empty);
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var telemetry = CreateTelemetryService();
+        var factory = CreateContainerFactory(runnerMock.Object, telemetry);
+
+        var opts = new ContainerExecutorOptions
+        {
+            ContainerImage = "ncf-agent-dotnet:v7",
+            MountPackageCaches = false,
+            CargoCachePath = null,
+            AdditionalVolumeMounts =
+            [
+                new ContainerVolumeMount("/wsl/agy", ContainerExecutorOptions.HostAgyContainerBinaryPath, isReadOnly: true)
+            ],
+            ResolvedStackImageSpec = new ContainerStackImageSpec(
+                "ncf-agent-dotnet:v7",
+                ["dotnet"],
+                new Dictionary<string, string>(),
+                ["maui-android"],
+                IncludePlaywrightDeps: false,
+                IncludeAndroidSdk: true,
+                Platform: null,
+                TargetArchitecture: "amd64",
+                CustomDockerfilePath: null,
+                IsBaseImage: false,
+                ExtraPathDirectories: [],
+                StackEnvironmentVariables: new Dictionary<string, string>())
+        };
+
+        var executor = new NightCodeForgeContainerExecutor(
+            opts,
+            runnerMock.Object,
+            NullLogger<NightCodeForgeContainerExecutor>.Instance,
+            Mock.Of<IHostUserIdentityResolver>(),
+            telemetry);
+
+        var providerMock = new Mock<IExecutionEnvironmentProvider>();
+        providerMock.Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(executor);
+
+        // Verify EnvironmentDoctorProbe script & parsing directly for WSL single-binary ACP + absent .gemini + stale image + unmounted cargo + missing workload
+        var table = new SandboxMountTable("/workspace", [new VirtualMountEntry("workspace", "/workspace", "/repo", "/repo", isReadOnly: false)]);
+        var scope = new SandboxScopeDescriptor(SandboxScopeKind.WorkspaceClone, ExecutionMode.ContainerSandbox, SandboxSecurityTier.Standard, table, workspaceId: workspace.Id);
+
+        var staleCtx = new EnvironmentDoctorContext(
+            RuntimeFlavor: ContainerRuntimeFlavor.DockerWsl2,
+            ContainerArchitecture: "amd64",
+            IsRootless: false,
+            IsSelinuxEnforcing: false,
+            ContainerImage: "ncf-agent-dotnet:v7",
+            Stacks: ["dotnet"],
+            DotnetWorkloads: ["maui-android"],
+            IncludeAndroidSdk: true,
+            IncludePlaywrightDeps: false,
+            IncludeAcpTools: true,
+            IncludeGeminiConfig: false,
+            IncludeCargoCache: false,
+            ImageCreatedAtUtc: DateTimeOffset.UtcNow.AddDays(-45));
+
+        var freshCtx = staleCtx with { ImageCreatedAtUtc = DateTimeOffset.UtcNow.AddDays(-2) };
+
+        var staleScript = EnvironmentDoctorProbe.BuildScript(scope, [], ExecutionTier.ContainerSandbox, staleCtx, isWindowsOverride: true);
+        Assert.Contains("MOUNT|/opt/ncf-acp/agy|RO|", staleScript);
+        Assert.DoesNotContain("MOUNT|/ncf-home/.gemini|", staleScript);
+        Assert.Contains("CARGO_CACHE_EXPECTED=0", staleScript);
+        Assert.Contains("IMAGE_FRESHNESS=Stale (>30d)", staleScript);
+        Assert.Contains("REQUESTED_WORKLOADS=maui-android", staleScript);
+
+        var freshScript = EnvironmentDoctorProbe.BuildScript(scope, [], ExecutionTier.ContainerSandbox, freshCtx, isWindowsOverride: true);
+        Assert.Contains("IMAGE_FRESHNESS=Fresh", freshScript);
+
+        var doctorOut = """
+            ===NCF_DOC:TMP_CACHES===
+            CARGO_CACHE_EXPECTED=0
+            DIR|/tmp|RW
+            DIR|/cache/nuget|RW
+            DIR|/cache/npm|RW
+            DIR|/cache/pnpm|RW
+            DIR|/cache/cargo|MISSING
+            DIR|/cache/ms-playwright|MISSING
+            ===NCF_DOC:TOOLS===
+            IMAGE=ncf-agent-dotnet:v7
+            IMAGE_FRESHNESS=Stale (>30d)
+            DOTNET_ROLL_FORWARD=LatestMajor
+            TOOL|git|/usr/bin/git
+            TOOL|rg|/usr/bin/rg
+            TOOL|dotnet|/usr/share/dotnet/dotnet
+            TOOL|csnav|/opt/ncf-dotnet-tools/csnav
+            TOOL|mdfetch|/opt/ncf-dotnet-tools/mdfetch
+            TOOL|codecondenser|/opt/ncf-dotnet-tools/codecondenser
+            TOOL|ncf|/opt/ncf-dotnet-tools/ncf
+            ANDROID_CHECK=1
+            REQUESTED_WORKLOADS=maui-android
+            JAVA_HOME=/opt/java/openjdk
+            ANDROID_HOME=/opt/android-sdk
+            WORKLOADS_BEGIN
+            Installed Workload Id      Manifest Version
+            android                    35.0.0
+            WORKLOADS_END
+            TOOL|sdkmanager|/opt/android-sdk/cmdline-tools/latest/bin/sdkmanager
+            TOOL|adb|/opt/android-sdk/platform-tools/adb
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(doctorOut, string.Empty, 0, scope, ExecutionTier.ContainerSandbox);
+        Assert.Equal(DoctorCheckStatus.Passed, Assert.Single(items, c => c.Category == "Storage").Status);
+
+        var tools = Assert.Single(items, c => c.Category == "Toolchains");
+        Assert.Equal(DoctorCheckStatus.Warning, tools.Status);
+        Assert.Contains("Stale (>30d)", tools.Summary);
+        Assert.Contains("workload 'maui-android' missing", tools.Summary);
+
+        // Verify InspectImageCreatedUtcAsync returns the parsed timestamp cleanly
+        var inspectedUtc = await executor.InspectImageCreatedUtcAsync();
+        Assert.NotNull(inspectedUtc);
+        Assert.True((DateTimeOffset.UtcNow - inspectedUtc.Value).TotalDays > 30);
+    }
 }

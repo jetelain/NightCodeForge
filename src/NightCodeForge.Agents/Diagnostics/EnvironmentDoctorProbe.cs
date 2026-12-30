@@ -4,8 +4,66 @@ using System.Text.RegularExpressions;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Infrastructure.Execution;
 
 namespace NightCodeForge.Agents.Diagnostics;
+
+/// <summary>
+/// Runtime and stack context passed into <see cref="EnvironmentDoctorProbe"/> so container diagnostics
+/// validate the active runtime flavor, SELinux/rootless writability, stack tools, workloads, and named volumes.
+/// </summary>
+internal sealed record EnvironmentDoctorContext(
+    ContainerRuntimeFlavor? RuntimeFlavor,
+    string? ContainerArchitecture,
+    bool IsRootless,
+    bool IsSelinuxEnforcing,
+    string? ContainerImage,
+    IReadOnlyList<string> Stacks,
+    IReadOnlyList<string> DotnetWorkloads,
+    bool IncludeAndroidSdk,
+    bool IncludePlaywrightDeps,
+    bool IncludeAcpTools,
+    bool IncludeGeminiConfig = false,
+    bool IncludeCargoCache = false,
+    DateTimeOffset? ImageCreatedAtUtc = null)
+{
+    public const int ImageStaleThresholdDays = 30;
+
+    public static readonly EnvironmentDoctorContext Empty = new(
+        RuntimeFlavor: null,
+        ContainerArchitecture: null,
+        IsRootless: false,
+        IsSelinuxEnforcing: false,
+        ContainerImage: null,
+        Stacks: [],
+        DotnetWorkloads: [],
+        IncludeAndroidSdk: false,
+        IncludePlaywrightDeps: false,
+        IncludeAcpTools: false,
+        IncludeGeminiConfig: false,
+        IncludeCargoCache: false,
+        ImageCreatedAtUtc: null);
+
+    public bool HasAndroidOrMaui =>
+        IncludeAndroidSdk ||
+        DotnetWorkloads.Any(w => w.Contains("android", StringComparison.OrdinalIgnoreCase));
+
+    public bool HasStack(string stack) =>
+        Stacks.Count == 0 ||
+        Stacks.Any(s => string.Equals(s, stack, StringComparison.OrdinalIgnoreCase));
+
+    public string FormatImageFreshness()
+    {
+        if (!ImageCreatedAtUtc.HasValue)
+        {
+            return "Unknown";
+        }
+
+        return (DateTimeOffset.UtcNow - ImageCreatedAtUtc.Value).TotalDays > ImageStaleThresholdDays
+            ? "Stale (>30d)"
+            : "Fresh";
+    }
+}
 
 /// <summary>
 /// Builds and parses the single-round-trip Environment Doctor diagnostic script.
@@ -25,63 +83,110 @@ internal static partial class EnvironmentDoctorProbe
     internal const string MountsSkippedKey = "MOUNTS_SKIPPED";
 
     private static readonly string[] CoreTools = ["git", "rg", "dotnet"];
-    private static readonly string[] CompanionTools = ["csnav", "mdfetch", "codecondenser"];
+    private static readonly string[] CompanionTools = ["csnav", "mdfetch", "codecondenser", "ncf"];
+    private static readonly string[] StackRuntimeTools = ["node", "java", "rustc", "cargo", "go", "uv"];
     private static readonly string[] AllProbedTools = [.. CoreTools, .. CompanionTools];
-    private static readonly string[] StorageProbePaths = ["/tmp", "/cache/nuget", "/cache/npm"];
+
+    private static readonly string[] ContainerStorageProbePaths =
+    [
+        "/tmp",
+        ContainerExecutorOptions.ContainerNuGetCachePath,
+        ContainerExecutorOptions.ContainerNpmCachePath,
+        ContainerExecutorOptions.ContainerPnpmStorePath,
+        ContainerExecutorOptions.ContainerCargoCachePath,
+        ContainerExecutorOptions.ContainerPlaywrightCachePath,
+        ContainerExecutorOptions.FallbackNpmCachePath,
+        ContainerExecutorOptions.FallbackPnpmStorePath
+    ];
 
     public static string BuildScript(
         SandboxScopeDescriptor scope,
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
         ExecutionTier? runtimeTier = null,
+        bool? isWindowsOverride = null) =>
+        BuildScript(scope, expectedMounts, runtimeTier, context: null, isWindowsOverride: isWindowsOverride);
+
+    public static string BuildScript(
+        SandboxScopeDescriptor scope,
+        IReadOnlyList<EnvironmentMountInfo> expectedMounts,
+        ExecutionTier? runtimeTier,
+        EnvironmentDoctorContext? context,
         bool? isWindowsOverride = null)
     {
         ArgumentNullException.ThrowIfNull(scope);
         ArgumentNullException.ThrowIfNull(expectedMounts);
 
         var effectiveTier = runtimeTier ?? MapExecutionTier(scope.ExecutionMode);
+        var effectiveContext = context ?? EnvironmentDoctorContext.Empty;
         var isWindows = isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         if (isWindows && effectiveTier == ExecutionTier.BareHost)
         {
-            return BuildWindowsBareHostScript(scope, expectedMounts, effectiveTier);
+            return BuildWindowsBareHostScript(scope, expectedMounts, effectiveTier, effectiveContext);
         }
 
-        return BuildPosixScript(scope, expectedMounts, effectiveTier, isWindows);
+        return BuildPosixScript(scope, expectedMounts, effectiveTier, effectiveContext, isWindows);
     }
 
     private static string BuildPosixScript(
         SandboxScopeDescriptor scope,
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
         ExecutionTier effectiveTier,
+        EnvironmentDoctorContext context,
         bool isWindows)
     {
         var sb = new StringBuilder();
         sb.AppendLine("set +e");
 
-        // 1. Identity & $HOME
+        // 1. Identity, Runtime Context, $HOME & /workspace writability
         sb.AppendLine($"echo \"{IdentityMarker}\"");
         sb.AppendLine("echo \"UID=$(id -u 2>/dev/null || echo unknown)\"");
         sb.AppendLine("echo \"GID=$(id -g 2>/dev/null || echo unknown)\"");
         sb.AppendLine("echo \"USER=$(id -un 2>/dev/null || echo unknown)\"");
         sb.AppendLine("echo \"HOME=${HOME:-unset}\"");
         sb.AppendLine("[ -n \"$HOME\" ] && [ -w \"$HOME\" ] && echo \"HOME_WRITABLE=1\" || echo \"HOME_WRITABLE=0\"");
+        if (context.RuntimeFlavor.HasValue)
+        {
+            sb.AppendLine($"echo {ShellQuoting.QuotePosix($"RUNTIME_FLAVOR={context.RuntimeFlavor.Value}")}");
+        }
+        if (!string.IsNullOrWhiteSpace(context.ContainerArchitecture))
+        {
+            sb.AppendLine($"echo {ShellQuoting.QuotePosix($"CONTAINER_ARCH={context.ContainerArchitecture}")}");
+        }
+        sb.AppendLine($"echo \"ROOTLESS={(context.IsRootless ? "1" : "0")}\"");
+        sb.AppendLine($"echo \"SELINUX={(context.IsSelinuxEnforcing ? "1" : "0")}\"");
+        if (!string.IsNullOrWhiteSpace(context.ContainerImage))
+        {
+            sb.AppendLine($"echo {ShellQuoting.QuotePosix($"IMAGE={context.ContainerImage}")}");
+        }
 
-        // 2. /tmp & package caches
+        if (effectiveTier == ExecutionTier.ContainerSandbox)
+        {
+            var wsPath = ShellQuoting.QuotePosix(scope.DefaultWorkingDirectory);
+            sb.AppendLine($"[ -w {wsPath} ] && echo \"WORKSPACE_WRITABLE=1\" || echo \"WORKSPACE_WRITABLE=0\"");
+        }
+
+        // 2. /tmp & package caches (including /cache/cargo, /cache/ms-playwright, and npm/pnpm /tmp fallbacks)
         sb.AppendLine($"echo \"{TmpCachesMarker}\"");
+        if (effectiveTier == ExecutionTier.ContainerSandbox)
+        {
+            sb.AppendLine($"echo \"CARGO_CACHE_EXPECTED={(context.IncludeCargoCache ? "1" : "0")}\"");
+        }
         var storagePathsToProbe = effectiveTier == ExecutionTier.ContainerSandbox
-            ? StorageProbePaths
-            : [StorageProbePaths[0]];
-        sb.AppendLine($"for d in {string.Join(' ', storagePathsToProbe)}; do");
+            ? ContainerStorageProbePaths
+            : [ContainerStorageProbePaths[0]];
+        var quotedStoragePaths = string.Join(' ', storagePathsToProbe.Select(ShellQuoting.QuotePosix));
+        sb.AppendLine($"for d in {quotedStoragePaths}; do");
         sb.AppendLine("  if [ ! -e \"$d\" ]; then echo \"DIR|$d|MISSING\";");
         sb.AppendLine("  elif [ -w \"$d\" ]; then echo \"DIR|$d|RW\";");
         sb.AppendLine("  else echo \"DIR|$d|RO\"; fi");
         sb.AppendLine("done");
 
-        // 3. Virtual mount integrity
+        // 3. Virtual mount & named volume integrity
         sb.AppendLine($"echo \"{MountsMarker}\"");
         if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier, isWindows);
+            var mountsToCheck = SelectMountsToProbe(scope, expectedMounts, effectiveTier, context, isWindows);
             foreach (var mount in mountsToCheck)
             {
                 var expectedMode = mount.IsReadOnly ? "RO" : "RW";
@@ -119,12 +224,62 @@ internal static partial class EnvironmentDoctorProbe
             sb.AppendLine("fi");
         }
 
-        // 5. SDKs & companion tools
+        // 5. Stack image, primary SDKs, companion tools & Android/MAUI probes
         sb.AppendLine($"echo \"{ToolsMarker}\"");
-        sb.AppendLine($"for cmd in {string.Join(' ', AllProbedTools)}; do");
+        if (!string.IsNullOrWhiteSpace(context.ContainerImage))
+        {
+            sb.AppendLine($"echo {ShellQuoting.QuotePosix($"IMAGE={context.ContainerImage}")}");
+            sb.AppendLine($"echo {ShellQuoting.QuotePosix($"IMAGE_FRESHNESS={context.FormatImageFreshness()}")}");
+            if (context.ImageCreatedAtUtc.HasValue)
+            {
+                sb.AppendLine($"echo {ShellQuoting.QuotePosix($"IMAGE_CREATED={context.ImageCreatedAtUtc.Value:O}")}");
+            }
+        }
+        sb.AppendLine("echo \"DOTNET_ROLL_FORWARD=${DOTNET_ROLL_FORWARD:-unset}\"");
+        sb.AppendLine("echo \"CARGO_HOME=${CARGO_HOME:-unset}\"");
+
+        var toolsToCheck = BuildToolsListForContext(context);
+        var quotedTools = string.Join(' ', toolsToCheck.Select(ShellQuoting.QuotePosix));
+        sb.AppendLine($"for cmd in {quotedTools}; do");
         sb.AppendLine("  loc=$(command -v \"$cmd\" 2>/dev/null || true)");
         sb.AppendLine("  echo \"TOOL|$cmd|$loc\"");
         sb.AppendLine("done");
+
+        if (context.Stacks.Count == 0 || context.HasStack(CodeStack.DotNet))
+        {
+            sb.AppendLine("if command -v dotnet >/dev/null 2>&1; then");
+            sb.AppendLine("  echo \"DOTNET_INFO_BEGIN\"");
+            sb.AppendLine("  dotnet --info 2>&1");
+            sb.AppendLine("  echo \"DOTNET_INFO_END\"");
+            sb.AppendLine("fi");
+        }
+
+        sb.AppendLine("if command -v node >/dev/null 2>&1; then echo \"VER|node|$(node -v 2>&1)\"; fi");
+        sb.AppendLine("if command -v java >/dev/null 2>&1; then echo \"VER|java|$(java -version 2>&1 | tr '\\n' ' ')\"; fi");
+        sb.AppendLine("if command -v rustc >/dev/null 2>&1; then echo \"VER|rustc|$(rustc --version 2>&1)\"; fi");
+        sb.AppendLine("if command -v cargo >/dev/null 2>&1; then echo \"VER|cargo|$(cargo --version 2>&1)\"; fi");
+        sb.AppendLine("if command -v go >/dev/null 2>&1; then echo \"VER|go|$(go version 2>&1)\"; fi");
+        sb.AppendLine("if command -v uv >/dev/null 2>&1; then echo \"VER|uv|$(uv --version 2>&1)\"; fi");
+
+        if (context.HasAndroidOrMaui)
+        {
+            sb.AppendLine("echo \"ANDROID_CHECK=1\"");
+            if (context.DotnetWorkloads.Count > 0)
+            {
+                sb.AppendLine($"echo {ShellQuoting.QuotePosix($"REQUESTED_WORKLOADS={string.Join(',', context.DotnetWorkloads)}")}");
+            }
+            sb.AppendLine("echo \"JAVA_HOME=${JAVA_HOME:-unset}\"");
+            sb.AppendLine("echo \"ANDROID_HOME=${ANDROID_HOME:-unset}\"");
+            sb.AppendLine("if command -v dotnet >/dev/null 2>&1; then");
+            sb.AppendLine("  echo \"WORKLOADS_BEGIN\"");
+            sb.AppendLine("  dotnet workload list 2>&1");
+            sb.AppendLine("  echo \"WORKLOADS_END\"");
+            sb.AppendLine("fi");
+            sb.AppendLine("for acmd in sdkmanager adb; do");
+            sb.AppendLine("  aloc=$(command -v \"$acmd\" 2>/dev/null || true)");
+            sb.AppendLine("  echo \"TOOL|$acmd|$aloc\"");
+            sb.AppendLine("done");
+        }
 
         // 6. libicu & globalization readiness
         sb.AppendLine($"echo \"{IcuMarker}\"");
@@ -143,7 +298,8 @@ internal static partial class EnvironmentDoctorProbe
     private static string BuildWindowsBareHostScript(
         SandboxScopeDescriptor scope,
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
-        ExecutionTier effectiveTier)
+        ExecutionTier effectiveTier,
+        EnvironmentDoctorContext context)
     {
         static string QuotePs(string value) => $"'{value.Replace("'", "''", StringComparison.Ordinal)}'";
 
@@ -162,7 +318,7 @@ internal static partial class EnvironmentDoctorProbe
 
         if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier, isWindows: true))
+            foreach (var mount in SelectMountsToProbe(scope, expectedMounts, effectiveTier, context, isWindows: true))
             {
                 var probePath = !string.IsNullOrWhiteSpace(mount.HostPath) ? mount.HostPath : mount.ContainerPath;
                 if (string.IsNullOrWhiteSpace(probePath))
@@ -197,6 +353,7 @@ internal static partial class EnvironmentDoctorProbe
         }
 
         statements.Add($"Write-Output {QuotePs(ToolsMarker)}");
+        statements.Add("Write-Output ('DOTNET_ROLL_FORWARD=' + $(if ($env:DOTNET_ROLL_FORWARD) { $env:DOTNET_ROLL_FORWARD } else { 'unset' }))");
         var toolsArray = string.Join(',', AllProbedTools.Select(QuotePs));
         statements.Add(
             $"foreach ($c in @({toolsArray})) {{ $cmd=Get-Command $c -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source; Write-Output ('TOOL|' + $c + '|' + $cmd) }}");
@@ -211,6 +368,36 @@ internal static partial class EnvironmentDoctorProbe
 
         var scriptBody = string.Join("; ", statements);
         return $"powershell.exe -NoProfile -NonInteractive -Command \"{scriptBody}\"";
+    }
+
+    private static List<string> BuildToolsListForContext(EnvironmentDoctorContext context)
+    {
+        var list = new List<string>(AllProbedTools);
+        foreach (var runtimeTool in StackRuntimeTools)
+        {
+            if (context.Stacks.Count == 0)
+            {
+                list.Add(runtimeTool);
+                continue;
+            }
+
+            var include = runtimeTool switch
+            {
+                "node" => context.HasStack(CodeStack.Node),
+                "java" => context.HasStack(CodeStack.Jvm) || context.HasAndroidOrMaui,
+                "rustc" or "cargo" => context.HasStack(CodeStack.Rust),
+                "go" => context.HasStack(CodeStack.Go),
+                "uv" => context.HasStack(CodeStack.Python),
+                _ => false
+            };
+
+            if (include && !list.Contains(runtimeTool, StringComparer.OrdinalIgnoreCase))
+            {
+                list.Add(runtimeTool);
+            }
+        }
+
+        return list;
     }
 
     private static ExecutionTier MapExecutionTier(ExecutionMode mode) => mode switch
@@ -249,7 +436,7 @@ internal static partial class EnvironmentDoctorProbe
 
         if (sections.TryGetValue(IdentityMarker, out var identityLines))
         {
-            results.Add(ParseIdentity(identityLines));
+            results.Add(ParseIdentity(identityLines, scope.SecurityTier));
         }
 
         if (sections.TryGetValue(TmpCachesMarker, out var storageLines))
@@ -294,6 +481,7 @@ internal static partial class EnvironmentDoctorProbe
         SandboxScopeDescriptor scope,
         IReadOnlyList<EnvironmentMountInfo> expectedMounts,
         ExecutionTier effectiveTier,
+        EnvironmentDoctorContext context,
         bool isWindows)
     {
         if (effectiveTier != ExecutionTier.ContainerSandbox)
@@ -303,22 +491,17 @@ internal static partial class EnvironmentDoctorProbe
 
         var useWsl = isWindows && scope.ExecutionMode != ExecutionMode.BareHost;
 
-        var virtualMounts = expectedMounts
+        var selected = expectedMounts
             .Where(m => m.ContainerPath.StartsWith(SandboxMountTable.WorkspaceVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
                         m.ContainerPath.StartsWith(SandboxMountTable.NightwatchVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
                         m.ContainerPath.StartsWith("/clone", StringComparison.OrdinalIgnoreCase))
             .DistinctBy(m => m.ContainerPath, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        if (virtualMounts.Count > 0)
-        {
-            return virtualMounts;
-        }
-
-        if (scope.MountTable.Entries.Count > 0)
+        if (selected.Count == 0 && scope.MountTable.Entries.Count > 0)
         {
             var isRestricted = scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
-            return scope.MountTable.Entries
+            selected = scope.MountTable.Entries
                 .Select(e => new EnvironmentMountInfo(
                     useWsl && !string.IsNullOrWhiteSpace(e.WslTargetDirectoryPath) ? e.WslTargetDirectoryPath : e.HostDirectoryPath,
                     e.VirtualMountPath,
@@ -326,10 +509,42 @@ internal static partial class EnvironmentDoctorProbe
                 .DistinctBy(m => m.ContainerPath, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
+        else if (selected.Count == 0)
+        {
+            selected = expectedMounts
+                .DistinctBy(m => m.ContainerPath, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
 
-        return expectedMounts
-            .DistinctBy(m => m.ContainerPath, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        void EnsureNamedVolumeProbe(string containerPath, bool isReadOnly)
+        {
+            if (selected.All(m => !string.Equals(m.ContainerPath, containerPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                selected.Add(new EnvironmentMountInfo(containerPath, containerPath, isReadOnly));
+            }
+        }
+
+        if (context.IncludePlaywrightDeps)
+        {
+            EnsureNamedVolumeProbe(ContainerExecutorOptions.ContainerPlaywrightCachePath, isReadOnly: false);
+        }
+
+        if (context.HasAndroidOrMaui)
+        {
+            EnsureNamedVolumeProbe(ContainerExecutorOptions.ContainerAndroidSdkPath, isReadOnly: false);
+        }
+
+        if (context.IncludeAcpTools)
+        {
+            EnsureNamedVolumeProbe(ContainerExecutorOptions.HostAgyContainerBinaryPath, isReadOnly: true);
+        }
+
+        if (context.IncludeGeminiConfig)
+        {
+            EnsureNamedVolumeProbe(ContainerExecutorOptions.ContainerGeminiConfigPath, isReadOnly: false);
+        }
+
+        return selected;
     }
 
     private static Dictionary<string, List<string>> SplitSections(string output)
@@ -359,7 +574,7 @@ internal static partial class EnvironmentDoctorProbe
         return sections;
     }
 
-    private static EnvironmentDoctorCheckItem ParseIdentity(List<string> lines)
+    private static EnvironmentDoctorCheckItem ParseIdentity(List<string> lines, SandboxSecurityTier securityTier)
     {
         var kv = ParseKeyValues(lines);
         var uid = kv.GetValueOrDefault("UID", "unknown");
@@ -367,15 +582,59 @@ internal static partial class EnvironmentDoctorProbe
         var user = kv.GetValueOrDefault("USER", "unknown");
         var home = kv.GetValueOrDefault("HOME", "unset");
         var homeWritable = kv.GetValueOrDefault("HOME_WRITABLE", "0") == "1";
+        var runtimeFlavor = kv.GetValueOrDefault("RUNTIME_FLAVOR", string.Empty);
+        var arch = kv.GetValueOrDefault("CONTAINER_ARCH", string.Empty);
+        var isRootless = kv.GetValueOrDefault("ROOTLESS", "0") == "1";
+        var isSelinux = kv.GetValueOrDefault("SELINUX", "0") == "1";
+        var hasWorkspaceWritable = kv.TryGetValue("WORKSPACE_WRITABLE", out var wsRaw);
+        var workspaceWritable = wsRaw == "1";
 
-        var status = homeWritable ? DoctorCheckStatus.Passed : DoctorCheckStatus.Failed;
-        var summary = homeWritable
-            ? $"uid={uid} gid={gid} ({user}), HOME={home} (writable)"
-            : $"uid={uid} gid={gid} ({user}), HOME={home} is not writable";
+        var hints = new List<string>();
+        var workspaceDenied = hasWorkspaceWritable && !workspaceWritable && securityTier != SandboxSecurityTier.RestrictedReadOnly;
+        if (workspaceDenied)
+        {
+            if (isSelinux)
+            {
+                hints.Add("SELinux enforcing detected: ensure --security-opt label=disable or :z/:Z relabeling is active.");
+            }
+            if (isRootless)
+            {
+                hints.Add("Rootless runtime detected: verify UID/GID mapping or --userns=keep-id for Podman.");
+            }
+            if (hints.Count == 0)
+            {
+                hints.Add("Verify host directory ownership matches container uid:gid.");
+            }
+        }
+
+        var status = (!homeWritable || workspaceDenied) ? DoctorCheckStatus.Failed : DoctorCheckStatus.Passed;
+        var contextParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(runtimeFlavor)) contextParts.Add(runtimeFlavor);
+        if (!string.IsNullOrWhiteSpace(arch)) contextParts.Add(arch);
+        if (isRootless) contextParts.Add("rootless");
+        if (isSelinux) contextParts.Add("SELinux");
+        var contextSuffix = contextParts.Count > 0 ? $" [{string.Join(", ", contextParts)}]" : string.Empty;
+
+        string summary;
+        if (!homeWritable)
+        {
+            summary = $"uid={uid} gid={gid} ({user}), HOME={home} is not writable{contextSuffix}";
+        }
+        else if (workspaceDenied)
+        {
+            summary = $"uid={uid} gid={gid} ({user}), /workspace is not writable{contextSuffix}. {string.Join(' ', hints)}";
+        }
+        else
+        {
+            var wsNote = hasWorkspaceWritable
+                ? (workspaceWritable ? ", /workspace writable" : ", /workspace read-only")
+                : string.Empty;
+            summary = $"uid={uid} gid={gid} ({user}), HOME={home} (writable){wsNote}{contextSuffix}";
+        }
 
         return new EnvironmentDoctorCheckItem(
             "Identity",
-            "User & HOME",
+            "User, Runtime & HOME",
             status,
             summary,
             string.Join('\n', lines));
@@ -418,14 +677,47 @@ internal static partial class EnvironmentDoctorProbe
 
         if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
-            foreach (var cachePath in StorageProbePaths.Skip(1))
+            var kv = ParseKeyValues(lines);
+            var cargoCacheExpected = !kv.TryGetValue("CARGO_CACHE_EXPECTED", out var cargoFlag) || cargoFlag != "0";
+
+            void CheckCache(string path, string? fallbackPath = null, bool optionalWhenUnmounted = false)
             {
-                var state = entries.GetValueOrDefault(cachePath, "MISSING");
-                if (state != "RW")
+                if (!entries.TryGetValue(path, out var state))
                 {
-                    warnings.Add($"{cachePath}={state}");
+                    if (!optionalWhenUnmounted &&
+                        path is ContainerExecutorOptions.ContainerNuGetCachePath or ContainerExecutorOptions.ContainerNpmCachePath)
+                    {
+                        warnings.Add($"{path}=MISSING");
+                    }
+                    return;
                 }
+
+                if (state == "RW")
+                {
+                    return;
+                }
+
+                if (optionalWhenUnmounted && state == "MISSING")
+                {
+                    return;
+                }
+
+                if (!string.IsNullOrWhiteSpace(fallbackPath) &&
+                    entries.TryGetValue(fallbackPath, out var fbState) &&
+                    fbState == "RW")
+                {
+                    warnings.Add($"{path}={state} (fallback {fallbackPath}=RW ready)");
+                    return;
+                }
+
+                warnings.Add($"{path}={state}");
             }
+
+            CheckCache(ContainerExecutorOptions.ContainerNuGetCachePath);
+            CheckCache(ContainerExecutorOptions.ContainerNpmCachePath, ContainerExecutorOptions.FallbackNpmCachePath);
+            CheckCache(ContainerExecutorOptions.ContainerPnpmStorePath, ContainerExecutorOptions.FallbackPnpmStorePath);
+            CheckCache(ContainerExecutorOptions.ContainerCargoCachePath, optionalWhenUnmounted: !cargoCacheExpected);
+            CheckCache(ContainerExecutorOptions.ContainerPlaywrightCachePath, optionalWhenUnmounted: true);
         }
 
         var status = failures.Count > 0
@@ -435,7 +727,7 @@ internal static partial class EnvironmentDoctorProbe
         var summary = status switch
         {
             DoctorCheckStatus.Passed => effectiveTier == ExecutionTier.ContainerSandbox
-                ? "/tmp and package caches (/cache/nuget, /cache/npm) are writable."
+                ? "/tmp and package caches (/cache/nuget, /cache/npm, /cache/pnpm, /cache/cargo, /cache/ms-playwright) are writable."
                 : "Temporary storage is writable.",
             DoctorCheckStatus.Warning => $"Storage warnings: {string.Join(", ", warnings)}.",
             _ => $"Storage failures: {string.Join(", ", failures.Concat(warnings))}."
@@ -548,6 +840,7 @@ internal static partial class EnvironmentDoctorProbe
 
     private static EnvironmentDoctorCheckItem ParseTools(List<string> lines)
     {
+        var kv = ParseKeyValues(lines);
         var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var line in lines)
         {
@@ -559,18 +852,88 @@ internal static partial class EnvironmentDoctorProbe
         }
 
         var missingCore = CoreTools.Where(t => string.IsNullOrWhiteSpace(found.GetValueOrDefault(t))).ToList();
-        var missingCompanion = CompanionTools.Where(t => string.IsNullOrWhiteSpace(found.GetValueOrDefault(t))).ToList();
+        var missingCompanion = CompanionTools
+            .Where(t => found.ContainsKey(t) && string.IsNullOrWhiteSpace(found[t]))
+            .ToList();
 
+        var androidCheckRequested = kv.GetValueOrDefault("ANDROID_CHECK") == "1";
+        var androidWarnings = new List<string>();
+        if (androidCheckRequested)
+        {
+            if (string.IsNullOrWhiteSpace(kv.GetValueOrDefault("JAVA_HOME")) || kv.GetValueOrDefault("JAVA_HOME") == "unset")
+            {
+                androidWarnings.Add("JAVA_HOME unset");
+            }
+            if (string.IsNullOrWhiteSpace(kv.GetValueOrDefault("ANDROID_HOME")) || kv.GetValueOrDefault("ANDROID_HOME") == "unset")
+            {
+                androidWarnings.Add("ANDROID_HOME unset");
+            }
+            foreach (var acmd in new[] { "sdkmanager", "adb" })
+            {
+                if (found.ContainsKey(acmd) && string.IsNullOrWhiteSpace(found[acmd]))
+                {
+                    androidWarnings.Add($"{acmd} missing");
+                }
+            }
+
+            if (kv.TryGetValue("REQUESTED_WORKLOADS", out var reqWorkloadsRaw) &&
+                !string.IsNullOrWhiteSpace(reqWorkloadsRaw))
+            {
+                var beginIdx = lines.FindIndex(l => string.Equals(l.Trim(), "WORKLOADS_BEGIN", StringComparison.Ordinal));
+                var endIdx = lines.FindIndex(l => string.Equals(l.Trim(), "WORKLOADS_END", StringComparison.Ordinal));
+                var workloadsText = beginIdx >= 0 && endIdx > beginIdx
+                    ? string.Join('\n', lines.Skip(beginIdx + 1).Take(endIdx - beginIdx - 1))
+                    : string.Empty;
+
+                foreach (var workload in reqWorkloadsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!workloadsText.Contains(workload, StringComparison.OrdinalIgnoreCase))
+                    {
+                        androidWarnings.Add($"workload '{workload}' missing");
+                    }
+                }
+            }
+        }
+
+        var image = kv.GetValueOrDefault("IMAGE");
+        var imageFreshness = kv.GetValueOrDefault("IMAGE_FRESHNESS");
+        var isImageStale = string.Equals(imageFreshness, "Stale (>30d)", StringComparison.OrdinalIgnoreCase);
+        var rollForward = kv.GetValueOrDefault("DOTNET_ROLL_FORWARD");
+        var metaParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(image))
+        {
+            metaParts.Add(!string.IsNullOrWhiteSpace(imageFreshness)
+                ? $"image={image} [{imageFreshness}]"
+                : $"image={image}");
+        }
+        if (!string.IsNullOrWhiteSpace(rollForward) && rollForward != "unset") metaParts.Add($"DOTNET_ROLL_FORWARD={rollForward}");
+        var metaSuffix = metaParts.Count > 0 ? $" ({string.Join(", ", metaParts)})" : string.Empty;
+
+        var hasWarnings = missingCompanion.Count > 0 || androidWarnings.Count > 0 || isImageStale;
         var status = missingCore.Count > 0
             ? DoctorCheckStatus.Failed
-            : (missingCompanion.Count > 0 ? DoctorCheckStatus.Warning : DoctorCheckStatus.Passed);
+            : (hasWarnings ? DoctorCheckStatus.Warning : DoctorCheckStatus.Passed);
+
+        var warningDetails = new List<string>();
+        if (isImageStale)
+        {
+            warningDetails.Add("container image is stale (>30d)");
+        }
+        if (missingCompanion.Count > 0)
+        {
+            warningDetails.Add($"missing companion tool(s): {string.Join(", ", missingCompanion)}");
+        }
+        if (androidWarnings.Count > 0)
+        {
+            warningDetails.Add($"Android/MAUI: {string.Join(", ", androidWarnings)}");
+        }
 
         var summary = status switch
         {
-            DoctorCheckStatus.Passed => "All core SDKs and companion tools are available on PATH.",
-            DoctorCheckStatus.Warning => $"Core tools available; missing companion tool(s): {string.Join(", ", missingCompanion)}.",
-            _ => $"Missing core tool(s): {string.Join(", ", missingCore)}." +
-                 (missingCompanion.Count > 0 ? $" Missing companion tool(s): {string.Join(", ", missingCompanion)}." : string.Empty)
+            DoctorCheckStatus.Passed => $"All core SDKs and companion tools are available on PATH{metaSuffix}.",
+            DoctorCheckStatus.Warning => $"Core tools available{metaSuffix}; {string.Join("; ", warningDetails)}.",
+            _ => $"Missing core tool(s): {string.Join(", ", missingCore)}{metaSuffix}." +
+                 (warningDetails.Count > 0 ? $" {string.Join("; ", warningDetails)}." : string.Empty)
         };
 
         return new EnvironmentDoctorCheckItem(

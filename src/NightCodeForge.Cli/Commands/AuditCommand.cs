@@ -716,7 +716,7 @@ public class AuditCommand
 
         if (missingTools.Count > 0)
         {
-            details.Add($"Companion tools missing on host: {string.Join(", ", missingTools)} (auto-installed in container mode or via Host SDK Inspector).");
+            details.Add($"Companion tools missing on host: {string.Join(", ", missingTools)} (auto-installed in container mode or via Sandbox Toolchains).");
         }
         else
         {

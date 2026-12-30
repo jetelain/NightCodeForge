@@ -6,6 +6,7 @@ using NightCodeForge.Agents.Skills;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Web.Components.Workspaces;
 using NightCodeForge.Web.Services;
 using Xunit;
@@ -133,5 +134,57 @@ public class WorkspaceSettingsTabSkillsTests : BunitContext, IDisposable
 
         Assert.NotNull(ws.DisabledGlobalSkillsJson);
         Assert.DoesNotContain("csharp-nav", ws.DisabledGlobalSkillsJson);
+    }
+
+    [Fact]
+    public async Task WorkspaceSettingsTab_OnNonWindows_HidesWslDirect_ShowsV7Preview_AndPersistsCapabilitiesWhenModified()
+    {
+        File.WriteAllText(Path.Combine(_tempWorkspaceDir, "MyApp.csproj"), "<Project />");
+        var ws = new Workspace
+        {
+            Id = 4,
+            Name = "LinuxContainerRepo",
+            RepositoryPath = _tempWorkspaceDir,
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            ContainerImage = null
+        };
+        await _workspaceRepo.CreateAsync(ws);
+        _workspaceState.SetActiveWorkspace(ws);
+
+        var cut = Render<WorkspaceSettingsTab>(ps => ps.Add(p => p.IsWindowsOverride, false));
+
+        var modeOptions = cut.FindAll("#ws-execution-mode-select option").Select(o => o.GetAttribute("value")).ToList();
+        Assert.DoesNotContain("WslDirect", modeOptions);
+        Assert.Contains("ncf-agent-dotnet:v7", cut.Find("#ws-stack-image-preview").TextContent);
+
+        cut.Find("#ws-cap-playwright").Change(true);
+        cut.Find("#ws-cap-workloads").Input("maui-android");
+        await cut.Find(".ws-settings-save-btn").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        var persisted = WorkspaceContainerConfigStore.Read(_tempWorkspaceDir);
+        Assert.NotNull(persisted);
+        Assert.True(persisted.IncludePlaywrightDeps);
+        Assert.Equal(["maui-android"], persisted.DotnetWorkloads);
+    }
+
+    [Fact]
+    public void WorkspaceSettingsTab_MalformedConfigJson_DisplaysExplicitWarning()
+    {
+        var cfgDir = Path.Combine(_tempWorkspaceDir, ".nightcodeforge");
+        Directory.CreateDirectory(cfgDir);
+        File.WriteAllText(Path.Combine(cfgDir, "config.json"), "{ broken");
+
+        var ws = new Workspace
+        {
+            Id = 5,
+            Name = "BrokenConfigRepo",
+            RepositoryPath = _tempWorkspaceDir,
+            ExecutionMode = ExecutionMode.ContainerSandbox
+        };
+        _workspaceState.SetActiveWorkspace(ws);
+
+        var cut = Render<WorkspaceSettingsTab>(ps => ps.Add(p => p.IsWindowsOverride, false));
+
+        Assert.Contains("Malformed JSON", cut.Find("#ws-container-config-error").TextContent);
     }
 }

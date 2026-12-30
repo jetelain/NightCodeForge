@@ -1408,6 +1408,62 @@ public sealed class EnvironmentProvisionerTests : IDisposable
             e.Message.Contains("wsl --set-version Ubuntu 2", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void BuildLinuxToolchainScript_NativeLinuxSupportsMultiDistroAndImmutableWithoutForcingDotNet()
+    {
+        var script = EnvironmentProvisioner.BuildLinuxToolchainScript(
+            isWsl: false,
+            skipDocker: false,
+            defaultWslUserName: "ncf",
+            installDotNet: false);
+
+        Assert.Contains("apt-get", script, StringComparison.Ordinal);
+        Assert.Contains("dnf", script, StringComparison.Ordinal);
+        Assert.Contains("pacman", script, StringComparison.Ordinal);
+        Assert.Contains("zypper", script, StringComparison.Ordinal);
+        Assert.Contains("apk", script, StringComparison.Ordinal);
+        Assert.Contains("nixos|silverblue|bazzite", script, StringComparison.Ordinal);
+        Assert.Contains("systemctl --user enable --now podman.socket", script, StringComparison.Ordinal);
+        Assert.Contains("Skipping host .NET 10 SDK", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("docker-sdk-10.0", script, StringComparison.Ordinal);
+        Assert.Contains("set -euo pipefail", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ProbeAsync_Linux_AcceptsRootlessPodmanWhenDockerIsAbsent()
+    {
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, _workspace.RootPath);
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                if (req.FileName == InstallerConstants.DockerExecutable)
+                {
+                    return new ProcessExecutionResult(127, string.Empty, "docker: not found");
+                }
+                if (req.FileName == InstallerConstants.PodmanExecutable)
+                {
+                    return new ProcessExecutionResult(0, "host: rootless: true", string.Empty);
+                }
+                if (req.FileName == InstallerConstants.GitExecutable)
+                {
+                    return new ProcessExecutionResult(0, "git version 2.47.0", string.Empty);
+                }
+                if (req.FileName == InstallerConstants.RipgrepExecutable)
+                {
+                    return new ProcessExecutionResult(0, "ripgrep 14.1.0", string.Empty);
+                }
+                return new ProcessExecutionResult(1, string.Empty, "not found");
+            });
+
+        var sut = new EnvironmentProvisioner(platform.Object, runner.Object);
+        var probe = await sut.ProbeAsync(InstallerConstants.DefaultWslDistro);
+
+        Assert.True(probe.HostDockerAvailable);
+        Assert.False(probe.HostDotNet10Installed);
+        Assert.Contains(probe.DiagnosticNotes, n => n.Contains("optional for ContainerSandbox", StringComparison.Ordinal));
+    }
+
     private sealed class SynchronousProgress<T>(Action<T> handler) : IProgress<T>
     {
         public void Report(T value) => handler(value);

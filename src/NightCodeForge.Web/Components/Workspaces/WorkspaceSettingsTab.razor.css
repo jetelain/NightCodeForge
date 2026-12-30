@@ -480,3 +480,73 @@
     font-size: 0.95rem;
     font-weight: 600;
 }
+
+.ws-image-preview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin-top: 0.45rem;
+    padding: 0.4rem 0.65rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: 0.78rem;
+}
+
+.ws-image-preview-summary {
+    color: var(--text-secondary);
+}
+
+.ws-capabilities-panel {
+    margin-top: 1.5rem;
+    padding: 1rem 1.25rem;
+    background: var(--surface-tint-subtle);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.ws-capabilities-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+}
+
+.ws-capabilities-title {
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+
+.ws-capabilities-sub {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.ws-capabilities-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.85rem 1.25rem;
+    align-items: center;
+}
+
+.ws-cap-check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.ws-config-error {
+    margin-bottom: 0.75rem;
+    padding: 0.6rem 0.85rem;
+    background: var(--tint-amber-xs);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-sm);
+    color: var(--text-amber);
+    font-size: 0.82rem;
+}

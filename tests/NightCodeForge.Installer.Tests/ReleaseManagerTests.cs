@@ -1213,4 +1213,116 @@ public sealed class ReleaseManagerTests : IDisposable
         Assert.Contains("--prerelease", ex.Message, StringComparison.Ordinal);
         Assert.Contains("verify repository access", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task LoadOciImageArchivesAsync_DiscoversMatchingArchAndLoadsViaPodmanWhenDockerAbsent()
+    {
+        var bundleDir = _workspace.CreateSubdirectory("oci-bundle");
+        File.WriteAllText(Path.Combine(bundleDir, "ncf-agent-base-v7-amd64.tar"), "tar-base");
+        File.WriteAllText(Path.Combine(bundleDir, "ncf-agent-dotnet-v7-x86_64.tar"), "tar-dotnet");
+        File.WriteAllText(Path.Combine(bundleDir, "ncf-agent-base-v7-arm64.tar"), "tar-arm64");
+
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, _workspace.RootPath);
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+        var sut = CreateSut(httpClient, platform.Object, out var runnerMock, out _, out _);
+
+        var loadedArgs = new List<string>();
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                if (req.FileName == InstallerConstants.DockerExecutable)
+                {
+                    return new ProcessExecutionResult(127, string.Empty, "not found");
+                }
+                if (req.FileName == InstallerConstants.PodmanExecutable && req.Arguments.FirstOrDefault() == "--version")
+                {
+                    return new ProcessExecutionResult(0, "podman version 5.0", string.Empty);
+                }
+                if (req.FileName == InstallerConstants.PodmanExecutable && req.Arguments.FirstOrDefault() == "load")
+                {
+                    loadedArgs.Add(string.Join(' ', req.Arguments));
+                    return new ProcessExecutionResult(0, "Loaded image", string.Empty);
+                }
+                return new ProcessExecutionResult(1, string.Empty, "unexpected");
+            });
+
+        var loaded = await sut.LoadOciImageArchivesAsync(bundleDir);
+
+        Assert.Equal(2, loaded.Count);
+        Assert.Contains("ncf-agent-base-v7-amd64.tar", loaded);
+        Assert.Contains("ncf-agent-dotnet-v7-x86_64.tar", loaded);
+        Assert.DoesNotContain("ncf-agent-base-v7-arm64.tar", loaded);
+        Assert.Equal(2, loadedArgs.Count);
+    }
+
+    [Fact]
+    public async Task DeployNightCodeForgeAsync_LocalBundle_AutomaticallyLoadsOciImageArchivesViaWslAndSucceedsWhenNoneExist()
+    {
+        // Case 1: Local bundle with .tar archive on Windows with WSL2 distribution
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        var bundleDir = _workspace.CreateSubdirectory("bundle-with-oci");
+        var targetDir = _workspace.CreateSubdirectory("install-with-oci");
+        var archivePath = Path.Combine(bundleDir, "NightCodeForge-Web-win-x64.zip");
+        var sha = TestArchiveHelper.CreateZipArchive(archivePath, new Dictionary<string, string>
+        {
+            ["NightCodeForge.Web.exe"] = "web",
+            ["VERSION"] = "2.0.0\n"
+        });
+        var tarPath = Path.Combine(bundleDir, "ncf-agent-base-v7-amd64.tar");
+        File.WriteAllText(tarPath, "tar-bytes");
+
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+        var sut = CreateSut(httpClient, platform.Object, out var runnerMock, out _, out _);
+
+        var wslLoadCommands = new List<string>();
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', req.Arguments);
+                if (req.FileName == InstallerConstants.WslExecutable && joined.Contains("docker --version", StringComparison.Ordinal))
+                {
+                    return new ProcessExecutionResult(0, "Docker version 27.0", string.Empty);
+                }
+                if (req.FileName == InstallerConstants.WslExecutable && joined.Contains("docker load -i", StringComparison.Ordinal))
+                {
+                    wslLoadCommands.Add(joined);
+                    return new ProcessExecutionResult(0, "Loaded image", string.Empty);
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var asset = new ComponentReleaseAsset(InstallerConstants.ComponentNightCodeForgeWeb, "2.0.0", archivePath, sha, new FileInfo(archivePath).Length, IsLocalBundle: true);
+        var result = await sut.DeployNightCodeForgeAsync(
+            asset,
+            targetDir,
+            DesktopShortcutPreference.PreserveExisting,
+            wslDistribution: "Ubuntu-24.04",
+            restartIfPreviouslyRunning: false);
+
+        Assert.Equal("2.0.0", result.Version);
+        var expectedWslTar = ReleaseManager.ConvertWindowsPathToWslMountPath(tarPath);
+        Assert.Contains(wslLoadCommands, cmd => cmd.Contains("-d Ubuntu-24.04", StringComparison.Ordinal) && cmd.Contains(expectedWslTar, StringComparison.Ordinal));
+
+        // Case 2: Local bundle with NO .tar archives succeeds cleanly
+        var emptyBundleDir = _workspace.CreateSubdirectory("bundle-no-oci");
+        var targetDir2 = _workspace.CreateSubdirectory("install-no-oci");
+        var archivePath2 = Path.Combine(emptyBundleDir, "NightCodeForge-Web-win-x64.zip");
+        var sha2 = TestArchiveHelper.CreateZipArchive(archivePath2, new Dictionary<string, string>
+        {
+            ["NightCodeForge.Web.exe"] = "web",
+            ["VERSION"] = "2.0.1\n"
+        });
+        var asset2 = new ComponentReleaseAsset(InstallerConstants.ComponentNightCodeForgeWeb, "2.0.1", archivePath2, sha2, new FileInfo(archivePath2).Length, IsLocalBundle: true);
+        wslLoadCommands.Clear();
+
+        var result2 = await sut.DeployNightCodeForgeAsync(
+            asset2,
+            targetDir2,
+            DesktopShortcutPreference.PreserveExisting,
+            wslDistribution: "Ubuntu-24.04",
+            restartIfPreviouslyRunning: false);
+
+        Assert.Equal("2.0.1", result2.Version);
+        Assert.Empty(wslLoadCommands);
+    }
 }

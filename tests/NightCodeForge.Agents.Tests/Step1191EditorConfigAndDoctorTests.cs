@@ -231,9 +231,10 @@ public sealed class Step1191EditorConfigAndDoctorTests : IDisposable
 
         var containerScript = EnvironmentDoctorProbe.BuildScript(containerScope, expectedMounts, ExecutionTier.ContainerSandbox, isWindowsOverride: false);
         Assert.Contains("/cache/nuget", containerScript, StringComparison.Ordinal);
+        Assert.Contains("/cache/cargo", containerScript, StringComparison.Ordinal);
         Assert.Contains("dotnet --list-sdks", containerScript, StringComparison.Ordinal);
         Assert.Contains("dotnet nuget list source", containerScript, StringComparison.Ordinal);
-        Assert.DoesNotContain("dotnet --info", containerScript, StringComparison.Ordinal);
+        Assert.Contains("dotnet --info", containerScript, StringComparison.Ordinal);
         Assert.DoesNotContain("head -n 20", containerScript, StringComparison.Ordinal);
         Assert.DoesNotContain("Select-Object -First 20", containerScript, StringComparison.Ordinal);
 

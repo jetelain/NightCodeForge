@@ -82,6 +82,44 @@
     color: var(--accent-amber);
 }
 
+.mode-preview-pill {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: 0.74rem;
+}
+
+.mode-preview-summary {
+    color: var(--text-secondary);
+}
+
+.mode-capabilities-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.mode-cap-check {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.mode-cap-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
 .agent-profile-optin-card {
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);

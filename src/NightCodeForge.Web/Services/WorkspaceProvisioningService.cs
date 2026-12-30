@@ -350,6 +350,29 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             }
         }
 
+        var normalizedContainerImage = string.IsNullOrWhiteSpace(model.ContainerImage)
+            ? null
+            : model.ContainerImage.Trim();
+
+        var hasExplicitContainerOptions = model.HasContainerCapabilityOverrides ||
+                                          model.IncludePlaywrightDeps ||
+                                          model.IncludeAndroidSdk ||
+                                          !string.IsNullOrWhiteSpace(model.DotnetWorkloadsText) ||
+                                          !string.IsNullOrWhiteSpace(model.ContainerPlatform);
+
+        if (hasExplicitContainerOptions)
+        {
+            progress?.Report("Persisting container capability overrides to .nightcodeforge/config.json...");
+            var existingContainer = WorkspaceContainerConfigStore.Read(fullRepoPath);
+            var mergedContainer = WorkspaceContainerConfigStore.MergeCapabilityFields(
+                existingContainer,
+                model.IncludePlaywrightDeps,
+                model.IncludeAndroidSdk,
+                model.DotnetWorkloadsText,
+                model.ContainerPlatform);
+            WorkspaceContainerConfigStore.Save(fullRepoPath, mergedContainer);
+        }
+
         progress?.Report("Creating workspace database record...");
 
         var workspace = new Workspace
@@ -360,7 +383,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             RepositoryPath = fullRepoPath,
             DefaultBaseBranch = string.IsNullOrWhiteSpace(model.DefaultBaseBranch) ? "main" : model.DefaultBaseBranch.Trim(),
             ExecutionMode = model.ExecutionMode,
-            ContainerImage = model.ContainerImage,
+            ContainerImage = normalizedContainerImage,
             WslDistribution = wslDistro,
             BuildTimeoutSeconds = model.BuildTimeoutSeconds,
             TestTimeoutSeconds = model.TestTimeoutSeconds,

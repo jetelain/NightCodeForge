@@ -35,4 +35,11 @@ public interface IReleaseManager
         string? targetInstallDirectory,
         IProgress<InstallerProgressEvent>? progress = null,
         CancellationToken cancellationToken = default);
+
+    IReadOnlyList<string> DiscoverOciImageArchives(string bundleDirectory, string? targetArchitecture = null);
+
+    Task<IReadOnlyList<string>> LoadOciImageArchivesAsync(
+        string bundleDirectory,
+        IProgress<InstallerProgressEvent>? progress = null,
+        CancellationToken cancellationToken = default);
 }

@@ -75,13 +75,53 @@
                     </div>
                 </div>
                 <p class="mode-desc">
-                    Isolated container with read-only root mounts and cached package bindings (<code>~/.nuget</code>, <code>~/.npm</code>).
+                    Isolated container with layered managed stack images and architecture-qualified named volumes.
                 </p>
                 @if (Model.ExecutionMode == ExecutionMode.ContainerSandbox)
                 {
+                    var preview = GetContainerImagePreview();
                     <div class="mode-field-subgroup" @onclick:stopPropagation>
-                        <label class="mode-sublabel">Container Image</label>
-                        <input type="text" class="forge-input font-mono text-sm" @bind="Model.ContainerImage" />
+                        <label class="mode-sublabel" for="wizard-container-image-input">Container Image (Optional Override)</label>
+                        <input id="wizard-container-image-input"
+                               type="text"
+                               class="forge-input font-mono text-sm"
+                               placeholder="Auto-resolve (e.g. ncf-agent-dotnet:v7)"
+                               @bind="Model.ContainerImage"
+                               @bind:event="oninput" />
+                        <div class="mode-preview-pill" id="wizard-stack-image-preview">
+                            <span class="forge-badge @(preview.IsAutoResolved ? "badge-teal" : "badge-indigo")">@(preview.IsAutoResolved ? "Auto" : "Override")</span>
+                            <code class="font-mono">@preview.ImageTag</code>
+                            <span class="mode-preview-summary">@preview.Summary</span>
+                        </div>
+                    </div>
+                    <div class="mode-field-subgroup mode-capabilities-box" @onclick:stopPropagation>
+                        <label class="mode-sublabel">Optional Container Capabilities</label>
+                        <label class="mode-cap-check">
+                            <input id="wizard-cap-playwright" type="checkbox" class="forge-checkbox" checked="@Model.IncludePlaywrightDeps" @onchange="OnPlaywrightChanged" />
+                            <span>Include Playwright OS dependencies (<code>includePlaywrightDeps</code>)</span>
+                        </label>
+                        <label class="mode-cap-check">
+                            <input id="wizard-cap-android" type="checkbox" class="forge-checkbox" checked="@Model.IncludeAndroidSdk" @onchange="OnAndroidChanged" />
+                            <span>Include Android SDK volume (<code>includeAndroidSdk</code>)</span>
+                        </label>
+                        <div class="mode-cap-row">
+                            <label class="mode-sublabel" for="wizard-cap-workloads">.NET Workloads (optional)</label>
+                            <input id="wizard-cap-workloads"
+                                   type="text"
+                                   class="forge-input font-mono text-sm"
+                                   placeholder="e.g. maui-android, android, wasm-tools"
+                                   value="@Model.DotnetWorkloadsText"
+                                   @oninput="OnWorkloadsChanged" />
+                        </div>
+                        <div class="mode-cap-row">
+                            <label class="mode-sublabel" for="wizard-cap-platform">OCI Platform Override (optional)</label>
+                            <input id="wizard-cap-platform"
+                                   type="text"
+                                   class="forge-input font-mono text-sm"
+                                   placeholder="e.g. linux/amd64"
+                                   value="@Model.ContainerPlatform"
+                                   @oninput="OnPlatformChanged" />
+                        </div>
                     </div>
                     @if (_isWindows)
                     {
@@ -98,32 +138,36 @@
                 }
             </div>
 
-            <!-- WSL Direct Execution -->
-            <div class="mode-card @(Model.ExecutionMode == ExecutionMode.WslDirect ? "selected" : "")" 
-                 @onclick="() => SetMode(ExecutionMode.WslDirect)">
-                <div class="mode-card-header">
-                    <span class="mode-icon">⚡</span>
-                    <div class="mode-card-title">
-                        <strong>WSL2 Direct</strong>
-                        <span class="forge-badge badge-teal">Fast Native</span>
+            <!-- WSL Direct Execution (Windows Only) -->
+            @if (_isWindows)
+            {
+                <div class="mode-card @(Model.ExecutionMode == ExecutionMode.WslDirect ? "selected" : "")"
+                     id="mode-card-wsl-direct"
+                     @onclick="() => SetMode(ExecutionMode.WslDirect)">
+                    <div class="mode-card-header">
+                        <span class="mode-icon">⚡</span>
+                        <div class="mode-card-title">
+                            <strong>WSL2 Direct</strong>
+                            <span class="forge-badge badge-teal">Fast Native</span>
+                        </div>
                     </div>
+                    <p class="mode-desc">
+                        Direct execution inside targeted WSL2 Linux distribution via <code>wsl.exe -d</code>.
+                    </p>
+                    @if (Model.ExecutionMode == ExecutionMode.WslDirect)
+                    {
+                        <div class="mode-field-subgroup" @onclick:stopPropagation>
+                            <label class="mode-sublabel" for="wsl-direct-distro-input">Target Distribution</label>
+                            <input id="wsl-direct-distro-input"
+                                   type="text"
+                                   class="forge-input font-mono text-sm"
+                                   list="wsl-distro-options"
+                                   @bind="Model.WslDistribution"
+                                   placeholder="@(_defaultWslDistro ?? "Enter WSL2 distribution name")" />
+                        </div>
+                    }
                 </div>
-                <p class="mode-desc">
-                    Direct execution inside targeted WSL2 Linux distribution via <code>wsl.exe -d</code>.
-                </p>
-                @if (Model.ExecutionMode == ExecutionMode.WslDirect)
-                {
-                    <div class="mode-field-subgroup" @onclick:stopPropagation>
-                        <label class="mode-sublabel" for="wsl-direct-distro-input">Target Distribution</label>
-                        <input id="wsl-direct-distro-input"
-                               type="text"
-                               class="forge-input font-mono text-sm"
-                               list="wsl-distro-options"
-                               @bind="Model.WslDistribution"
-                               placeholder="@(_defaultWslDistro ?? "Enter WSL2 distribution name")" />
-                    </div>
-                }
-            </div>
+            }
 
             <!-- Bare Host Execution -->
             <div class="mode-card @(Model.ExecutionMode == ExecutionMode.BareHost ? "selected" : "")" 
@@ -311,6 +355,58 @@
     private void SetMode(ExecutionMode mode)
     {
         Model.ExecutionMode = mode;
+    }
+
+    private void OnPlaywrightChanged(ChangeEventArgs e)
+    {
+        Model.IncludePlaywrightDeps = e.Value is bool b && b;
+        Model.HasContainerCapabilityOverrides = true;
+    }
+
+    private void OnAndroidChanged(ChangeEventArgs e)
+    {
+        Model.IncludeAndroidSdk = e.Value is bool b && b;
+        Model.HasContainerCapabilityOverrides = true;
+    }
+
+    private void OnWorkloadsChanged(ChangeEventArgs e)
+    {
+        Model.DotnetWorkloadsText = e.Value?.ToString() ?? string.Empty;
+        Model.HasContainerCapabilityOverrides = true;
+    }
+
+    private void OnPlatformChanged(ChangeEventArgs e)
+    {
+        Model.ContainerPlatform = e.Value?.ToString();
+        Model.HasContainerCapabilityOverrides = true;
+    }
+
+    private ContainerImagePreview GetContainerImagePreview()
+    {
+        WorkspaceContainerConfig? existingConfig = null;
+        if (!string.IsNullOrWhiteSpace(Model.RepositoryPath) && Directory.Exists(Model.RepositoryPath))
+        {
+            try
+            {
+                existingConfig = WorkspaceContainerConfigStore.Read(Model.RepositoryPath);
+            }
+            catch (InvalidOperationException)
+            {
+                // Non-fatal during wizard preview; explicit validation occurs on provisioning
+                existingConfig = null;
+            }
+        }
+
+        var cfg = WorkspaceContainerConfigStore.MergeCapabilityFields(
+            existing: existingConfig,
+            Model.IncludePlaywrightDeps,
+            Model.IncludeAndroidSdk,
+            Model.DotnetWorkloadsText,
+            Model.ContainerPlatform);
+        return WorkspaceContainerConfigStore.ResolvePreview(
+            Model.RepositoryPath,
+            Model.ContainerImage,
+            cfg);
     }
 
     private void ToggleDedicatedProfiles()

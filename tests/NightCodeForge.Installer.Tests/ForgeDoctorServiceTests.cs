@@ -833,4 +833,50 @@ public sealed class ForgeDoctorServiceTests
         Assert.Equal(DoctorCheckStatus.Fail, unauthorizedCheck.Status);
         Assert.Contains("401", unauthorizedCheck.Summary, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task RunDiagnosticsAsync_OnLinuxWithoutHostDotNet_MarksHostToolchainWarningInsteadOfFail()
+    {
+        using var workspace = new TempTestWorkspace();
+        var installDir = workspace.CreateSubdirectory("ncf-linux-container");
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, workspace.RootPath);
+        var envProvisioner = new Mock<IEnvironmentProvisioner>();
+        envProvisioner.Setup(e => e.ProbeAsync(InstallerConstants.DefaultWslDistro, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvironmentProbeResult(
+                HostPlatformType.Linux,
+                InstallerConstants.RuntimeLinuxX64,
+                WslInstalled: false,
+                WslDistroInstalled: false,
+                ResolvedWslDistroName: null,
+                HostDotNet10Installed: false,
+                HostGitInstalled: true,
+                HostDockerAvailable: true,
+                HostRipgrepInstalled: true,
+                WslDotNet10Installed: false,
+                WslDockerInstalled: false,
+                WslRipgrepInstalled: false,
+                DiagnosticNotes: [],
+                HostGitVersion: "2.47.0"));
+
+        var nuGetProvisioner = new Mock<ICompanionNuGetProvisioner>();
+        nuGetProvisioner.Setup(n => n.ProbeToolsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        var sut = new ForgeDoctorService(
+            httpClient,
+            platform.Object,
+            envProvisioner.Object,
+            nuGetProvisioner.Object,
+            Mock.Of<IInstallationDetector>(),
+            Mock.Of<IProcessControlService>(),
+            Mock.Of<IInstallerSecretStore>());
+
+        var report = await sut.RunDiagnosticsAsync(installDir, InstallerConstants.DefaultWslDistro, null, CancellationToken.None);
+        var hostCheck = Assert.Single(report.Checks, c => c.Name == InstallerConstants.DoctorCheckHostToolchain);
+        Assert.Equal(DoctorCheckStatus.Warning, hostCheck.Status);
+        Assert.Contains("optional", hostCheck.Detail, StringComparison.OrdinalIgnoreCase);
+    }
 }

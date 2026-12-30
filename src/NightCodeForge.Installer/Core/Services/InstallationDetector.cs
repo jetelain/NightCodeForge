@@ -288,7 +288,72 @@ public sealed class InstallationDetector : IInstallationDetector
             return true;
         }
 
+        if (IsManagedOciImageArchive(fileName))
+        {
+            return true;
+        }
+
         return false;
+    }
+
+    internal static bool IsManagedOciImageArchive(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName) ||
+            !fileName.EndsWith(InstallerConstants.OciTarExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var stem = fileName[..^InstallerConstants.OciTarExtension.Length];
+        if (stem.StartsWith(InstallerConstants.ManagedBaseImageTarPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var archToken = stem[InstallerConstants.ManagedBaseImageTarPrefix.Length..];
+            return NormalizeOciArchiveArch(archToken) is not null;
+        }
+
+        if (stem.StartsWith(InstallerConstants.ManagedStackImageTarPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var markerIdx = stem.IndexOf(InstallerConstants.ManagedStackImageTarVersionMarker, StringComparison.OrdinalIgnoreCase);
+            if (markerIdx > InstallerConstants.ManagedStackImageTarPrefix.Length)
+            {
+                var archToken = stem[(markerIdx + InstallerConstants.ManagedStackImageTarVersionMarker.Length)..];
+                return NormalizeOciArchiveArch(archToken) is not null;
+            }
+        }
+
+        return false;
+    }
+
+    internal static string? NormalizeOciArchiveArch(string? rawArch)
+    {
+        if (string.IsNullOrWhiteSpace(rawArch))
+        {
+            return null;
+        }
+
+        return rawArch.Trim().ToLowerInvariant() switch
+        {
+            "amd64" or "x64" or "x86_64" => "amd64",
+            "arm64" or "aarch64" => "arm64",
+            _ => null
+        };
+    }
+
+    internal static string? ExtractOciArchiveArch(string fileName)
+    {
+        if (!IsManagedOciImageArchive(fileName))
+        {
+            return null;
+        }
+
+        var stem = fileName[..^InstallerConstants.OciTarExtension.Length];
+        var markerIdx = stem.LastIndexOf(InstallerConstants.ManagedStackImageTarVersionMarker, StringComparison.OrdinalIgnoreCase);
+        if (markerIdx < 0)
+        {
+            return null;
+        }
+
+        return NormalizeOciArchiveArch(stem[(markerIdx + InstallerConstants.ManagedStackImageTarVersionMarker.Length)..]);
     }
 
     internal static string? FindNightCodeForgeBinary(string directory)

@@ -110,26 +110,36 @@ public sealed class ForgeDoctorService : IForgeDoctorService
 
     private ForgeDoctorCheckItem CheckHostToolchain(EnvironmentProbeResult probe)
     {
-        var missing = new List<string>();
+        var isUnix = _platform.Platform != HostPlatformType.Windows;
+        var missingRequired = new List<string>();
+        var optionalWarnings = new List<string>();
+
         var hasUnsupportedGitVersion = !probe.HostGitInstalled && !string.IsNullOrWhiteSpace(probe.HostGitVersion);
         if (!probe.HostGitInstalled)
         {
-            missing.Add(hasUnsupportedGitVersion
+            missingRequired.Add(hasUnsupportedGitVersion
                 ? $"Git {probe.HostGitVersion} (< {InstallerConstants.MinimumRequiredGitVersion})"
                 : "Git");
         }
 
         if (!probe.HostDotNet10Installed)
         {
-            missing.Add(".NET 10+ SDK");
+            if (isUnix)
+            {
+                optionalWarnings.Add(".NET 10+ SDK (optional for ContainerSandbox; required only for host ncf/ncf-bench/nightcodeassay or BareHost)");
+            }
+            else
+            {
+                missingRequired.Add(".NET 10+ SDK");
+            }
         }
 
-        if (_platform.Platform != HostPlatformType.Windows && !probe.HostRipgrepInstalled)
+        if (isUnix && !probe.HostRipgrepInstalled)
         {
-            missing.Add("ripgrep (rg)");
+            missingRequired.Add("ripgrep (rg)");
         }
 
-        if (missing.Count == 0)
+        if (missingRequired.Count == 0 && optionalWarnings.Count == 0)
         {
             var gitVersionSuffix = string.IsNullOrWhiteSpace(probe.HostGitVersion)
                 ? string.Empty
@@ -144,6 +154,15 @@ public sealed class ForgeDoctorService : IForgeDoctorService
                 detail);
         }
 
+        if (missingRequired.Count == 0 && optionalWarnings.Count > 0)
+        {
+            return new ForgeDoctorCheckItem(
+                InstallerConstants.DoctorCheckHostToolchain,
+                DoctorCheckStatus.Warning,
+                "Core host prerequisites ready; optional .NET 10+ SDK not installed.",
+                $"Optional host tool(s): {string.Join("; ", optionalWarnings)}.");
+        }
+
         var failDetail = hasUnsupportedGitVersion
             ? $"Detected Git {probe.HostGitVersion}; NightCodeForge requires Git >= {InstallerConstants.MinimumRequiredGitVersion}. Upgrade Git and run Setup Wizard Step 2 or re-run Forge Doctor."
             : "Run Setup Wizard Step 2 or install the missing host tools on PATH.";
@@ -151,7 +170,7 @@ public sealed class ForgeDoctorService : IForgeDoctorService
         return new ForgeDoctorCheckItem(
             InstallerConstants.DoctorCheckHostToolchain,
             DoctorCheckStatus.Fail,
-            $"Missing host prerequisite(s): {string.Join(", ", missing)}.",
+            $"Missing host prerequisite(s): {string.Join(", ", missingRequired)}.",
             failDetail);
     }
 
@@ -219,17 +238,17 @@ public sealed class ForgeDoctorService : IForgeDoctorService
             ? new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckDocker,
                 DoctorCheckStatus.Pass,
-                "Docker daemon/CLI available.",
+                "Container runtime (Docker/Podman) available.",
                 _platform.Platform == HostPlatformType.Windows
                     ? $"Available inside WSL2 ({probe.ResolvedWslDistroName ?? requestedDistro})."
-                    : "Host Docker runtime responded.")
+                    : "Host container runtime (Docker or Podman) responded.")
             : new ForgeDoctorCheckItem(
                 InstallerConstants.DoctorCheckDocker,
                 DoctorCheckStatus.Fail,
-                "Docker daemon not detected.",
+                "Container runtime (Docker/Podman) not detected.",
                 _platform.Platform == HostPlatformType.Windows
                     ? "Install and enable native Docker Engine (docker.io) with systemd inside WSL2 (disable Docker Desktop WSL2 integration if a conflicting shim is present)."
-                    : "Ensure native Docker Engine (Linux) or Docker Desktop / Colima / OrbStack (macOS) is running.");
+                    : "Ensure Docker Engine / Podman (systemctl --user enable --now podman.socket or docker.service) on Linux, or Docker Desktop / OrbStack / Colima on macOS, is running.");
     }
 
     private Task<ForgeDoctorCheckItem> CheckLlmProviderAsync(
