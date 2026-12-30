@@ -138,8 +138,10 @@ VALUES
         }
 
         var bindingsStore = new FileMachineBindingsStore(_tempDir);
-        var innerRepo = new EfCoreWorkspaceRepository(new AppDbContextFactory(CreateOptions()));
-        var syncingRepo = new MachineBindingSyncingWorkspaceRepository(innerRepo, bindingsStore, TimeProvider.System);
+        var contextFactory = new AppDbContextFactory(CreateOptions());
+        var innerRepo = new EfCoreWorkspaceRepository(contextFactory);
+        var sandboxCustomizationRepo = new EfCoreSandboxCustomizationRepository(contextFactory);
+        var syncingRepo = new MachineBindingSyncingWorkspaceRepository(innerRepo, sandboxCustomizationRepo, bindingsStore, TimeProvider.System);
 
         var ws = await syncingRepo.CreateAsync(new Workspace
         {

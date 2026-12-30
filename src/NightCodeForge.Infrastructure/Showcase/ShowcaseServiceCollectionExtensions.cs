@@ -67,6 +67,9 @@ public static class ShowcaseServiceCollectionExtensions
         services.RemoveAll<IApiKeySecretStore>();
         services.AddSingleton<IApiKeySecretStore, ShowcaseApiKeySecretStore>();
 
+        services.RemoveAll<ISandboxSecretStore>();
+        services.AddSingleton<ISandboxSecretStore, ShowcaseSandboxSecretStore>();
+
         services.RemoveAll<IGitHubTokenStore>();
         services.AddSingleton<IGitHubTokenStore, ShowcaseGitHubTokenStore>();
 

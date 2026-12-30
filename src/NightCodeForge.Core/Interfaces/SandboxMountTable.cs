@@ -128,8 +128,27 @@ public sealed class SandboxMountTable
     public const string NightwatchVirtualRoot = "/nightcodeforge";
     public const string GlobalSkillsDirectoryName = "skills";
     public const string GlobalSkillsVirtualPath = $"{WorkspaceVirtualRoot}/{GlobalSkillsDirectoryName}";
+    public const string VirtualRefsDirectoryName = "refs";
+    public const string VirtualRefsRoot = $"{WorkspaceVirtualRoot}/{VirtualRefsDirectoryName}";
     public const string DefaultNightwatchFallbackWorkingDirectory = "~/.nightcodeforge/nightwatch-root";
     public const string NightwatchFallbackWorkingDirectory = DefaultNightwatchFallbackWorkingDirectory;
+
+    public static string BuildVirtualReferenceMountPath(string alias)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(alias);
+        return $"{VirtualRefsRoot}/{alias.Trim()}";
+    }
+
+    public static bool IsVirtualReferenceMountPath(string? normalizedMountPath)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedMountPath))
+        {
+            return false;
+        }
+
+        return string.Equals(normalizedMountPath, VirtualRefsRoot, StringComparison.OrdinalIgnoreCase) ||
+               normalizedMountPath.StartsWith(VirtualRefsRoot + "/", StringComparison.OrdinalIgnoreCase);
+    }
 
     private readonly IReadOnlyList<VirtualMountEntry> _sortedEntries;
 
@@ -154,7 +173,8 @@ public sealed class SandboxMountTable
             {
                 var normalizedMountPath = VirtualMountEntry.NormalizeVirtualPath(e.VirtualMountPath);
                 return string.Equals(normalizedMountPath, AttachmentConstants.VirtualAttachmentsMountPath, StringComparison.OrdinalIgnoreCase) ||
-                       string.Equals(normalizedMountPath, GlobalSkillsVirtualPath, StringComparison.OrdinalIgnoreCase)
+                       string.Equals(normalizedMountPath, GlobalSkillsVirtualPath, StringComparison.OrdinalIgnoreCase) ||
+                       IsVirtualReferenceMountPath(normalizedMountPath)
                     ? e with { IsReadOnly = true, AllowWriteInReadOnlyScope = false }
                     : e;
             })
@@ -230,6 +250,8 @@ public sealed class SandboxMountTable
         var canonical = "/" + string.Join('/', stack);
         return canonical.Equals(GlobalSkillsVirtualPath, StringComparison.OrdinalIgnoreCase) ||
                canonical.StartsWith(GlobalSkillsVirtualPath + "/", StringComparison.OrdinalIgnoreCase) ||
+               canonical.Equals(VirtualRefsRoot, StringComparison.OrdinalIgnoreCase) ||
+               canonical.StartsWith(VirtualRefsRoot + "/", StringComparison.OrdinalIgnoreCase) ||
                canonical.Equals(NightwatchVirtualRoot, StringComparison.OrdinalIgnoreCase) ||
                canonical.StartsWith(NightwatchVirtualRoot + "/", StringComparison.OrdinalIgnoreCase);
     }
@@ -500,6 +522,29 @@ public sealed record SandboxScopeDescriptor
     public bool MountAcpHostPaths { get; init; } = true;
 
     public bool IsReadOnly => SecurityTier == SandboxSecurityTier.RestrictedReadOnly;
+
+    /// <summary>
+    /// Returns <see langword="true"/> when this scope represents the isolated Stage 0 Triage sandbox (<c>-triage-ro</c>).
+    /// </summary>
+    public bool IsTriageScope()
+    {
+        if (!string.IsNullOrEmpty(ScopeCacheKey) &&
+            ScopeCacheKey.Contains(":triage:", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (ScopeKind == SandboxScopeKind.WorkspaceClone &&
+            SecurityTier == SandboxSecurityTier.RestrictedReadOnly &&
+            !string.IsNullOrEmpty(ContainerName) &&
+            (ContainerName.EndsWith(TriageContainerSuffix, StringComparison.OrdinalIgnoreCase) ||
+             ContainerName.EndsWith(TriageContainerSuffix + ReadOnlyContainerSuffix, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return false;
+    }
 
     public SandboxScopeDescriptor(
         SandboxScopeKind scopeKind,

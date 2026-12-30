@@ -71,11 +71,14 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<EfCoreWorkspaceRepository>();
         services.TryAddScoped<IWorkspaceRepository>(sp => new MachineBindingSyncingWorkspaceRepository(
             sp.GetRequiredService<EfCoreWorkspaceRepository>(),
+            sp.GetRequiredService<ISandboxCustomizationRepository>(),
             sp.GetRequiredService<IMachineBindingsStore>(),
             sp.GetRequiredService<TimeProvider>()));
         services.TryAddScoped<IWorkflowRepository, EfCoreWorkflowRepository>();
         services.TryAddScoped<ITaskDependencyStore, EfCoreTaskDependencyStore>();
         services.TryAddScoped<ITaskAttachmentRepository, EfCoreTaskAttachmentRepository>();
+        services.TryAddScoped<ISandboxCustomizationRepository, EfCoreSandboxCustomizationRepository>();
+        services.TryAddScoped<ISandboxCustomizationResolver, Services.SandboxCustomizationResolver>();
         services.TryAddSingleton<IGlobalOptimizationSettingsService, GlobalOptimizationSettingsService>();
         services.TryAddSingleton<IWebSearchSettingsService, WebSearchSettingsService>();
         services.TryAddSingleton<ISecuritySettingsService, SecuritySettingsService>();
@@ -92,6 +95,7 @@ public static class ServiceCollectionExtensions
         // 4. Secret Stores, Redactor, Git, Execution Infrastructure & Activity Streamer (DB-free, SignalR-free core)
         services.TryAddSingleton<IGitHubTokenStore, GitHub.GitHubTokenStore>();
         services.TryAddSingleton<IApiKeySecretStore, Security.KeySharpApiKeySecretStore>();
+        services.TryAddSingleton<ISandboxSecretStore, Security.KeySharpSandboxSecretStore>();
         services.TryAddSingleton<Core.Security.ISecretRedactor, Core.Security.SecretRedactor>();
         services.AddNightCodeForgeExecutionInfrastructure();
         var existingTelemetry = services.LastOrDefault(d => d.ServiceType == typeof(IOperationsTelemetryService));
@@ -190,6 +194,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ITargetDatabaseClassifier, TargetDatabaseClassifier>();
         services.TryAddSingleton<IHandoffWslPreflightVerifier, HandoffWslPreflightVerifier>();
         services.TryAddScoped<IHandoffPreflightService, HandoffPreflightService>();
+        services.TryAddScoped<ISandboxCustomizationHandoffReadinessService, SandboxCustomizationHandoffReadinessService>();
         services.TryAddScoped<IHandoffBindingResolver, HandoffBindingResolver>();
         services.TryAddScoped<HandoffGitWorkspaceEngine>();
         services.TryAddScoped<IHandoffDatabaseApplier, HandoffDatabaseApplier>();

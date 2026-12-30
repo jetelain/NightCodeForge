@@ -84,7 +84,7 @@ public class DatabaseMigrationTests : IDisposable
             historyRows.Add((reader.GetString(0), reader.GetString(1)));
         }
 
-        Assert.Equal(19, historyRows.Count);
+        Assert.Equal(20, historyRows.Count);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.InitialCreateMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddAgentProfileContextWindowTokensMigrationId);
@@ -104,6 +104,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddOpenAiSessionUsageCheckpointsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.DropWorkspaceUseWslForContainersMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId);
+        Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddSandboxCustomizationMigrationId);
 
         using var colCmd = _inMemoryConnection.CreateCommand();
         colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
@@ -277,7 +278,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Null(ex);
 
         var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(19, appliedMigrations.Count);
+        Assert.Equal(20, appliedMigrations.Count);
         Assert.Contains(AppDbContext.InitialCreateMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddAgentProfileContextWindowTokensMigrationId, appliedMigrations);

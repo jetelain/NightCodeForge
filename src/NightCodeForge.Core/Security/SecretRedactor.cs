@@ -9,8 +9,8 @@ namespace NightCodeForge.Core.Security;
 
 /// <summary>
 /// Default <see cref="ISecretRedactor"/> combining active runtime secret snapshots from
-/// <see cref="IApiKeySecretStore"/> and <see cref="IGitHubTokenStore"/>, <see cref="GitCredentialRedactor"/>,
-/// and high-confidence credential pattern matching.
+/// <see cref="IApiKeySecretStore"/>, <see cref="IGitHubTokenStore"/>, and <see cref="ISandboxSecretStore"/>,
+/// <see cref="GitCredentialRedactor"/>, and high-confidence credential pattern matching.
 /// </summary>
 public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
 {
@@ -62,24 +62,31 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
     private sealed record ActiveSecretsCache(
         IReadOnlyCollection<string>? ApiSecretsRef,
         IReadOnlyCollection<string>? GitHubSecretsRef,
+        IReadOnlyCollection<string>? SandboxSecretsRef,
         long Version,
         string[] SortedSecrets);
 
     private readonly IApiKeySecretStore? _apiKeySecretStore;
     private readonly IGitHubTokenStore? _gitHubTokenStore;
+    private readonly ISandboxSecretStore? _sandboxSecretStore;
     private readonly object _snapshotGate = new();
-    private volatile ActiveSecretsCache _activeSecretsCache = new(null, null, -1, Array.Empty<string>());
+    private volatile ActiveSecretsCache _activeSecretsCache = new(null, null, null, -1, Array.Empty<string>());
     private long _storeChangeVersion;
     private int _disposed;
 
     [ActivatorUtilitiesConstructor]
-    public SecretRedactor(IApiKeySecretStore apiKeySecretStore, IGitHubTokenStore gitHubTokenStore)
+    public SecretRedactor(
+        IApiKeySecretStore apiKeySecretStore,
+        IGitHubTokenStore gitHubTokenStore,
+        ISandboxSecretStore sandboxSecretStore)
     {
         _apiKeySecretStore = apiKeySecretStore ?? throw new ArgumentNullException(nameof(apiKeySecretStore));
         _gitHubTokenStore = gitHubTokenStore ?? throw new ArgumentNullException(nameof(gitHubTokenStore));
+        _sandboxSecretStore = sandboxSecretStore ?? throw new ArgumentNullException(nameof(sandboxSecretStore));
 
         _apiKeySecretStore.SecretChanged += OnApiKeySecretChanged;
         _gitHubTokenStore.SecretChanged += OnGitHubSecretChanged;
+        _sandboxSecretStore.SecretChanged += OnSandboxSecretChanged;
         _ = GetActiveSecretsSnapshot();
     }
 
@@ -267,7 +274,7 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
 
     public IReadOnlyList<string> GetActiveSecretsSnapshot()
     {
-        if (_apiKeySecretStore == null && _gitHubTokenStore == null)
+        if (_apiKeySecretStore == null && _gitHubTokenStore == null && _sandboxSecretStore == null)
         {
             return Array.Empty<string>();
         }
@@ -275,11 +282,13 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
         var version = Interlocked.Read(ref _storeChangeVersion);
         var apiSecrets = _apiKeySecretStore?.GetKnownActiveSecrets();
         var gitHubSecrets = _gitHubTokenStore?.GetKnownActiveSecrets();
+        var sandboxSecrets = _sandboxSecretStore?.GetKnownActiveSecrets();
         var cached = _activeSecretsCache;
 
         if (cached.Version == version &&
             ReferenceEquals(cached.ApiSecretsRef, apiSecrets) &&
-            ReferenceEquals(cached.GitHubSecretsRef, gitHubSecrets))
+            ReferenceEquals(cached.GitHubSecretsRef, gitHubSecrets) &&
+            ReferenceEquals(cached.SandboxSecretsRef, sandboxSecrets))
         {
             return cached.SortedSecrets;
         }
@@ -289,11 +298,13 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
             version = Interlocked.Read(ref _storeChangeVersion);
             apiSecrets = _apiKeySecretStore?.GetKnownActiveSecrets();
             gitHubSecrets = _gitHubTokenStore?.GetKnownActiveSecrets();
+            sandboxSecrets = _sandboxSecretStore?.GetKnownActiveSecrets();
             cached = _activeSecretsCache;
 
             if (cached.Version == version &&
                 ReferenceEquals(cached.ApiSecretsRef, apiSecrets) &&
-                ReferenceEquals(cached.GitHubSecretsRef, gitHubSecrets))
+                ReferenceEquals(cached.GitHubSecretsRef, gitHubSecrets) &&
+                ReferenceEquals(cached.SandboxSecretsRef, sandboxSecrets))
             {
                 return cached.SortedSecrets;
             }
@@ -301,12 +312,13 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
             var collected = new HashSet<string>(StringComparer.Ordinal);
             CollectSecrets(apiSecrets, collected);
             CollectSecrets(gitHubSecrets, collected);
+            CollectSecrets(sandboxSecrets, collected);
 
             var sorted = collected.Count == 0
                 ? Array.Empty<string>()
                 : collected.OrderByDescending(s => s.Length).ThenBy(s => s, StringComparer.Ordinal).ToArray();
 
-            _activeSecretsCache = new ActiveSecretsCache(apiSecrets, gitHubSecrets, version, sorted);
+            _activeSecretsCache = new ActiveSecretsCache(apiSecrets, gitHubSecrets, sandboxSecrets, version, sorted);
             return sorted;
         }
     }
@@ -677,6 +689,11 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
         {
             _gitHubTokenStore.SecretChanged -= OnGitHubSecretChanged;
         }
+
+        if (_sandboxSecretStore != null)
+        {
+            _sandboxSecretStore.SecretChanged -= OnSandboxSecretChanged;
+        }
     }
 
     private void OnApiKeySecretChanged(object? sender, ApiKeySecretChangedEventArgs e)
@@ -686,6 +703,12 @@ public sealed partial class SecretRedactor : ISecretRedactor, IDisposable
     }
 
     private void OnGitHubSecretChanged(object? sender, EventArgs e)
+    {
+        Interlocked.Increment(ref _storeChangeVersion);
+        _ = GetActiveSecretsSnapshot();
+    }
+
+    private void OnSandboxSecretChanged(object? sender, SandboxSecretChangedEventArgs e)
     {
         Interlocked.Increment(ref _storeChangeVersion);
         _ = GetActiveSecretsSnapshot();

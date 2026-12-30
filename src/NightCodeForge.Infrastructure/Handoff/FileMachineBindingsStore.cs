@@ -158,6 +158,69 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
         NotifyAfterSave(saved.Snapshot, saved.ChangedOverride);
     }
 
+    public string? GetSandboxReferencePath(Guid refMountUid)
+    {
+        if (refMountUid == Guid.Empty)
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            RefreshCacheIfChangedOnDisk();
+            return _cachedDocument.SandboxReferencePaths.TryGetValue(refMountUid, out var hostPath) &&
+                   !string.IsNullOrWhiteSpace(hostPath)
+                ? hostPath
+                : null;
+        }
+    }
+
+    public void UpsertSandboxReferencePath(Guid refMountUid, string hostPath)
+    {
+        if (refMountUid == Guid.Empty)
+        {
+            throw new ArgumentException("Reference mount Uid cannot be empty.", nameof(refMountUid));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostPath);
+        var trimmedPath = hostPath.Trim();
+
+        (MachineBindingsDocument Snapshot, MachineRoutingTargetOverride? ChangedOverride) saved;
+        lock (_gate)
+        {
+            RefreshCacheIfChangedOnDisk();
+            var updated = CloneDocument(_cachedDocument);
+            updated.SandboxReferencePaths[refMountUid] = trimmedPath;
+            saved = SaveLocked(updated);
+        }
+
+        NotifyAfterSave(saved.Snapshot, saved.ChangedOverride);
+    }
+
+    public void RemoveSandboxReferencePath(Guid refMountUid)
+    {
+        if (refMountUid == Guid.Empty)
+        {
+            return;
+        }
+
+        (MachineBindingsDocument Snapshot, MachineRoutingTargetOverride? ChangedOverride) saved;
+        lock (_gate)
+        {
+            RefreshCacheIfChangedOnDisk();
+            if (!_cachedDocument.SandboxReferencePaths.ContainsKey(refMountUid))
+            {
+                return;
+            }
+
+            var updated = CloneDocument(_cachedDocument);
+            updated.SandboxReferencePaths.Remove(refMountUid);
+            saved = SaveLocked(updated);
+        }
+
+        NotifyAfterSave(saved.Snapshot, saved.ChangedOverride);
+    }
+
     public void SetRoutingTargetOverride(MachineRoutingTargetOverride routingTargetOverride)
     {
         (MachineBindingsDocument Snapshot, MachineRoutingTargetOverride? ChangedOverride) saved;
@@ -321,6 +384,20 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
             }
         }
 
+        var sandboxReferencePaths = new Dictionary<Guid, string>();
+        if (document.SandboxReferencePaths != null)
+        {
+            foreach (var (uid, hostPath) in document.SandboxReferencePaths)
+            {
+                if (uid == Guid.Empty || string.IsNullOrWhiteSpace(hostPath))
+                {
+                    continue;
+                }
+
+                sandboxReferencePaths[uid] = hostPath.Trim();
+            }
+        }
+
         return new MachineBindingsDocument
         {
             SchemaVersion = document.SchemaVersion <= 0 ? HandoffConstants.MachineBindingsSchemaVersion : document.SchemaVersion,
@@ -328,7 +405,8 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
                 ? null
                 : document.DefaultRepositoryRoot.Trim(),
             RoutingTargetOverride = document.RoutingTargetOverride,
-            Workspaces = workspaces
+            Workspaces = workspaces,
+            SandboxReferencePaths = sandboxReferencePaths
         };
     }
 
@@ -340,6 +418,16 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
             copy[uid] = binding with { };
         }
 
-        return document with { Workspaces = copy };
+        var refPathsCopy = new Dictionary<Guid, string>(document.SandboxReferencePaths.Count);
+        foreach (var (uid, hostPath) in document.SandboxReferencePaths)
+        {
+            refPathsCopy[uid] = hostPath;
+        }
+
+        return document with
+        {
+            Workspaces = copy,
+            SandboxReferencePaths = refPathsCopy
+        };
     }
 }

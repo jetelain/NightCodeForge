@@ -34,6 +34,9 @@ public sealed record MachineBindingsDocument
 
     [JsonPropertyName("workspaces")]
     public Dictionary<Guid, WorkspaceMachineBinding> Workspaces { get; init; } = new();
+
+    [JsonPropertyName("sandboxReferencePaths")]
+    public Dictionary<Guid, string> SandboxReferencePaths { get; init; } = new();
 }
 
 /// <summary>
@@ -62,6 +65,12 @@ public interface IMachineBindingsStore : IMachineRoutingOverrideProvider
     void UpsertWorkspaceBinding(Guid workspaceUid, WorkspaceMachineBinding binding);
 
     void RemoveWorkspaceBinding(Guid workspaceUid);
+
+    string? GetSandboxReferencePath(Guid refMountUid);
+
+    void UpsertSandboxReferencePath(Guid refMountUid, string hostPath);
+
+    void RemoveSandboxReferencePath(Guid refMountUid);
 
     void SetRoutingTargetOverride(MachineRoutingTargetOverride routingTargetOverride);
 

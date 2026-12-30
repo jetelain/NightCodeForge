@@ -40,6 +40,16 @@ public sealed class ShowcaseMachineBindingsStore : IMachineBindingsStore
     {
     }
 
+    public string? GetSandboxReferencePath(Guid refMountUid) => null;
+
+    public void UpsertSandboxReferencePath(Guid refMountUid, string hostPath)
+    {
+    }
+
+    public void RemoveSandboxReferencePath(Guid refMountUid)
+    {
+    }
+
     public void SetRoutingTargetOverride(MachineRoutingTargetOverride routingTargetOverride)
     {
     }

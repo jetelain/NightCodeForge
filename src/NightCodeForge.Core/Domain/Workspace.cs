@@ -40,4 +40,8 @@ public class Workspace
     public ICollection<WorkflowDefinition> Workflows { get; set; } = new List<WorkflowDefinition>();
     public ICollection<Conversation> Conversations { get; set; } = new List<Conversation>();
     public ICollection<TaskAttachment> Attachments { get; set; } = new List<TaskAttachment>();
+    public ICollection<SandboxEnvVarDefinition> SandboxEnvVarDefinitions { get; set; } = new List<SandboxEnvVarDefinition>();
+    public ICollection<WorkspaceSandboxEnvVarBinding> SandboxEnvVarBindings { get; set; } = new List<WorkspaceSandboxEnvVarBinding>();
+    public ICollection<SandboxReferenceMount> SandboxReferenceMounts { get; set; } = new List<SandboxReferenceMount>();
+    public ICollection<WorkspaceSandboxReferenceBinding> SandboxReferenceBindings { get; set; } = new List<WorkspaceSandboxReferenceBinding>();
 }

@@ -3,7 +3,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Infrastructure.Data;
@@ -30,6 +32,10 @@ public class AppDbContext : DbContext
     public DbSet<TaskAttachment> TaskAttachments => Set<TaskAttachment>();
     public DbSet<TaskAttachmentLink> TaskAttachmentLinks => Set<TaskAttachmentLink>();
     public DbSet<OpenAiSessionUsageCheckpoint> OpenAiSessionUsageCheckpoints => Set<OpenAiSessionUsageCheckpoint>();
+    public DbSet<SandboxEnvVarDefinition> SandboxEnvVarDefinitions => Set<SandboxEnvVarDefinition>();
+    public DbSet<WorkspaceSandboxEnvVarBinding> WorkspaceSandboxEnvVarBindings => Set<WorkspaceSandboxEnvVarBinding>();
+    public DbSet<SandboxReferenceMount> SandboxReferenceMounts => Set<SandboxReferenceMount>();
+    public DbSet<WorkspaceSandboxReferenceBinding> WorkspaceSandboxReferenceBindings => Set<WorkspaceSandboxReferenceBinding>();
 
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
     {
@@ -38,13 +44,70 @@ public class AppDbContext : DbContext
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         EnsureAddedWorkspaceUids();
+        SyncSandboxCustomizationNormalizations();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         EnsureAddedWorkspaceUids();
+        SyncSandboxCustomizationNormalizations();
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void SyncSandboxCustomizationNormalizations()
+    {
+        foreach (var entry in ChangeTracker.Entries<SandboxEnvVarDefinition>())
+        {
+            if (entry.State is EntityState.Added or EntityState.Modified)
+            {
+                if (entry.State == EntityState.Added && entry.Entity.Uid == Guid.Empty)
+                {
+                    entry.Entity.Uid = Guid.NewGuid();
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.Entity.Name))
+                {
+                    throw new SandboxCustomizationValidationException("Environment variable name must not be empty or whitespace.");
+                }
+
+                if (entry.Entity.IsSecret && entry.Entity.PlainValue is not null)
+                {
+                    throw new SandboxCustomizationValidationException(
+                        $"Secret environment variable '{entry.Entity.Name}' must have a null PlainValue. Secret material must be stored exclusively in the OS keyring.");
+                }
+
+                entry.Entity.NormalizedName = SandboxCustomizationValidator.NormalizeEnvVarName(entry.Entity.Name);
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<SandboxReferenceMount>())
+        {
+            if (entry.State is EntityState.Added or EntityState.Modified)
+            {
+                if (entry.State == EntityState.Added && entry.Entity.Uid == Guid.Empty)
+                {
+                    entry.Entity.Uid = Guid.NewGuid();
+                }
+
+                if (string.IsNullOrWhiteSpace(entry.Entity.Alias))
+                {
+                    throw new SandboxCustomizationValidationException("Reference mount alias must not be empty or whitespace.");
+                }
+
+                entry.Entity.NormalizedAlias = SandboxCustomizationValidator.NormalizeAlias(entry.Entity.Alias);
+            }
+        }
+
+        foreach (var entry in ChangeTracker.Entries<WorkspaceSandboxReferenceBinding>())
+        {
+            if (entry.State is EntityState.Added or EntityState.Modified)
+            {
+                entry.Entity.NormalizedAliasOverride = !string.IsNullOrWhiteSpace(entry.Entity.AliasOverride)
+                    ? SandboxCustomizationValidator.NormalizeAlias(entry.Entity.AliasOverride)
+                    : null;
+            }
+        }
     }
 
     private void EnsureAddedWorkspaceUids()
@@ -545,6 +608,125 @@ public class AppDbContext : DbContext
             b.Property(c => c.LastSeenAtUtc).IsRequired();
             b.HasIndex(c => c.LastSeenAtUtc);
         });
+
+        // 18. SandboxEnvVarDefinition (WorkspaceId == null is Global; Cascade delete prevents promotion to Global)
+        modelBuilder.Entity<SandboxEnvVarDefinition>(b =>
+        {
+            b.ToTable("SandboxEnvVarDefinitions", t =>
+                t.HasCheckConstraint(
+                    "CK_SandboxEnvVarDefinitions_SecretPlainValueNull",
+                    "\"IsSecret\" = 0 OR \"PlainValue\" IS NULL"));
+            b.HasKey(e => e.Id);
+            b.Property(e => e.Uid).IsRequired();
+            b.HasIndex(e => e.Uid).IsUnique();
+            b.Property(e => e.Name).IsRequired().HasMaxLength(SandboxCustomizationConstants.MaxNameLength);
+            b.Property(e => e.NormalizedName).IsRequired().HasMaxLength(SandboxCustomizationConstants.MaxNameLength);
+            b.Property(e => e.PlainValue).HasMaxLength(SandboxCustomizationConstants.MaxPlainValueLength);
+            b.Property(e => e.IsSecret).IsRequired();
+            b.Property(e => e.ExposurePolicy).HasConversion<int>().IsRequired();
+            b.Property(e => e.AllowInReadOnlyIdeation).IsRequired();
+            b.Property(e => e.Description).HasMaxLength(SandboxCustomizationConstants.MaxDescriptionLength);
+            b.Property(e => e.CreatedAt).IsRequired();
+            b.Property(e => e.UpdatedAt).IsRequired();
+
+            b.HasIndex(e => e.NormalizedName)
+                .IsUnique()
+                .HasFilter("\"WorkspaceId\" IS NULL");
+
+            b.HasIndex(e => new { e.WorkspaceId, e.NormalizedName })
+                .IsUnique()
+                .HasFilter("\"WorkspaceId\" IS NOT NULL");
+
+            b.HasOne(e => e.Workspace)
+                .WithMany(w => w.SandboxEnvVarDefinitions)
+                .HasForeignKey(e => e.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 19. WorkspaceSandboxEnvVarBinding
+        modelBuilder.Entity<WorkspaceSandboxEnvVarBinding>(b =>
+        {
+            b.HasKey(x => x.Id);
+            b.Property(x => x.IsEnabled).IsRequired();
+            b.Property(x => x.CreatedAt).IsRequired();
+            b.Property(x => x.UpdatedAt).IsRequired();
+
+            b.HasIndex(x => new { x.WorkspaceId, x.EnvVarDefinitionId }).IsUnique();
+            b.HasIndex(x => x.EnvVarDefinitionId);
+
+            b.HasOne(x => x.Workspace)
+                .WithMany(w => w.SandboxEnvVarBindings)
+                .HasForeignKey(x => x.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne(x => x.EnvVarDefinition)
+                .WithMany(e => e.WorkspaceBindings)
+                .HasForeignKey(x => x.EnvVarDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 20. SandboxReferenceMount (WorkspaceId == null is Global; Cascade delete prevents promotion to Global)
+        modelBuilder.Entity<SandboxReferenceMount>(b =>
+        {
+            b.ToTable("SandboxReferenceMounts", t =>
+                t.HasCheckConstraint(
+                    "CK_SandboxReferenceMounts_SourceKindExclusivity",
+                    "(\"SourceKind\" = 0 AND \"TargetWorkspaceUid\" IS NOT NULL AND \"HostDirectoryPath\" IS NULL) OR (\"SourceKind\" = 1 AND \"TargetWorkspaceUid\" IS NULL AND \"HostDirectoryPath\" IS NOT NULL)"));
+            b.HasKey(m => m.Id);
+            b.Property(m => m.Uid).IsRequired();
+            b.HasIndex(m => m.Uid).IsUnique();
+            b.Property(m => m.Alias).IsRequired().HasMaxLength(SandboxCustomizationConstants.MaxAliasLength);
+            b.Property(m => m.NormalizedAlias).IsRequired().HasMaxLength(SandboxCustomizationConstants.MaxAliasLength);
+            b.Property(m => m.SourceKind).HasConversion<int>().IsRequired();
+            b.Property(m => m.TargetWorkspaceUid);
+            b.Property(m => m.HostDirectoryPath).HasMaxLength(SandboxCustomizationConstants.MaxHostDirectoryPathLength);
+            b.Property(m => m.Description).HasMaxLength(SandboxCustomizationConstants.MaxDescriptionLength);
+            b.Property(m => m.CreatedAt).IsRequired();
+            b.Property(m => m.UpdatedAt).IsRequired();
+
+            b.HasIndex(m => m.NormalizedAlias)
+                .IsUnique()
+                .HasFilter("\"WorkspaceId\" IS NULL");
+
+            b.HasIndex(m => new { m.WorkspaceId, m.NormalizedAlias })
+                .IsUnique()
+                .HasFilter("\"WorkspaceId\" IS NOT NULL");
+
+            b.HasIndex(m => m.TargetWorkspaceUid);
+
+            b.HasOne(m => m.Workspace)
+                .WithMany(w => w.SandboxReferenceMounts)
+                .HasForeignKey(m => m.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // 21. WorkspaceSandboxReferenceBinding
+        modelBuilder.Entity<WorkspaceSandboxReferenceBinding>(b =>
+        {
+            b.HasKey(x => x.Id);
+            b.Property(x => x.AliasOverride).HasMaxLength(SandboxCustomizationConstants.MaxAliasLength);
+            b.Property(x => x.NormalizedAliasOverride).HasMaxLength(SandboxCustomizationConstants.MaxAliasLength);
+            b.Property(x => x.DescriptionOverride).HasMaxLength(SandboxCustomizationConstants.MaxDescriptionLength);
+            b.Property(x => x.CreatedAt).IsRequired();
+            b.Property(x => x.UpdatedAt).IsRequired();
+
+            b.HasIndex(x => new { x.WorkspaceId, x.ReferenceMountId }).IsUnique();
+            b.HasIndex(x => x.ReferenceMountId);
+
+            b.HasIndex(x => new { x.WorkspaceId, x.NormalizedAliasOverride })
+                .IsUnique()
+                .HasFilter("\"NormalizedAliasOverride\" IS NOT NULL");
+
+            b.HasOne(x => x.Workspace)
+                .WithMany(w => w.SandboxReferenceBindings)
+                .HasForeignKey(x => x.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            b.HasOne(x => x.ReferenceMount)
+                .WithMany(m => m.WorkspaceBindings)
+                .HasForeignKey(x => x.ReferenceMountId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     /// <summary>
@@ -654,6 +836,12 @@ public class AppDbContext : DbContext
     /// and dropping obsolete AgentProfiles.ThinkingTokenBudget column (Step 12.57).
     /// </summary>
     public const string RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId = "20261219231755_RemapThinkingEffortAndDropThinkingTokenBudget";
+
+    /// <summary>
+    /// Migration identifier adding two-tier sandbox customization env var/secret metadata,
+    /// read-only reference mounts, and workspace bindings (Step 12.55A).
+    /// </summary>
+    public const string AddSandboxCustomizationMigrationId = "20261230201409_AddSandboxCustomization";
 
     /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
@@ -927,6 +1115,17 @@ VALUES ('" + AddAgentProfileMaxOutputTokensMigrationId + @"', '10.0.12');";
 VALUES ('" + DropAgentProfileMaxOutputTokensMigrationId + @"', '10.0.12');";
                         await cmd.ExecuteNonQueryAsync(cancellationToken);
                     }
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('SandboxEnvVarDefinitions', 'WorkspaceSandboxEnvVarBindings', 'SandboxReferenceMounts', 'WorkspaceSandboxReferenceBindings');";
+                var sandboxCustomizationTableCount = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken));
+
+                if (sandboxCustomizationTableCount == 4)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddSandboxCustomizationMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
             }
         }

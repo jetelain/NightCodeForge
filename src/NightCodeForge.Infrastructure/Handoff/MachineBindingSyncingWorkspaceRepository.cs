@@ -12,15 +12,18 @@ namespace NightCodeForge.Infrastructure.Handoff;
 public sealed class MachineBindingSyncingWorkspaceRepository : IWorkspaceRepository
 {
     private readonly IWorkspaceRepository _inner;
+    private readonly ISandboxCustomizationRepository _sandboxCustomizationRepository;
     private readonly IMachineBindingsStore _bindingsStore;
     private readonly TimeProvider _timeProvider;
 
     public MachineBindingSyncingWorkspaceRepository(
         IWorkspaceRepository inner,
+        ISandboxCustomizationRepository sandboxCustomizationRepository,
         IMachineBindingsStore bindingsStore,
         TimeProvider timeProvider)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+        _sandboxCustomizationRepository = sandboxCustomizationRepository ?? throw new ArgumentNullException(nameof(sandboxCustomizationRepository));
         _bindingsStore = bindingsStore ?? throw new ArgumentNullException(nameof(bindingsStore));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
@@ -52,7 +55,20 @@ public sealed class MachineBindingSyncingWorkspaceRepository : IWorkspaceReposit
     public async Task DeleteAsync(int id, CancellationToken cancellationToken = default)
     {
         var existing = await _inner.GetByIdAsync(id, cancellationToken);
+        var hostRefMountUids = existing != null
+            ? (await _sandboxCustomizationRepository.GetWorkspaceReferenceMountsAsync(id, cancellationToken))
+                .Where(m => m.SourceKind == SandboxReferenceSourceKind.HostDirectory && m.Uid != Guid.Empty)
+                .Select(m => m.Uid)
+                .ToList()
+            : [];
+
         await _inner.DeleteAsync(id, cancellationToken);
+
+        foreach (var mountUid in hostRefMountUids)
+        {
+            _bindingsStore.RemoveSandboxReferencePath(mountUid);
+        }
+
         if (existing != null && existing.Uid != Guid.Empty)
         {
             _bindingsStore.RemoveWorkspaceBinding(existing.Uid);

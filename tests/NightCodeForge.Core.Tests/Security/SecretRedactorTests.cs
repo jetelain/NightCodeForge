@@ -68,6 +68,30 @@ public sealed class SecretRedactorTests
         public IReadOnlyCollection<string> GetKnownActiveSecrets() => _secrets;
     }
 
+    private sealed class StubSandboxSecretStore : ISandboxSecretStore
+    {
+        private string[] _secrets = Array.Empty<string>();
+
+        public event EventHandler<SandboxSecretChangedEventArgs>? SecretChanged;
+
+        public void SetSecrets(params string[] secrets)
+        {
+            _secrets = secrets.ToArray();
+            SecretChanged?.Invoke(this, new SandboxSecretChangedEventArgs(SandboxSecretScope.Global, null, "TEST_SECRET"));
+        }
+
+        public bool IsKeyringAvailable() => true;
+        public string? GetGlobalSecret(string name) => _secrets.FirstOrDefault();
+        public bool HasGlobalSecret(string name) => _secrets.Length > 0;
+        public void SetGlobalSecret(string name, string secretValue) => SetSecrets(secretValue);
+        public void DeleteGlobalSecret(string name) => SetSecrets();
+        public string? GetWorkspaceSecret(Guid workspaceUid, string name) => _secrets.FirstOrDefault();
+        public bool HasWorkspaceSecret(Guid workspaceUid, string name) => _secrets.Length > 0;
+        public void SetWorkspaceSecret(Guid workspaceUid, string name, string secretValue) => SetSecrets(secretValue);
+        public void DeleteWorkspaceSecret(Guid workspaceUid, string name) => SetSecrets();
+        public IReadOnlyCollection<string> GetKnownActiveSecrets() => _secrets;
+    }
+
     [Fact]
     public void Redact_PreservesNullAndEmptyStrings_AndIsIdempotent()
     {
@@ -181,22 +205,27 @@ public sealed class SecretRedactorTests
     {
         var apiKeyStore = new StubApiKeySecretStore();
         var gitHubStore = new StubGitHubTokenStore();
+        var sandboxStore = new StubSandboxSecretStore();
         apiKeyStore.SetSecrets("custom-opaque-key-alpha-1234");
         gitHubStore.SetSecrets("gh-oauth-opaque-beta-5678");
+        sandboxStore.SetSecrets("sbx-opaque-delta-4321");
 
-        using var redactor = new SecretRedactor(apiKeyStore, gitHubStore);
+        using var redactor = new SecretRedactor(apiKeyStore, gitHubStore, sandboxStore);
 
-        var initial = redactor.Redact("API=custom-opaque-key-alpha-1234 GH=gh-oauth-opaque-beta-5678");
-        Assert.Equal("API=[REDACTED] GH=[REDACTED]", initial);
+        var initial = redactor.Redact("API=custom-opaque-key-alpha-1234 GH=gh-oauth-opaque-beta-5678 SBX=sbx-opaque-delta-4321");
+        Assert.Equal("API=[REDACTED] GH=[REDACTED] SBX=[REDACTED]", initial);
 
-        // Rotate API key and clear GitHub token
+        // Rotate API key and sandbox secret, and clear GitHub token
         apiKeyStore.SetSecrets("custom-opaque-key-gamma-9999");
         gitHubStore.SetSecrets();
+        sandboxStore.SetSecrets("sbx-opaque-epsilon-8765");
 
-        var afterRotation = redactor.Redact("OLD=custom-opaque-key-alpha-1234 NEW=custom-opaque-key-gamma-9999 GH=gh-oauth-opaque-beta-5678");
+        var afterRotation = redactor.Redact("OLD=custom-opaque-key-alpha-1234 NEW=custom-opaque-key-gamma-9999 GH=gh-oauth-opaque-beta-5678 OLD_SBX=sbx-opaque-delta-4321 NEW_SBX=sbx-opaque-epsilon-8765");
         Assert.Contains("OLD=custom-opaque-key-alpha-1234", afterRotation, StringComparison.Ordinal);
         Assert.Contains("NEW=[REDACTED]", afterRotation, StringComparison.Ordinal);
         Assert.Contains("GH=gh-oauth-opaque-beta-5678", afterRotation, StringComparison.Ordinal);
+        Assert.Contains("OLD_SBX=sbx-opaque-delta-4321", afterRotation, StringComparison.Ordinal);
+        Assert.Contains("NEW_SBX=[REDACTED]", afterRotation, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -204,7 +233,7 @@ public sealed class SecretRedactorTests
     {
         var apiKeyStore = new StubApiKeySecretStore();
         apiKeyStore.SetSecrets("opaque-live-secret-987654");
-        using var redactor = new SecretRedactor(apiKeyStore, new StubGitHubTokenStore());
+        using var redactor = new SecretRedactor(apiKeyStore, new StubGitHubTokenStore(), new StubSandboxSecretStore());
         var buffer = new StreamingSecretRedactorBuffer(redactor);
 
         var normalChunk = buffer.Append("Inspecting workspace files now. ");
@@ -356,7 +385,7 @@ public sealed class SecretRedactorTests
         apiKeyStore.SetSecrets("opaque-cached-secret-alpha");
         gitHubStore.SetSecrets("opaque-cached-secret-beta");
 
-        using var redactor = new SecretRedactor(apiKeyStore, gitHubStore);
+        using var redactor = new SecretRedactor(apiKeyStore, gitHubStore, new StubSandboxSecretStore());
 
         var first = redactor.GetActiveSecretsSnapshot();
         var second = redactor.GetActiveSecretsSnapshot();
@@ -395,7 +424,7 @@ public sealed class SecretRedactorTests
         var apiKeyStore = new StubApiKeySecretStore();
         const string activeSecret = "opaque-active-secret-token-1234";
         apiKeyStore.SetSecrets(activeSecret);
-        using var redactor = new SecretRedactor(apiKeyStore, new StubGitHubTokenStore());
+        using var redactor = new SecretRedactor(apiKeyStore, new StubGitHubTokenStore(), new StubSandboxSecretStore());
         var buffer = new StreamingSecretRedactorBuffer(redactor);
 
         // 1. Split inline env assignments

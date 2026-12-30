@@ -178,6 +178,18 @@ public class EfCoreWorkspaceRepository : IWorkspaceRepository
         var workspace = await context.Workspaces.FindAsync(new object[] { id }, cancellationToken);
         if (workspace != null)
         {
+            if (workspace.Uid != Guid.Empty)
+            {
+                var dependentRefMounts = await context.SandboxReferenceMounts
+                    .Where(m => m.SourceKind == SandboxReferenceSourceKind.WorkspaceClone && m.TargetWorkspaceUid == workspace.Uid)
+                    .ToListAsync(cancellationToken);
+
+                if (dependentRefMounts.Count > 0)
+                {
+                    context.SandboxReferenceMounts.RemoveRange(dependentRefMounts);
+                }
+            }
+
             context.Workspaces.Remove(workspace);
             await context.SaveChangesAsync(cancellationToken);
         }

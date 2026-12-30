@@ -85,6 +85,7 @@ public static class BenchmarkCliServiceCollectionExtensions
         // 1. DB-free, SignalR-free, Hangfire-free execution infrastructure
         services.TryAddSingleton<IApiKeySecretStore>(_ => new EnvironmentBenchmarkApiKeySecretStore(config.ApiKey));
         services.TryAddSingleton<IGitHubTokenStore, NoOpBenchmarkGitHubTokenStore>();
+        services.TryAddSingleton<ISandboxSecretStore, NoOpBenchmarkSandboxSecretStore>();
         services.TryAddSingleton<ISecretRedactor, SecretRedactor>();
         services.AddNightCodeForgeExecutionInfrastructure();
 

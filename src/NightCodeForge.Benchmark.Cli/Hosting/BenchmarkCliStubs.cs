@@ -342,6 +342,40 @@ public sealed class NoOpBenchmarkGitHubTokenStore : IGitHubTokenStore
 }
 
 /// <summary>
+/// Disabled <see cref="ISandboxSecretStore"/> stub for standalone benchmark CLI mode.
+/// </summary>
+public sealed class NoOpBenchmarkSandboxSecretStore : ISandboxSecretStore
+{
+#pragma warning disable CS0067 // Event required by ISandboxSecretStore; benchmark mode has no mutable secret store.
+    public event EventHandler<SandboxSecretChangedEventArgs>? SecretChanged;
+#pragma warning restore CS0067
+
+    public bool IsKeyringAvailable() => false;
+
+    public string? GetGlobalSecret(string name) => null;
+
+    public bool HasGlobalSecret(string name) => false;
+
+    public void SetGlobalSecret(string name, string secretValue) =>
+        throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public void DeleteGlobalSecret(string name) =>
+        throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public string? GetWorkspaceSecret(Guid workspaceUid, string name) => null;
+
+    public bool HasWorkspaceSecret(Guid workspaceUid, string name) => false;
+
+    public void SetWorkspaceSecret(Guid workspaceUid, string name, string secretValue) =>
+        throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public void DeleteWorkspaceSecret(Guid workspaceUid, string name) =>
+        throw new NotSupportedException("OS keyring writes are not supported in standalone benchmark CLI mode.");
+
+    public IReadOnlyCollection<string> GetKnownActiveSecrets() => Array.Empty<string>();
+}
+
+/// <summary>
 /// Disabled <see cref="IBacklogMutationToolService"/> stub ensuring benchmark DI remains free of DB backlog engines.
 /// </summary>
 public sealed class DisabledBenchmarkBacklogMutationToolService : IBacklogMutationToolService

@@ -604,6 +604,133 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.ToTable("Questions");
                 });
 
+            modelBuilder.Entity("NightCodeForge.Core.Domain.SandboxEnvVarDefinition", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("AllowInReadOnlyIdeation")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ExposurePolicy")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsSecret")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PlainValue")
+                        .HasMaxLength(16384)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Uid")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("WorkspaceId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique()
+                        .HasFilter("\"WorkspaceId\" IS NULL");
+
+                    b.HasIndex("Uid")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "NormalizedName")
+                        .IsUnique()
+                        .HasFilter("\"WorkspaceId\" IS NOT NULL");
+
+                    b.ToTable("SandboxEnvVarDefinitions", t =>
+                        {
+                            t.HasCheckConstraint("CK_SandboxEnvVarDefinitions_SecretPlainValueNull", "\"IsSecret\" = 0 OR \"PlainValue\" IS NULL");
+                        });
+                });
+
+            modelBuilder.Entity("NightCodeForge.Core.Domain.SandboxReferenceMount", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Alias")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HostDirectoryPath")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NormalizedAlias")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SourceKind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("TargetWorkspaceUid")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Uid")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("WorkspaceId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedAlias")
+                        .IsUnique()
+                        .HasFilter("\"WorkspaceId\" IS NULL");
+
+                    b.HasIndex("TargetWorkspaceUid");
+
+                    b.HasIndex("Uid")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId", "NormalizedAlias")
+                        .IsUnique()
+                        .HasFilter("\"WorkspaceId\" IS NOT NULL");
+
+                    b.ToTable("SandboxReferenceMounts", t =>
+                        {
+                            t.HasCheckConstraint("CK_SandboxReferenceMounts_SourceKindExclusivity", "(\"SourceKind\" = 0 AND \"TargetWorkspaceUid\" IS NOT NULL AND \"HostDirectoryPath\" IS NULL) OR (\"SourceKind\" = 1 AND \"TargetWorkspaceUid\" IS NULL AND \"HostDirectoryPath\" IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("NightCodeForge.Core.Domain.StageCheckpoint", b =>
                 {
                     b.Property<int>("Id")
@@ -1055,6 +1182,81 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.ToTable("Workspaces");
                 });
 
+            modelBuilder.Entity("NightCodeForge.Core.Domain.WorkspaceSandboxEnvVarBinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("EnvVarDefinitionId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("WorkspaceId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EnvVarDefinitionId");
+
+                    b.HasIndex("WorkspaceId", "EnvVarDefinitionId")
+                        .IsUnique();
+
+                    b.ToTable("WorkspaceSandboxEnvVarBindings");
+                });
+
+            modelBuilder.Entity("NightCodeForge.Core.Domain.WorkspaceSandboxReferenceBinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AliasOverride")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DescriptionOverride")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NormalizedAliasOverride")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ReferenceMountId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("WorkspaceId")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReferenceMountId");
+
+                    b.HasIndex("WorkspaceId", "NormalizedAliasOverride")
+                        .IsUnique()
+                        .HasFilter("\"NormalizedAliasOverride\" IS NOT NULL");
+
+                    b.HasIndex("WorkspaceId", "ReferenceMountId")
+                        .IsUnique();
+
+                    b.ToTable("WorkspaceSandboxReferenceBindings");
+                });
+
             modelBuilder.Entity("NightCodeForge.Core.Domain.AgentProfile", b =>
                 {
                     b.HasOne("NightCodeForge.Core.Domain.Workspace", "Workspace")
@@ -1142,6 +1344,26 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("ForgeTask");
+                });
+
+            modelBuilder.Entity("NightCodeForge.Core.Domain.SandboxEnvVarDefinition", b =>
+                {
+                    b.HasOne("NightCodeForge.Core.Domain.Workspace", "Workspace")
+                        .WithMany("SandboxEnvVarDefinitions")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Workspace");
+                });
+
+            modelBuilder.Entity("NightCodeForge.Core.Domain.SandboxReferenceMount", b =>
+                {
+                    b.HasOne("NightCodeForge.Core.Domain.Workspace", "Workspace")
+                        .WithMany("SandboxReferenceMounts")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Workspace");
                 });
 
             modelBuilder.Entity("NightCodeForge.Core.Domain.StageCheckpoint", b =>
@@ -1236,6 +1458,44 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Navigation("Workspace");
                 });
 
+            modelBuilder.Entity("NightCodeForge.Core.Domain.WorkspaceSandboxEnvVarBinding", b =>
+                {
+                    b.HasOne("NightCodeForge.Core.Domain.SandboxEnvVarDefinition", "EnvVarDefinition")
+                        .WithMany("WorkspaceBindings")
+                        .HasForeignKey("EnvVarDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NightCodeForge.Core.Domain.Workspace", "Workspace")
+                        .WithMany("SandboxEnvVarBindings")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("EnvVarDefinition");
+
+                    b.Navigation("Workspace");
+                });
+
+            modelBuilder.Entity("NightCodeForge.Core.Domain.WorkspaceSandboxReferenceBinding", b =>
+                {
+                    b.HasOne("NightCodeForge.Core.Domain.SandboxReferenceMount", "ReferenceMount")
+                        .WithMany("WorkspaceBindings")
+                        .HasForeignKey("ReferenceMountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("NightCodeForge.Core.Domain.Workspace", "Workspace")
+                        .WithMany("SandboxReferenceBindings")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ReferenceMount");
+
+                    b.Navigation("Workspace");
+                });
+
             modelBuilder.Entity("NightCodeForge.Core.Domain.Conversation", b =>
                 {
                     b.Navigation("Turns");
@@ -1262,6 +1522,16 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Navigation("Questions");
                 });
 
+            modelBuilder.Entity("NightCodeForge.Core.Domain.SandboxEnvVarDefinition", b =>
+                {
+                    b.Navigation("WorkspaceBindings");
+                });
+
+            modelBuilder.Entity("NightCodeForge.Core.Domain.SandboxReferenceMount", b =>
+                {
+                    b.Navigation("WorkspaceBindings");
+                });
+
             modelBuilder.Entity("NightCodeForge.Core.Domain.TaskAttachment", b =>
                 {
                     b.Navigation("TaskLinks");
@@ -1281,6 +1551,14 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Navigation("Attachments");
 
                     b.Navigation("Conversations");
+
+                    b.Navigation("SandboxEnvVarBindings");
+
+                    b.Navigation("SandboxEnvVarDefinitions");
+
+                    b.Navigation("SandboxReferenceBindings");
+
+                    b.Navigation("SandboxReferenceMounts");
 
                     b.Navigation("Tasks");
 
