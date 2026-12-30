@@ -4,6 +4,7 @@ using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Benchmark.Cli.Verification;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Benchmark.Cli.Datasets;
 
@@ -17,6 +18,7 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
     private readonly IBenchmarkWorkspaceManager _workspaceManager;
     private readonly IBenchmarkVerifier _verifier;
     private readonly IBenchmarkToolchainPreflightValidator _toolchainPreflightValidator;
+    private readonly IBenchmarkDependencyPrewarmer _dependencyPrewarmer;
     private readonly ILogger<BenchmarkDatasetValidator> _logger;
 
     public BenchmarkDatasetValidator(
@@ -24,12 +26,14 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
         IBenchmarkWorkspaceManager workspaceManager,
         IBenchmarkVerifier verifier,
         IBenchmarkToolchainPreflightValidator toolchainPreflightValidator,
+        IBenchmarkDependencyPrewarmer dependencyPrewarmer,
         ILogger<BenchmarkDatasetValidator> logger)
     {
         _datasetLoader = datasetLoader ?? throw new ArgumentNullException(nameof(datasetLoader));
         _workspaceManager = workspaceManager ?? throw new ArgumentNullException(nameof(workspaceManager));
         _verifier = verifier ?? throw new ArgumentNullException(nameof(verifier));
         _toolchainPreflightValidator = toolchainPreflightValidator ?? throw new ArgumentNullException(nameof(toolchainPreflightValidator));
+        _dependencyPrewarmer = dependencyPrewarmer ?? throw new ArgumentNullException(nameof(dependencyPrewarmer));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -267,6 +271,41 @@ public sealed class BenchmarkDatasetValidator : IBenchmarkDatasetValidator
             }
 
             handle = await _workspaceManager.ProvisionAsync(instance, category, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (verifyWithTests && category != BenchmarkProblemCategory.TaskReview)
+            {
+                var prewarmResult = await _dependencyPrewarmer
+                    .PrewarmAsync(
+                        instance,
+                        handle.WorkspacePath,
+                        SandboxMountTable.WorkspaceVirtualRoot,
+                        ExecutionMode.ContainerSandbox,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+                if (!prewarmResult.Succeeded)
+                {
+                    sw.Stop();
+                    var errorMsg = string.IsNullOrWhiteSpace(prewarmResult.ErrorMessage)
+                        ? $"Dependency pre-warm failed for '{instance.InstanceId}'."
+                        : prewarmResult.ErrorMessage;
+                    if (!string.IsNullOrWhiteSpace(prewarmResult.DiagnosticOutput))
+                    {
+                        errorMsg = $"{errorMsg}\n{prewarmResult.DiagnosticOutput}";
+                    }
+
+                    return new BenchmarkInstanceValidationResult
+                    {
+                        InstanceId = instance.InstanceId,
+                        Category = category,
+                        Language = instance.Language,
+                        Repo = instance.Repo,
+                        Passed = false,
+                        ErrorMessage = errorMsg,
+                        DurationMs = sw.ElapsedMilliseconds,
+                        Warnings = warnings
+                    };
+                }
+            }
 
             var (passed, summary, error) = category switch
             {

@@ -67,6 +67,8 @@ public sealed class BenchmarkCliDependencyInjectionTests
         var datasetValidator = sp.GetRequiredService<IBenchmarkDatasetValidator>();
         var customImageBuilder = sp.GetRequiredService<IBenchmarkCustomImageBuilder>();
         var preflightValidator = sp.GetRequiredService<IBenchmarkToolchainPreflightValidator>();
+        var cacheIsolation = sp.GetRequiredService<IBenchmarkCacheIsolationService>();
+        var dependencyPrewarmer = sp.GetRequiredService<IBenchmarkDependencyPrewarmer>();
         var workspaceManager = sp.GetRequiredService<IBenchmarkWorkspaceManager>();
         var verifier = sp.GetRequiredService<IBenchmarkVerifier>();
         var provenanceProvider = sp.GetRequiredService<IBenchmarkProvenanceProvider>();
@@ -96,6 +98,8 @@ public sealed class BenchmarkCliDependencyInjectionTests
         Assert.NotNull(datasetValidator);
         Assert.NotNull(customImageBuilder);
         Assert.NotNull(preflightValidator);
+        Assert.NotNull(cacheIsolation);
+        Assert.NotNull(dependencyPrewarmer);
         Assert.NotNull(workspaceManager);
         Assert.NotNull(verifier);
         Assert.NotNull(provenanceProvider);

@@ -27,7 +27,7 @@ All `v0.1.0` feature streams—Tier 1 Ideation Backlog Management & Mobile/Tails
 ### 🛡️ `v0.2` — Container Infrastructure, Security & Operator CLI
 
 #### Track 2A — Cross-Platform Layered Container Images & Isolated Toolchains
-*(Completed — archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md) (`12.45A`, `12.45B`). Aligned with Bug Fix [Step 11.68: Clean Offline Benchmark Pre-Warm, Isolated Caches & Host Tool/Mount Hardening](../fixes/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md).)*
+*(Completed — archived in [`docs/archive/12_EXTEND_FEATURES.md`](../archive/12_EXTEND_FEATURES.md) (`12.45A`, `12.45B`). Aligned with Bug Fix [Step 11.68: Clean Offline Benchmark Pre-Warm, Isolated Caches & Host Tool/Mount Hardening](../archive/phase-11/STEP_11_68_OFFLINE_BENCHMARK_PREWARM_AND_CACHE_ISOLATION.md).)*
 
 #### Track 2B — Sandbox Customization, Keyring Secrets & Reference Mounts
 

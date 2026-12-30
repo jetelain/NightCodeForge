@@ -29,6 +29,8 @@ public static class BenchmarkServiceCollectionExtensions
         services.TryAddSingleton<IBenchmarkLlmJudge, BenchmarkLlmJudge>();
         services.TryAddSingleton<IBenchmarkCustomImageBuilder, BenchmarkCustomImageBuilder>();
         services.TryAddSingleton<IBenchmarkToolchainPreflightValidator, BenchmarkToolchainPreflightValidator>();
+        services.TryAddSingleton<IBenchmarkCacheIsolationService, BenchmarkCacheIsolationService>();
+        services.TryAddScoped<IBenchmarkDependencyPrewarmer, BenchmarkDependencyPrewarmer>();
         services.TryAddScoped<IBenchmarkVerifier, BenchmarkVerifier>();
         services.TryAddSingleton<IBenchmarkProvenanceProvider, BenchmarkProvenanceProvider>();
         services.TryAddScoped<ICrucibleBenchmarkRunner, CrucibleBenchmarkRunner>();

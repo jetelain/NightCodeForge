@@ -81,6 +81,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -172,6 +173,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -227,6 +229,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             llmJudge,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -280,6 +283,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -436,6 +440,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -530,6 +535,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -610,6 +616,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var result = await verifier.VerifyAsync(
@@ -638,6 +645,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -673,6 +681,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var longBeforeBody = new string('x', BenchmarkDefaults.MinimumReadyBodyChars + 20);
@@ -885,6 +894,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var trxInstance = new BenchmarkInstance
@@ -970,6 +980,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             envProvider.Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -1045,6 +1056,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             envProvider.Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         const string testPatch = """
@@ -1271,6 +1283,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         await verifier.VerifyAsync(
@@ -2079,6 +2092,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         // Approve review with non-empty FailToPass/PassToPass reports 0/0 when tests are skipped
@@ -2161,6 +2175,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -2357,6 +2372,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new BenchmarkLlmJudge(factory.Object, NullLogger<BenchmarkLlmJudge>.Instance),
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var trResult = await verifier.VerifyAsync(
@@ -2525,8 +2541,9 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.DoesNotContain("ncf-pip-constraints.txt\"", wrappedDefault);
         Assert.DoesNotContain("if ! pytest --version", wrappedDefault);
         Assert.DoesNotContain("command -v pytest", wrappedDefault);
+        Assert.Contains("if [ -x /workspace/.venv/bin/pytest ]; then export PATH=\"/workspace/.venv/bin:$PATH\";", wrappedDefault);
         Assert.Contains("if [ ! -x /tmp/ncf-bench-venv/bin/pytest ]; then", wrappedDefault);
-        Assert.Contains("export PATH=\"/tmp/ncf-bench-venv/bin:$PATH\" && { pytest --junitxml=/workspace/.ncf-bench-results/junit.xml; }", wrappedDefault);
+        Assert.Contains("export PATH=\"/tmp/ncf-bench-venv/bin:$PATH\"; fi && { pytest --junitxml=/workspace/.ncf-bench-results/junit.xml; }", wrappedDefault);
         Assert.Contains("if [ -f /tmp/ncf-bench-venv/.ncf-pip-constraints ]; then rm -rf /tmp/ncf-bench-venv /tmp/ncf-pip-constraints.txt; fi", wrappedDefault);
 
         var wrappedNode = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
@@ -2602,7 +2619,8 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.Contains(".ncf-pip-constraints", wrappedPinned);
         Assert.DoesNotContain("if ! pytest --version >/dev/null 2>&1; then", wrappedPinned);
         Assert.Contains("if [ ! -x /tmp/ncf-bench-venv/bin/pytest ] || [ ! -f /tmp/ncf-bench-venv/.ncf-pip-constraints ]; then", wrappedPinned);
-        Assert.Contains("export PATH=\"/tmp/ncf-bench-venv/bin:$PATH\" && { pytest --junitxml=/workspace/.ncf-bench-results/junit.xml; }", wrappedPinned);
+        Assert.Contains("if [ -x /workspace/.venv/bin/pytest ] && [ \"${PIP_NO_INDEX:-}\" = \"1\" ]; then export PATH=\"/workspace/.venv/bin:$PATH\";", wrappedPinned);
+        Assert.Contains("export PATH=\"/tmp/ncf-bench-venv/bin:$PATH\"; fi && { pytest --junitxml=/workspace/.ncf-bench-results/junit.xml; }", wrappedPinned);
     }
 
     [Fact]
@@ -2755,6 +2773,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -2888,6 +2907,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -2944,6 +2964,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3056,6 +3077,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var spec = "---\nid: 42\nstatus: Open\ndifficulty: standard\n---\n\nInitial spec.";
@@ -3114,6 +3136,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var spec = "---\nid: 43\nstatus: Open\ndifficulty: standard\n---\n\nInitial spec.";
@@ -3176,6 +3199,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             envProvider.Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3234,6 +3258,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             envProvider.Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3312,6 +3337,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3447,6 +3473,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3553,6 +3580,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3626,6 +3654,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3689,6 +3718,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3748,6 +3778,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3854,6 +3885,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -3941,6 +3973,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var needsClarificationInstance = new BenchmarkInstance
@@ -4053,6 +4086,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -4168,6 +4202,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -4361,6 +4396,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             containerFactory.Object,
             envProvider.Object,
             judge.Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         // Zero-assertion instance (FailToPass and PassToPass both empty)
@@ -4428,6 +4464,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             envProvider.Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var instance = new BenchmarkInstance
@@ -4470,6 +4507,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var handle = new BenchmarkWorkspaceHandle
@@ -4583,6 +4621,7 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
             new Mock<IContainerEnvironmentFactory>().Object,
             new Mock<IExecutionEnvironmentProvider>().Object,
             new Mock<IBenchmarkLlmJudge>().Object,
+            CreateDefaultCacheIsolation(),
             NullLogger<BenchmarkVerifier>.Instance);
 
         var beforeMd = $"---\nid: 901\ntitle: \"Task review rubric check\"\nstatus: Open\ndifficulty: {initialDifficulty}\n---\n\nUpdate handler logic.";
@@ -4689,5 +4728,156 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.True(process.WaitForExit(10_000), $"git {string.Join(' ', args)} timed out.");
         Assert.True(process.ExitCode == 0, $"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr}");
         return stdout;
+    }
+
+    [Fact]
+    public async Task Step1168_VerifyImplementationTests_OfflineFirstAndOnlineFallbackOnMissingDependency()
+    {
+        var ws = Path.Combine(_tempDir, "ws-offline-fb");
+        Directory.CreateDirectory(Path.Combine(ws, ".venv", "bin"));
+        await File.WriteAllTextAsync(Path.Combine(ws, ".venv", ".ncf-bench-deps-ok"), "");
+        await File.WriteAllTextAsync(Path.Combine(ws, ".venv", "bin", "pytest"), "#!/bin/sh\n");
+
+        var capturedScopes = new List<SandboxScopeDescriptor>();
+        var isolatedCaches = new PackageCacheOverrides(
+            NugetPackageCachePath: Path.Combine(_tempDir, "cache", "nuget"),
+            UvCachePath: Path.Combine(_tempDir, "cache", "uv"));
+
+        string? offlineCmd = null;
+        var offlineEnv = new Mock<IExecutionEnvironment>();
+        offlineEnv.Setup(e => e.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<int?>(),
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<string, string?, int?, IReadOnlyDictionary<string, string>?, CancellationToken>((cmd, _, _, _, _) => offlineCmd = cmd)
+            .ReturnsAsync(new CommandResult(2, string.Empty, "ModuleNotFoundError: No module named 'new_test_dep'", TimeSpan.FromMilliseconds(50)));
+
+        string? onlineCmd = null;
+        var onlineEnv = new Mock<IExecutionEnvironment>();
+        onlineEnv.Setup(e => e.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<int?>(),
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<string, string?, int?, IReadOnlyDictionary<string, string>?, CancellationToken>((cmd, _, _, _, _) => onlineCmd = cmd)
+            .ReturnsAsync(new CommandResult(0, "1 passed", string.Empty, TimeSpan.FromMilliseconds(50)));
+
+        var factoryMock = new Mock<IContainerEnvironmentFactory>();
+        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .Callback<SandboxScopeDescriptor, CancellationToken>((s, _) => capturedScopes.Add(s))
+            .ReturnsAsync(() => capturedScopes.Count == 1 ? offlineEnv.Object : onlineEnv.Object);
+
+        var cacheIsolation = new Mock<IBenchmarkCacheIsolationService>();
+        cacheIsolation.Setup(c => c.ResolvePackageCacheOverrides()).Returns(isolatedCaches);
+
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            factoryMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            cacheIsolation.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "py-fb",
+            Language = BenchmarkLanguages.Python,
+            Repo = "owner/repo",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            TestResultFormat = TestResultFormat.ExitCode
+        };
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "py-fb",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = ws,
+            BaseCommit = "abc"
+        };
+
+        var result = await verifier.RunImplementationTestsAsync(instance, handle, patchToApply: null, ExecutionMode.ContainerSandbox);
+
+        Assert.True(result.Passed);
+        Assert.Equal(2, capturedScopes.Count);
+        Assert.True(capturedScopes[0].DisableNetwork);
+        Assert.True(capturedScopes[0].ReadOnlyPackageCaches);
+        Assert.Equal(isolatedCaches, capturedScopes[0].PackageCacheOverrides);
+        Assert.Contains("/workspace/.venv/bin", capturedScopes[0].ExtraPathDirectories!);
+        Assert.False(capturedScopes[1].DisableNetwork);
+        Assert.False(capturedScopes[1].ReadOnlyPackageCaches);
+        Assert.Equal(isolatedCaches, capturedScopes[1].PackageCacheOverrides);
+        Assert.Contains("retrying online", result.VerificationLog);
+        Assert.NotNull(offlineCmd);
+        Assert.NotNull(onlineCmd);
+        Assert.DoesNotContain("/workspace/.venv/bin/pip install", offlineCmd);
+        Assert.Contains("/workspace/.venv/bin/pip install", onlineCmd);
+    }
+
+    [Fact]
+    public void Step1168_HasPrewarmedWorkspaceDependencies_Rust_UsesCacheIsolationServiceForDefaultTildeRoot()
+    {
+        var ws = Path.Combine(_tempDir, "ws-rust-tilde");
+        Directory.CreateDirectory(ws);
+        var defaultTildeCaches = new PackageCacheOverrides(CargoCachePath: "~/.nightcodeforge/benchmarks/cache/cargo");
+
+        Assert.False(BenchmarkVerifier.HasPrewarmedWorkspaceDependencies(ws, BenchmarkLanguages.Rust, defaultTildeCaches, () => false));
+        Assert.True(BenchmarkVerifier.HasPrewarmedWorkspaceDependencies(ws, BenchmarkLanguages.Rust, defaultTildeCaches, () => true));
+    }
+
+    [Fact]
+    public void Step1168_WrapWithContainerDependencySetup_ForceReinstallAndPep660RelocationAndMissingDepMarkers()
+    {
+        // Python: forceReinstallDeps=true bypasses /workspace/.venv ready marker and re-runs pip install
+        var pyForced = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
+            "pytest --junitxml=/workspace/.ncf-bench-results/junit.xml",
+            BenchmarkLanguages.Python,
+            ExecutionMode.ContainerSandbox,
+            ["Werkzeug<3.0"],
+            forceReinstallDeps: true);
+        Assert.Contains("if [ -d /workspace/.venv/bin ]; then", pyForced);
+        Assert.Contains("/workspace/.venv/bin/pip install", pyForced);
+        Assert.Contains("touch /workspace/.venv/.ncf-bench-deps-ok", pyForced);
+        Assert.DoesNotContain("elif [ -x /workspace/.venv/bin/pytest ] && [ -f /workspace/.venv/.ncf-bench-deps-ok ]", pyForced);
+
+        // Python: PEP 660 __editable__*.py and direct_url.json included in relocation trigger and sed rewrite
+        var pyNormal = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
+            "pytest",
+            BenchmarkLanguages.Python,
+            ExecutionMode.ContainerSandbox);
+        Assert.Contains("site-packages/__editable__*.py", pyNormal);
+        Assert.Contains("site-packages/*.dist-info/direct_url.json", pyNormal);
+        Assert.Contains("grep -qlE '/workspace/task-[0-9]+'", pyNormal);
+
+        // Node: forceReinstallDeps=true sets ncf_node_deps_ready=0 unconditionally (bypassing node_modules/.ncf-bench-deps-ok)
+        var nodeForced = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
+            "npm test",
+            BenchmarkLanguages.JavaScript,
+            ExecutionMode.ContainerSandbox,
+            pipConstraints: null,
+            forceReinstallDeps: true);
+        Assert.Contains("ncf_node_deps_ready=0 && if [ -f package.json ]", nodeForced);
+        Assert.DoesNotContain("if [ -f node_modules/.ncf-bench-deps-ok ]", nodeForced);
+
+        // Node: default (forceReinstallDeps=false) still honors ready marker
+        var nodeNormal = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
+            "npm test",
+            BenchmarkLanguages.JavaScript,
+            ExecutionMode.ContainerSandbox);
+        Assert.Contains("if [ -f node_modules/.ncf-bench-deps-ok ]", nodeNormal);
+
+        // Missing dependency markers include Cargo offline HTTP error, failed to get, and NuGet NU1100
+        Assert.True(BenchmarkTestCommandResolver.HasMissingDependencySignature("error: attempting to make an HTTP request, but --offline was specified"));
+        Assert.True(BenchmarkTestCommandResolver.HasMissingDependencySignature("error: failed to get `serde` as a dependency of package `app`"));
+        Assert.True(BenchmarkTestCommandResolver.HasMissingDependencySignature("error NU1100: Unable to resolve 'Foo (>= 1.0.0)'"));
+    }
+
+    private static IBenchmarkCacheIsolationService CreateDefaultCacheIsolation()
+    {
+        var mock = new Mock<IBenchmarkCacheIsolationService>();
+        mock.Setup(c => c.ResolvePackageCacheOverrides()).Returns(new PackageCacheOverrides());
+        return mock.Object;
     }
 }

@@ -557,6 +557,7 @@ public sealed class RunBenchmarkCommandTests : IDisposable
             envProvider.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var options = new RunCommandOptions
@@ -815,5 +816,19 @@ public sealed class RunBenchmarkCommandTests : IDisposable
 
         Assert.NotNull(captured);
         Assert.True(captured.DisqualifyOnAntiCheat);
+    }
+
+    private static IBenchmarkDependencyPrewarmer CreateDefaultPrewarmer()
+    {
+        var mock = new Mock<IBenchmarkDependencyPrewarmer>();
+        mock.Setup(p => p.ResolveCacheOverrides()).Returns(new PackageCacheOverrides());
+        mock.Setup(p => p.PrewarmAsync(
+                It.IsAny<BenchmarkInstance>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<ExecutionMode>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkPrewarmResult(Succeeded: true, ExtraPathDirectories: Array.Empty<string>(), DurationMs: 0));
+        return mock.Object;
     }
 }

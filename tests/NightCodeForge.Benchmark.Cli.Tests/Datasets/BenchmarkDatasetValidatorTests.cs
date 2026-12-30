@@ -7,6 +7,7 @@ using NightCodeForge.Benchmark.Cli.Datasets;
 using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Benchmark.Cli.Tests.Datasets;
 
@@ -81,6 +82,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var progress = new List<string>();
@@ -174,6 +176,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -226,6 +229,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var crReport = await validator.ValidateAsync(crDataset, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -292,6 +296,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             new Mock<IBenchmarkWorkspaceManager>().Object,
             new Mock<IBenchmarkVerifier>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var ex = await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
@@ -387,6 +392,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             new Mock<IBenchmarkVerifier>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var failedReport = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -489,6 +495,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var verifyReport = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -534,6 +541,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             new Mock<IBenchmarkVerifier>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -572,6 +580,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             new Mock<IBenchmarkVerifier>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var failedReport = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -632,6 +641,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             new Mock<IBenchmarkVerifier>().Object,
             preflight.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -690,6 +700,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             new Mock<IBenchmarkWorkspaceManager>().Object,
             new Mock<IBenchmarkVerifier>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
         var datasetPath = Path.Combine(_tempDir, "ad-hoc.jsonl");
         await File.WriteAllTextAsync(datasetPath,
@@ -743,6 +754,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -826,6 +838,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
@@ -882,6 +895,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -929,6 +943,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -1047,6 +1062,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -1120,6 +1136,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -1189,6 +1206,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -1270,6 +1288,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -1340,6 +1359,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             Mock.Of<IBenchmarkVerifier>(),
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var progress = new List<string>();
@@ -1428,6 +1448,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             Mock.Of<IBenchmarkVerifier>(),
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var unstrippedReport = await validator.ValidateAsync(
@@ -1542,6 +1563,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -1626,6 +1648,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             Mock.Of<IBenchmarkVerifier>(),
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -1691,6 +1714,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             Mock.Of<IBenchmarkVerifier>(),
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: false, progressCallback: null);
@@ -2261,6 +2285,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             Mock.Of<IBenchmarkWorkspaceManager>(),
             Mock.Of<IBenchmarkVerifier>(),
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         await Assert.ThrowsAsync<BenchmarkDatasetException>(() =>
@@ -2339,6 +2364,7 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
             workspaceManager.Object,
             verifier.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            CreateDefaultPrewarmer(),
             NullLogger<BenchmarkDatasetValidator>.Instance);
 
         var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
@@ -2346,5 +2372,79 @@ public sealed class BenchmarkDatasetValidatorTests : IDisposable
         Assert.True(report.AllPassed, Assert.Single(report.Results).ErrorMessage);
         var result = Assert.Single(report.Results);
         Assert.True(result.Passed);
+    }
+
+    [Fact]
+    public async Task ValidateAsync_VerifyWithTests_RunsPrewarmAtWorkspaceRootAndFailsFastOnPrewarmFailure()
+    {
+        var datasetPath = Path.Combine(_tempDir, "prewarm-val.jsonl");
+        await File.WriteAllTextAsync(datasetPath, """
+        {"instance_id":"pw-1","category":"Implementation","language":"python","repo":"owner/repo","base_commit":"abc","problem_statement":"Bug","patch":"diff1","fail_to_pass":["T1"]}
+        """);
+
+        var ws = Path.Combine(_tempDir, "pw-ws");
+        Directory.CreateDirectory(ws);
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "pw-1",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = ws,
+            BaseCommit = "abc"
+        };
+
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(handle);
+
+        var verifier = new Mock<IBenchmarkVerifier>();
+        var prewarmer = new Mock<IBenchmarkDependencyPrewarmer>();
+        prewarmer.Setup(p => p.PrewarmAsync(
+                It.IsAny<BenchmarkInstance>(),
+                ws,
+                "/workspace",
+                ExecutionMode.ContainerSandbox,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkPrewarmResult(
+                Succeeded: false,
+                ExtraPathDirectories: Array.Empty<string>(),
+                DurationMs: 25,
+                DiagnosticOutput: "pip install failed",
+                ErrorMessage: "Dependency pre-warm (Python) failed with exit code 1."));
+
+        var validator = new BenchmarkDatasetValidator(
+            _loader,
+            workspaceManager.Object,
+            verifier.Object,
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            prewarmer.Object,
+            NullLogger<BenchmarkDatasetValidator>.Instance);
+
+        var report = await validator.ValidateAsync(datasetPath, null, null, null, verifyWithTests: true, progressCallback: null);
+
+        Assert.False(report.AllPassed);
+        var res = Assert.Single(report.Results);
+        Assert.Contains("exit code 1", res.ErrorMessage);
+        Assert.Contains("pip install failed", res.ErrorMessage);
+        verifier.Verify(v => v.RunImplementationTestsAsync(
+            It.IsAny<BenchmarkInstance>(),
+            It.IsAny<BenchmarkWorkspaceHandle>(),
+            It.IsAny<string?>(),
+            It.IsAny<ExecutionMode>(),
+            It.IsAny<bool>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static IBenchmarkDependencyPrewarmer CreateDefaultPrewarmer()
+    {
+        var mock = new Mock<IBenchmarkDependencyPrewarmer>();
+        mock.Setup(p => p.ResolveCacheOverrides()).Returns(new PackageCacheOverrides());
+        mock.Setup(p => p.PrewarmAsync(
+                It.IsAny<BenchmarkInstance>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<ExecutionMode>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkPrewarmResult(Succeeded: true, ExtraPathDirectories: Array.Empty<string>(), DurationMs: 0));
+        return mock.Object;
     }
 }

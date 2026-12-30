@@ -1,4 +1,5 @@
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Interfaces;
 
 namespace NightCodeForge.Benchmark.Cli.Models;
 
@@ -140,6 +141,56 @@ public interface IBenchmarkToolchainPreflightValidator
     Task<string?> ValidateAsync(
         BenchmarkInstance instance,
         BenchmarkProblemCategory category,
+        ExecutionMode executionMode,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Summary of target-repository package directories and archives removed during benchmark cache scrubbing.
+/// </summary>
+public sealed record BenchmarkCacheScrubResult(
+    int RemovedEntryCount,
+    int PreservedRequiredCount,
+    IReadOnlyList<string> RemovedEntries);
+
+/// <summary>
+/// Manages isolated benchmark package cache roots and removes target-repository packages not required
+/// as transitive dependencies at <c>BaseCommit</c> to prevent local cache source/assembly leaks.
+/// </summary>
+public interface IBenchmarkCacheIsolationService
+{
+    PackageCacheOverrides ResolvePackageCacheOverrides();
+
+    bool HasPrewarmedCargoCache();
+
+    Task<BenchmarkCacheScrubResult> ScrubTargetPackagesAsync(
+        BenchmarkInstance instance,
+        string workspacePath,
+        CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Outcome of the harness-controlled online dependency pre-warm phase run before offline agent execution.
+/// </summary>
+public sealed record BenchmarkPrewarmResult(
+    bool Succeeded,
+    IReadOnlyList<string> ExtraPathDirectories,
+    long DurationMs,
+    string? DiagnosticOutput = null,
+    string? ErrorMessage = null);
+
+/// <summary>
+/// Pre-warms workspace dependencies online inside a short-lived container (with <see cref="BenchmarkDefaults.BlockedAntiCheatHosts"/>)
+/// and scrubs target-repository packages from isolated benchmark caches before offline agent execution.
+/// </summary>
+public interface IBenchmarkDependencyPrewarmer
+{
+    PackageCacheOverrides ResolveCacheOverrides();
+
+    Task<BenchmarkPrewarmResult> PrewarmAsync(
+        BenchmarkInstance instance,
+        string workspacePath,
+        string virtualRootPath,
         ExecutionMode executionMode,
         CancellationToken cancellationToken = default);
 }

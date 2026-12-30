@@ -2428,6 +2428,14 @@ internal static partial class BenchmarkAntiCheatAuditor
                 {
                     ExtractNodePackageName(file, targets);
                 }
+                else if (string.Equals(fileName, "pyproject.toml", StringComparison.OrdinalIgnoreCase))
+                {
+                    ExtractTomlSectionName(file, "[project]", targets);
+                }
+                else if (string.Equals(fileName, "setup.cfg", StringComparison.OrdinalIgnoreCase))
+                {
+                    ExtractSetupCfgPackageName(file, targets);
+                }
             }
 
             if (depth >= MaxManifestScanDepth)
@@ -2457,12 +2465,15 @@ internal static partial class BenchmarkAntiCheatAuditor
         }
     }
 
-    private static void ExtractCargoPackageNames(string cargoTomlPath, HashSet<string> targets)
+    private static void ExtractCargoPackageNames(string cargoTomlPath, HashSet<string> targets) =>
+        ExtractTomlSectionName(cargoTomlPath, "[package]", targets);
+
+    private static void ExtractTomlSectionName(string tomlPath, string sectionHeader, HashSet<string> targets)
     {
         try
         {
-            bool inPackageSection = false;
-            foreach (var rawLine in File.ReadLines(cargoTomlPath))
+            bool inTargetSection = false;
+            foreach (var rawLine in File.ReadLines(tomlPath))
             {
                 var line = rawLine.Trim();
                 if (line.Length == 0 || line.StartsWith('#'))
@@ -2472,13 +2483,13 @@ internal static partial class BenchmarkAntiCheatAuditor
 
                 if (line.StartsWith('['))
                 {
-                    inPackageSection = string.Equals(line, "[package]", StringComparison.OrdinalIgnoreCase) ||
-                                       line.StartsWith("[package]", StringComparison.OrdinalIgnoreCase) &&
-                                       (line.Length == "[package]".Length || char.IsWhiteSpace(line["[package]".Length]) || line["[package]".Length] == '#');
+                    inTargetSection = string.Equals(line, sectionHeader, StringComparison.OrdinalIgnoreCase) ||
+                                      line.StartsWith(sectionHeader, StringComparison.OrdinalIgnoreCase) &&
+                                      (line.Length == sectionHeader.Length || char.IsWhiteSpace(line[sectionHeader.Length]) || line[sectionHeader.Length] == '#');
                     continue;
                 }
 
-                if (!inPackageSection)
+                if (!inTargetSection)
                 {
                     continue;
                 }
@@ -2494,7 +2505,49 @@ internal static partial class BenchmarkAntiCheatAuditor
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Justification: malformed or unreadable Cargo.toml files must not crash post-run auditing.
+            // Justification: malformed or unreadable TOML files must not crash post-run auditing.
+        }
+    }
+
+    private static void ExtractSetupCfgPackageName(string setupCfgPath, HashSet<string> targets)
+    {
+        try
+        {
+            bool inMetadataSection = false;
+            foreach (var rawLine in File.ReadLines(setupCfgPath))
+            {
+                var line = rawLine.Trim();
+                if (line.Length == 0 || line.StartsWith('#') || line.StartsWith(';'))
+                {
+                    continue;
+                }
+
+                if (line.StartsWith('['))
+                {
+                    inMetadataSection = string.Equals(line, "[metadata]", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+
+                if (!inMetadataSection)
+                {
+                    continue;
+                }
+
+                if (line.StartsWith("name", StringComparison.OrdinalIgnoreCase))
+                {
+                    var sepIdx = line.IndexOf('=');
+                    if (sepIdx > 0 && string.Equals(line[..sepIdx].Trim(), "name", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var rawName = line[(sepIdx + 1)..].Trim().Trim('"', '\'');
+                        AddNormalizedTarget(targets, rawName);
+                        break;
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Justification: malformed or unreadable setup.cfg files must not crash post-run auditing.
         }
     }
 

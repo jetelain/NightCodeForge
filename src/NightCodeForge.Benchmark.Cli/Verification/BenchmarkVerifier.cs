@@ -90,6 +90,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     private readonly IContainerEnvironmentFactory _containerFactory;
     private readonly IExecutionEnvironmentProvider _envProvider;
     private readonly IBenchmarkLlmJudge _llmJudge;
+    private readonly IBenchmarkCacheIsolationService _cacheIsolationService;
     private readonly ILogger<BenchmarkVerifier> _logger;
 
     public BenchmarkVerifier(
@@ -97,12 +98,14 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         IContainerEnvironmentFactory containerFactory,
         IExecutionEnvironmentProvider envProvider,
         IBenchmarkLlmJudge llmJudge,
+        IBenchmarkCacheIsolationService cacheIsolationService,
         ILogger<BenchmarkVerifier> logger)
     {
         _workspaceManager = workspaceManager ?? throw new ArgumentNullException(nameof(workspaceManager));
         _containerFactory = containerFactory ?? throw new ArgumentNullException(nameof(containerFactory));
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _llmJudge = llmJudge ?? throw new ArgumentNullException(nameof(llmJudge));
+        _cacheIsolationService = cacheIsolationService ?? throw new ArgumentNullException(nameof(cacheIsolationService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -279,8 +282,26 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         var resultsHostDir = Path.Combine(workspacePath, BenchmarkPaths.BenchmarkResultDirRelative);
         PrepareResultsDirectory(resultsHostDir);
 
+        var isolatedCaches = _cacheIsolationService.ResolvePackageCacheOverrides();
+        var preferOffline = executionMode == ExecutionMode.ContainerSandbox &&
+                            HasPrewarmedWorkspaceDependencies(
+                                workspacePath,
+                                instance.Language,
+                                isolatedCaches,
+                                _cacheIsolationService.HasPrewarmedCargoCache);
+        var extraPathDirs = executionMode == ExecutionMode.ContainerSandbox
+            ? ResolveWorkspacePrewarmedPathDirectories(workspacePath, instance.Language)
+            : Array.Empty<string>();
+
         var containerName = $"ncf-bench-verify-{Guid.NewGuid():N}"[..32];
-        var scope = CreateVerificationScope(workspacePath, instance.CustomContainerImage, executionMode, containerName);
+        var scope = CreateVerificationScope(
+            workspacePath,
+            instance.CustomContainerImage,
+            executionMode,
+            containerName,
+            isolatedCaches,
+            disableNetwork: preferOffline,
+            extraPathDirectories: extraPathDirs);
         var testCommand = ResolveTestCommand(instance, workspacePath, executionMode, failToPassOnly);
         var effectiveCommand = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(testCommand, instance.Language, executionMode, instance.PipConstraints);
         var format = instance.ResolveEffectiveTestResultFormat();
@@ -291,6 +312,9 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         string combinedOutput;
         string finalAttemptOutput;
         IReadOnlyList<ParsedTestOutcome> parsedOutcomes;
+        var shouldFallbackOnline = false;
+        string? offlineAttemptOutput = null;
+
         try
         {
             using var globalJsonScope = DotNetGlobalJsonResilienceScope.Apply(workspacePath, instance.Language, _logger);
@@ -331,7 +355,15 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 finalAttemptOutput = attempt1Output;
                 parsedOutcomes = ParseStructuredOutcomes(format, resultsHostDir, workspacePath, attempt1Output, testRunStartedUtc, instance.InstanceId);
 
-                if (isCSharp &&
+                if (preferOffline &&
+                    cmdResult.ExitCode != 0 &&
+                    parsedOutcomes.Count == 0 &&
+                    BenchmarkTestCommandResolver.HasMissingDependencySignature(attempt1Output))
+                {
+                    shouldFallbackOnline = true;
+                    offlineAttemptOutput = attempt1Output;
+                }
+                else if (isCSharp &&
                     cmdResult.ExitCode != 0 &&
                     parsedOutcomes.Count == 0 &&
                     BenchmarkTestCommandResolver.HasMsBuildNodeCrashSignature(attempt1Output))
@@ -434,6 +466,87 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 {
                     _logger.LogWarning(ex, "Failed to clean up WSL verification scope for '{InstanceId}'.",
                         instance.InstanceId);
+                }
+            }
+        }
+
+        if (shouldFallbackOnline)
+        {
+            _logger.LogWarning(
+                "Offline verification for '{InstanceId}' exited with code {ExitCode} and missing-dependency signature; retrying once online with isolated caches.",
+                instance.InstanceId,
+                cmdResult.ExitCode);
+
+            PrepareResultsDirectory(resultsHostDir);
+            var onlineContainerName = $"ncf-bench-verify-on-{Guid.NewGuid():N}"[..32];
+            var onlineCommand = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
+                testCommand,
+                instance.Language,
+                executionMode,
+                instance.PipConstraints,
+                forceReinstallDeps: true);
+            var onlineScope = CreateVerificationScope(
+                workspacePath,
+                instance.CustomContainerImage,
+                executionMode,
+                onlineContainerName,
+                isolatedCaches,
+                disableNetwork: false,
+                extraPathDirectories: extraPathDirs);
+
+            try
+            {
+                using var globalJsonScope = DotNetGlobalJsonResilienceScope.Apply(workspacePath, instance.Language, _logger);
+                var onlineEnv = await _containerFactory.CreateContainerEnvironmentAsync(onlineScope, cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    testRunStartedUtc = DateTime.UtcNow;
+                    IReadOnlyDictionary<string, string>? environmentVariables = isCSharp
+                        ? new Dictionary<string, string> { [BenchmarkDefaults.DotNetRollForwardEnvVar] = BenchmarkDefaults.DotNetRollForwardLatestMajor }
+                        : null;
+                    cmdResult = await onlineEnv.ExecuteAsync(
+                        onlineCommand,
+                        workingDirectory: null,
+                        timeoutSeconds: BenchmarkDefaults.DefaultVerificationTimeoutSeconds,
+                        environmentVariables: environmentVariables,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                    var onlineAttemptOutput = BuildCombinedCommandOutput(cmdResult);
+                    finalAttemptOutput = onlineAttemptOutput;
+                    combinedOutput =
+                        $"[Attempt 1 - Offline verification missing dependency, retrying online]\n{offlineAttemptOutput}\n\n" +
+                        $"[Attempt 2 - Online fallback verification]\n{onlineAttemptOutput}";
+                    parsedOutcomes = ParseStructuredOutcomes(format, resultsHostDir, workspacePath, onlineAttemptOutput, testRunStartedUtc, instance.InstanceId);
+                }
+                finally
+                {
+                    if (onlineEnv is IDisposable disposableOnlineEnv)
+                    {
+                        disposableOnlineEnv.Dispose();
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new BenchmarkVerificationException(
+                    $"Online fallback verification failed for '{instance.InstanceId}' (image '{instance.CustomContainerImage ?? "default"}'): {ex.Message}",
+                    ex,
+                    instance.InstanceId);
+            }
+            finally
+            {
+                try
+                {
+                    await _containerFactory.RemoveContainerAsync(onlineScope, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to remove online fallback verification container '{ContainerName}' for '{InstanceId}'.",
+                        onlineContainerName, instance.InstanceId);
                 }
             }
         }
@@ -2212,11 +2325,119 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
         }
     }
 
+    internal static bool HasPrewarmedWorkspaceDependencies(
+        string workspacePath,
+        string? language,
+        PackageCacheOverrides? isolatedCaches,
+        Func<bool>? hasPrewarmedCargoCache = null)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return false;
+        }
+
+        var normalized = BenchmarkLanguages.Normalize(language);
+        return normalized switch
+        {
+            BenchmarkLanguages.Python =>
+                File.Exists(Path.Combine(workspacePath, ".venv", ".ncf-bench-deps-ok")) ||
+                File.Exists(Path.Combine(workspacePath, ".venv", "bin", "pytest")),
+            BenchmarkLanguages.TypeScript or BenchmarkLanguages.JavaScript =>
+                File.Exists(Path.Combine(workspacePath, "node_modules", ".ncf-bench-deps-ok")) ||
+                Directory.Exists(Path.Combine(workspacePath, "node_modules", ".bin")),
+            BenchmarkLanguages.CSharp =>
+                HasAnyProjectAssetsJson(workspacePath),
+            BenchmarkLanguages.Rust =>
+                hasPrewarmedCargoCache != null
+                    ? hasPrewarmedCargoCache()
+                    : (!string.IsNullOrWhiteSpace(isolatedCaches?.CargoCachePath) &&
+                       !isolatedCaches.CargoCachePath.StartsWith('~') &&
+                       File.Exists(Path.Combine(isolatedCaches.CargoCachePath, ".package-cache"))),
+            _ => false
+        };
+    }
+
+    internal static IReadOnlyList<string> ResolveWorkspacePrewarmedPathDirectories(string workspacePath, string? language)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return Array.Empty<string>();
+        }
+
+        var normalized = BenchmarkLanguages.Normalize(language);
+        var paths = new List<string>();
+        if (normalized == BenchmarkLanguages.Python && Directory.Exists(Path.Combine(workspacePath, ".venv", "bin")))
+        {
+            paths.Add($"{SandboxMountTable.WorkspaceVirtualRoot}/.venv/bin");
+        }
+        else if (normalized is BenchmarkLanguages.TypeScript or BenchmarkLanguages.JavaScript)
+        {
+            if (Directory.Exists(Path.Combine(workspacePath, "node_modules", ".ncf-bench-pm", "bin")))
+            {
+                paths.Add($"{SandboxMountTable.WorkspaceVirtualRoot}/{BenchmarkTestCommandResolver.WorkspaceNodePmPrefixRelative}/bin");
+            }
+            if (Directory.Exists(Path.Combine(workspacePath, "node_modules", ".bin")))
+            {
+                paths.Add($"{SandboxMountTable.WorkspaceVirtualRoot}/node_modules/.bin");
+            }
+        }
+
+        return paths;
+    }
+
+    private static bool HasAnyProjectAssetsJson(string workspacePath)
+    {
+        var pending = new Stack<(string Dir, int Depth)>();
+        pending.Push((workspacePath, 0));
+        while (pending.Count > 0)
+        {
+            var (current, depth) = pending.Pop();
+            if (string.Equals(Path.GetFileName(current), "obj", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(current, "project.assets.json")))
+            {
+                return true;
+            }
+
+            if (depth >= 5)
+            {
+                continue;
+            }
+
+            IEnumerable<string> subDirs;
+            try
+            {
+                subDirs = Directory.EnumerateDirectories(current, "*", SearchOption.TopDirectoryOnly);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                continue;
+            }
+
+            foreach (var subDir in subDirs)
+            {
+                var name = Path.GetFileName(subDir);
+                if (!string.Equals(name, ".git", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(name, "node_modules", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(name, ".venv", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(name, "bin", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(name, "target", StringComparison.OrdinalIgnoreCase))
+                {
+                    pending.Push((subDir, depth + 1));
+                }
+            }
+        }
+
+        return false;
+    }
+
     internal static SandboxScopeDescriptor CreateVerificationScope(
         string workspacePath,
         string? customContainerImage,
         ExecutionMode executionMode,
-        string containerName)
+        string containerName,
+        PackageCacheOverrides? packageCacheOverrides = null,
+        bool disableNetwork = false,
+        IReadOnlyList<string>? extraPathDirectories = null)
     {
         bool isWslUnc = WslPathConverter.TryExtractWslUnc(workspacePath, out var wslDistro, out var wslLinuxPath);
         var mountTable = SandboxMountTable.ForWorkspace(
@@ -2243,9 +2464,13 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
             canonicalClonePath: null,
             mountHostDotnetTools: false,
             protectCloneWorkingTree: false,
-            disableNetwork: false,
+            disableNetwork: disableNetwork,
             blockedHosts: BenchmarkDefaults.BlockedAntiCheatHosts,
-            mountAcpHostPaths: false);
+            mountAcpHostPaths: false,
+            packageCacheOverrides: packageCacheOverrides,
+            readOnlyPackageCaches: disableNetwork,
+            extraPathDirectories: extraPathDirectories,
+            extraEnvironmentVariables: disableNetwork ? BenchmarkDefaults.CreateOfflineEnvironmentVariables() : null);
     }
 
     private (TaskFrontmatter? Frontmatter, string? Body) ParseTaskMarkdownSafe(string? markdown) =>

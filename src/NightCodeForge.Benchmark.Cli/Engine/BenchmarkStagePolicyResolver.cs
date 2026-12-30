@@ -127,18 +127,36 @@ public static class BenchmarkStagePolicyResolver
     public static string? GetSandboxEnvironmentGuidance(string? language, IReadOnlyList<string>? pipConstraints)
     {
         var normalized = BenchmarkLanguages.Normalize(language);
-        if (normalized is BenchmarkLanguages.TypeScript or BenchmarkLanguages.JavaScript)
+        if (normalized == BenchmarkLanguages.CSharp)
         {
-            return $"[Sandbox Node Setup Guidance]: If `yarn install` / `pnpm install` / `npm install` fails on blocked native postinstall downloads (such as `sharp` from GitHub), retry directly with `--ignore-scripts` (prefer `--frozen-lockfile --ignore-scripts` first). If `yarn` or `pnpm` is missing, install into a user-writable prefix without sudo (`npm install -g --prefix {BenchmarkTestCommandResolver.NpmGlobalPrefix} --cache {BenchmarkTestCommandResolver.NpmCacheDir} --ignore-scripts yarn` and prepend `{BenchmarkTestCommandResolver.NpmGlobalPrefix}/bin` to `PATH`).";
+            return $"[Sandbox .NET Setup Guidance]: Dependencies are pre-warmed into the isolated read-only NuGet cache and this sandbox runs offline (--network none, {BenchmarkDefaults.NuGetAuditEnvVar}={BenchmarkDefaults.NuGetAuditFalseValue}). Run `dotnet build --no-restore` / `dotnet test --no-build` and do not attempt online `dotnet restore` or `dotnet add package`.";
         }
 
-        if (normalized == BenchmarkLanguages.Python && pipConstraints is { Count: > 0 })
+        if (normalized is BenchmarkLanguages.TypeScript or BenchmarkLanguages.JavaScript)
         {
-            var joined = string.Join(", ", pipConstraints.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()));
-            if (!string.IsNullOrWhiteSpace(joined))
+            return $"[Sandbox Node Setup Guidance]: Dependencies are pre-warmed into `node_modules` and this sandbox runs offline (--network none, `npm_config_offline=true`, `{BenchmarkDefaults.CorepackEnableNetworkEnvVar}={BenchmarkDefaults.CorepackEnableNetworkDisabledValue}`). Use the already-installed packages and package-manager shims in `node_modules/.ncf-bench-pm/bin` rather than running online `npm install` / `yarn install` / `pnpm install`.";
+        }
+
+        if (normalized == BenchmarkLanguages.Python)
+        {
+            var baseGuidance =
+                $"[Sandbox Python Setup Guidance]: Dependencies are pre-warmed into `.venv` (already on `PATH`) and this sandbox runs offline (--network none, `{BenchmarkDefaults.PipNoIndexEnvVar}={BenchmarkDefaults.PipNoIndexTrueValue}`, `{BenchmarkDefaults.RequestsCaBundleEnvVar}={BenchmarkDefaults.SystemCaBundlePath}`). Use `python` / `pytest` directly from `.venv` and do not attempt online `pip install` or `pip download`.";
+
+            if (pipConstraints is { Count: > 0 })
             {
-                return $"[Sandbox Python Setup Guidance]: Install/verify test dependencies using pip constraints ({joined}) — e.g. write them to `{BenchmarkTestCommandResolver.PythonPipConstraintsPath}` and `export PIP_CONSTRAINT={BenchmarkTestCommandResolver.PythonPipConstraintsPath}` (or pass `-c {BenchmarkTestCommandResolver.PythonPipConstraintsPath}` to `pip install`) so dependency versions match verification.";
+                var joined = string.Join(", ", pipConstraints.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()));
+                if (!string.IsNullOrWhiteSpace(joined))
+                {
+                    return $"{baseGuidance} Pre-warmed packages satisfy pip constraints ({joined}).";
+                }
             }
+
+            return baseGuidance;
+        }
+
+        if (normalized == BenchmarkLanguages.Rust)
+        {
+            return $"[Sandbox Rust Setup Guidance]: Crates are pre-warmed into the isolated read-only Cargo cache and this sandbox runs offline (--network none, `{BenchmarkDefaults.CargoNetOfflineEnvVar}={BenchmarkDefaults.CargoNetOfflineTrueValue}`). Run `cargo build --offline` / `cargo test --offline` and do not attempt online `cargo fetch` or `cargo add`.";
         }
 
         return null;

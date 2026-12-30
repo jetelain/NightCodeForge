@@ -125,6 +125,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             envProvider.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var candidate = new BenchmarkModelCandidate
@@ -248,6 +249,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             envProvider.Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -325,6 +327,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await Assert.ThrowsAsync<BenchmarkException>(() => runner.RunAsync(new BenchmarkRunRequest
@@ -533,6 +536,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -609,6 +613,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var candidate = new BenchmarkModelCandidate { CandidateId = "cand", ModelName = "m1" };
@@ -695,6 +700,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -779,6 +785,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -809,7 +816,8 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             Assert.DoesNotContain("secret__repo-", p.Bootstrap ?? string.Empty, StringComparison.OrdinalIgnoreCase);
             Assert.NotNull(p.Scope);
             Assert.False(p.Scope!.MountAcpHostPaths);
-            Assert.False(p.Scope.DisableNetwork);
+            Assert.True(p.Scope.DisableNetwork);
+            Assert.True(p.Scope.ReadOnlyPackageCaches);
             Assert.Contains("api.github.com", p.Scope.BlockedHosts);
         });
 
@@ -821,9 +829,16 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             enableStackSkills: true,
             language: BenchmarkLanguages.CSharp,
             category: BenchmarkProblemCategory.TaskReview);
-        Assert.False(trScope.DisableNetwork);
+        Assert.True(trScope.DisableNetwork);
+        Assert.True(trScope.ReadOnlyPackageCaches);
         Assert.Equal(BenchmarkDefaults.BlockedAntiCheatHosts, trScope.BlockedHosts);
         Assert.False(trScope.MountAcpHostPaths);
+        Assert.Equal(BenchmarkDefaults.BenchmarkAllowedDotnetTools, trScope.AllowedDotnetTools);
+        Assert.Equal(BenchmarkDefaults.NuGetAuditFalseValue, trScope.ExtraEnvironmentVariables![BenchmarkDefaults.NuGetAuditEnvVar]);
+        Assert.Equal(BenchmarkDefaults.PipNoIndexTrueValue, trScope.ExtraEnvironmentVariables[BenchmarkDefaults.PipNoIndexEnvVar]);
+        Assert.Equal(BenchmarkDefaults.CargoNetOfflineTrueValue, trScope.ExtraEnvironmentVariables[BenchmarkDefaults.CargoNetOfflineEnvVar]);
+        Assert.Equal(BenchmarkDefaults.CorepackEnableNetworkDisabledValue, trScope.ExtraEnvironmentVariables[BenchmarkDefaults.CorepackEnableNetworkEnvVar]);
+        Assert.Equal(BenchmarkDefaults.SystemCaBundlePath, trScope.ExtraEnvironmentVariables[BenchmarkDefaults.RequestsCaBundleEnvVar]);
     }
 
     [Fact]
@@ -880,6 +895,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -957,6 +973,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1041,6 +1058,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1169,6 +1187,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await runner.RunAsync(new BenchmarkRunRequest
@@ -1274,6 +1293,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1365,6 +1385,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1412,6 +1433,15 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             language);
 
         Assert.Equal(expectedMount, scope.MountHostDotnetTools);
+        if (expectedMount)
+        {
+            Assert.Equal(BenchmarkDefaults.BenchmarkAllowedDotnetTools, scope.AllowedDotnetTools);
+            Assert.DoesNotContain("ncf", scope.AllowedDotnetTools!);
+        }
+        else
+        {
+            Assert.Null(scope.AllowedDotnetTools);
+        }
     }
 
     [Fact]
@@ -1512,6 +1542,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1588,6 +1619,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await runner.RunAsync(new BenchmarkRunRequest
@@ -1664,6 +1696,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             preflight.Object,
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1735,6 +1768,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -1755,7 +1789,8 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
         Assert.Contains("Model did not invoke approve or request_changes.", result.ErrorMessage);
         Assert.NotNull(capturedPrompt);
         Assert.Contains("Werkzeug<3.0", capturedPrompt);
-        Assert.Contains("PIP_CONSTRAINT=/tmp/ncf-pip-constraints.txt", capturedPrompt);
+        Assert.Contains(".venv", capturedPrompt);
+        Assert.Contains("PIP_NO_INDEX=1", capturedPrompt);
     }
 
     [Fact]
@@ -1806,6 +1841,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2105,6 +2141,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2334,6 +2371,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             preloadService.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2461,6 +2499,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             preloadService.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2529,6 +2568,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             preloadService.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var progressMessages = new List<string>();
@@ -2591,6 +2631,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             preloadService.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -2656,6 +2697,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             preloadService.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var progressMessages = new List<string>();
@@ -2724,6 +2766,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             preloadService.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var progressMessages = new List<string>();
@@ -2776,6 +2819,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             pausedPreload.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await Assert.ThrowsAsync<OperationsPausedException>(() => pausedRunner.RunAsync(new BenchmarkRunRequest
@@ -2807,6 +2851,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             cancelledPreload.Object,
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         await Assert.ThrowsAsync<OperationCanceledException>(() => cancelledRunner.RunAsync(new BenchmarkRunRequest
@@ -3033,7 +3078,9 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             BenchmarkProblemCategory.TaskReview,
             handle,
             BenchmarkLanguages.CSharp);
-        Assert.DoesNotContain("[Sandbox", csPrompt);
+        Assert.Contains("[Sandbox .NET Setup Guidance]", csPrompt);
+        Assert.Contains("--no-restore", csPrompt);
+        Assert.Contains("NuGetAudit=false", csPrompt);
     }
 
     [Fact]
@@ -3268,6 +3315,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -3394,6 +3442,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             preflight.Object,
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var report = await runner.RunAsync(new BenchmarkRunRequest
@@ -3690,6 +3739,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             Mock.Of<IExecutionEnvironmentProvider>(),
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var candidate = new BenchmarkModelCandidate
@@ -4024,6 +4074,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
         var outDir = Path.Combine(_tempDir, "out-zero");
 
@@ -4118,6 +4169,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var optOutDir = Path.Combine(_tempDir, "out-optout");
@@ -4339,6 +4391,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var outDir = Path.Combine(_tempDir, "out-prefill");
@@ -4442,6 +4495,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var outDir = Path.Combine(_tempDir, "out-step1174a-failures");
@@ -4543,6 +4597,7 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
             new Mock<IExecutionEnvironmentProvider>().Object,
             Mock.Of<IBenchmarkToolchainPreflightValidator>(),
             new NoOpModelPreloadService(),
+            CreateDefaultPrewarmer(),
             NullLogger<CrucibleBenchmarkRunner>.Instance);
 
         var outDir = Path.Combine(_tempDir, "out-tr-wait");
@@ -4577,5 +4632,120 @@ public sealed class CrucibleBenchmarkRunnerTests : IDisposable
         Assert.Equal("Should stale cache entries be evicted synchronously?", pendingJson[0].GetProperty("prompt").GetString());
         Assert.Equal("Synchronous, Background", pendingJson[0].GetProperty("options").GetString());
         Assert.Equal("Which TTL default should apply when config omits it?", pendingJson[1].GetProperty("prompt").GetString());
+    }
+
+    [Fact]
+    public async Task Step1168_RunAsync_WhenPrewarmFails_AbortsWithErrorWithoutLaunchingAgent()
+    {
+        var datasetPath = Path.Combine(_tempDir, "prewarm-fail.jsonl");
+        var outDir = Path.Combine(_tempDir, "prewarm-fail-out");
+        await File.WriteAllTextAsync(datasetPath,
+            """{"instance_id":"pw-fail-1","category":"Implementation","language":"python","repo":"owner/repo","base_commit":"abc","problem_statement":"Fix","patch":"diff","fail_to_pass":["T1"]}""");
+
+        var ws = Path.Combine(_tempDir, "pw-fail-ws");
+        Directory.CreateDirectory(ws);
+
+        var loader = new BenchmarkDatasetLoader();
+        var workspaceManager = new Mock<IBenchmarkWorkspaceManager>();
+        workspaceManager.Setup(m => m.ProvisionAsync(It.IsAny<BenchmarkInstance>(), BenchmarkProblemCategory.Implementation, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkWorkspaceHandle { InstanceId = "pw-fail-1", Category = BenchmarkProblemCategory.Implementation, WorkspacePath = ws, BaseCommit = "abc" });
+
+        var harnessMock = new Mock<IAgentHarness>();
+        var harnessRegistry = new Mock<IHarnessRegistry>();
+        harnessRegistry.Setup(r => r.GetHarness(StandardHarnessIds.Crucible)).Returns(harnessMock.Object);
+
+        var provenance = new Mock<IBenchmarkProvenanceProvider>();
+        provenance.Setup(p => p.CaptureAsync(It.IsAny<LlmProviderType>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<LocalOptimizationFlags?>(), It.IsAny<ExecutionMode>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkRunProvenance("0.1.0", "abc", "main", DateTimeOffset.UtcNow, LlmProviderType.Ollama, "http://localhost:11434", true, null));
+
+        var prewarmer = new Mock<IBenchmarkDependencyPrewarmer>();
+        prewarmer.Setup(p => p.ResolveCacheOverrides()).Returns(new PackageCacheOverrides(UvCachePath: "/iso/uv"));
+        prewarmer.Setup(p => p.PrewarmAsync(
+                It.IsAny<BenchmarkInstance>(),
+                ws,
+                "/workspace/task-1",
+                ExecutionMode.ContainerSandbox,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkPrewarmResult(
+                Succeeded: false,
+                ExtraPathDirectories: Array.Empty<string>(),
+                DurationMs: 42,
+                DiagnosticOutput: "Could not resolve pytest",
+                ErrorMessage: "Dependency pre-warm (Python) failed with exit code 1."));
+
+        var runner = new CrucibleBenchmarkRunner(
+            loader,
+            workspaceManager.Object,
+            harnessRegistry.Object,
+            Mock.Of<IBenchmarkVerifier>(),
+            provenance.Object,
+            Mock.Of<IExecutionEnvironmentProvider>(),
+            Mock.Of<IBenchmarkToolchainPreflightValidator>(),
+            new NoOpModelPreloadService(),
+            prewarmer.Object,
+            NullLogger<CrucibleBenchmarkRunner>.Instance);
+
+        var progress = new List<string>();
+        var report = await runner.RunAsync(new BenchmarkRunRequest
+        {
+            SuiteName = "pw-fail",
+            DatasetPath = datasetPath,
+            OutputDirectory = outDir,
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            Candidates = [new BenchmarkModelCandidate { CandidateId = "c1", ModelName = "m1" }],
+            ProgressCallback = progress.Add
+        });
+
+        var result = Assert.Single(report.Results);
+        Assert.Equal(BenchmarkInstanceOutcome.Error, result.Outcome);
+        Assert.Contains("exit code 1", result.ErrorMessage);
+        Assert.Contains("Could not resolve pytest", result.ErrorMessage);
+        Assert.True(result.PrewarmDurationMs >= 0);
+        Assert.Contains(progress, p => p.StartsWith("[ERROR]", StringComparison.Ordinal));
+        harnessMock.Verify(h => h.RunStageAsync(It.IsAny<AgentSessionContext>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(BenchmarkProblemCategory.Implementation)]
+    [InlineData(BenchmarkProblemCategory.CodeReview)]
+    [InlineData(BenchmarkProblemCategory.TaskReview)]
+    public void Step1168_BuildExecutionScope_DisablesNetworkAndMountsIsolatedCachesReadOnlyAcrossAllCategories(
+        BenchmarkProblemCategory category)
+    {
+        var isolatedCaches = new PackageCacheOverrides(
+            NugetPackageCachePath: "/iso/nuget",
+            CargoCachePath: "/iso/cargo");
+        var scope = CrucibleBenchmarkRunner.BuildExecutionScope(
+            _tempDir,
+            customContainerImage: null,
+            ExecutionMode.ContainerSandbox,
+            "ncf-bench-offline",
+            enableStackSkills: false,
+            language: BenchmarkLanguages.Rust,
+            category: category,
+            taskId: 7,
+            extraPathDirectories: ["/workspace/task-7/.venv/bin"],
+            packageCacheOverrides: isolatedCaches);
+
+        Assert.True(scope.DisableNetwork);
+        Assert.True(scope.ReadOnlyPackageCaches);
+        Assert.Equal(isolatedCaches, scope.PackageCacheOverrides);
+        Assert.Equal(["/workspace/task-7/.venv/bin"], scope.ExtraPathDirectories);
+        Assert.False(scope.MountHostDotnetTools);
+        Assert.Null(scope.AllowedDotnetTools);
+    }
+
+    private static IBenchmarkDependencyPrewarmer CreateDefaultPrewarmer()
+    {
+        var mock = new Mock<IBenchmarkDependencyPrewarmer>();
+        mock.Setup(p => p.ResolveCacheOverrides()).Returns(new PackageCacheOverrides());
+        mock.Setup(p => p.PrewarmAsync(
+                It.IsAny<BenchmarkInstance>(),
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<ExecutionMode>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkPrewarmResult(Succeeded: true, ExtraPathDirectories: Array.Empty<string>(), DurationMs: 0));
+        return mock.Object;
     }
 }

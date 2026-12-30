@@ -11,6 +11,11 @@ namespace NightCodeForge.Benchmark.Cli.Verification;
 internal static partial class BenchmarkTestCommandResolver
 {
     private const string PythonVenvDir = "/tmp/ncf-bench-venv";
+    internal const string WorkspacePythonVenvSubdir = ".venv";
+    internal const string WorkspacePythonDepsReadyMarker = ".venv/.ncf-bench-deps-ok";
+    internal const string WorkspacePythonPipConstraintsMarker = ".venv/.ncf-pip-constraints";
+    internal const string WorkspaceNodePmPrefixRelative = "node_modules/.ncf-bench-pm";
+    internal const string WorkspaceNodeReportersPrefixRelative = "node_modules/.ncf-bench-reporters";
     internal const string PythonPipConstraintsPath = "/tmp/ncf-pip-constraints.txt";
     private const string PythonPipConstraintsMarker = "/tmp/ncf-bench-venv/.ncf-pip-constraints";
     private const string SystemCaBundlePath = "/etc/ssl/certs/ca-certificates.crt";
@@ -18,7 +23,7 @@ internal static partial class BenchmarkTestCommandResolver
     internal const string NpmGlobalPrefix = "/tmp/ncf-npm-global";
     internal const string NpmCacheDir = "/tmp/ncf-npm-cache";
     internal const string PnpmStoreDir = "/tmp/ncf-pnpm-store";
-    private const string NodeDepsReadyMarker = "node_modules/.ncf-bench-deps-ok";
+    internal const string NodeDepsReadyMarker = "node_modules/.ncf-bench-deps-ok";
     private const string JestJUnitPrefix = "/tmp/ncf-jest-junit";
     private const string MochaJUnitPrefix = "/tmp/ncf-mocha-junit";
 
@@ -94,6 +99,115 @@ internal static partial class BenchmarkTestCommandResolver
 
     [GeneratedRegex(@"\.(?:sln|slnx|csproj|fsproj|vbproj)(?:\s|$|[""'])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex DotNetProjectOrSolutionRefRegex();
+
+    [GeneratedRegex(@"(?:""(?<q>[^""]+\.(?:sln|slnx|csproj|fsproj|vbproj))""|'(?<sq>[^']+\.(?:sln|slnx|csproj|fsproj|vbproj))'|(?<bare>[^\s""';&|]+\.(?:sln|slnx|csproj|fsproj|vbproj)))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex DotNetTargetPathTokenRegex();
+
+    private static readonly string[] MissingDependencyErrorMarkers =
+    [
+        "NU1100",
+        "NU1101",
+        "NU1102",
+        "NU1103",
+        "NU1301",
+        "unable to find package",
+        "modulenotfounderror",
+        "no module named",
+        "cannot find module",
+        "module_not_found",
+        "cannot find package",
+        "failed to select a version",
+        "failed to get",
+        "no matching package named",
+        "can't find crate",
+        "attempting to make an http request, but --offline was specified",
+        "not found in offline mode",
+        "cannot download in offline mode"
+    ];
+
+    internal static bool HasMissingDependencySignature(string? output) =>
+        !string.IsNullOrWhiteSpace(output) &&
+        MissingDependencyErrorMarkers.Any(marker => output.Contains(marker, StringComparison.OrdinalIgnoreCase));
+
+    internal static IReadOnlyList<string> DiscoverDotNetRestoreTargets(string workspacePath, string? customTestCommand)
+    {
+        if (string.IsNullOrWhiteSpace(workspacePath) || !Directory.Exists(workspacePath))
+        {
+            return Array.Empty<string>();
+        }
+
+        if (!string.IsNullOrWhiteSpace(customTestCommand))
+        {
+            var extracted = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match match in DotNetTargetPathTokenRegex().Matches(customTestCommand))
+            {
+                var raw = match.Groups["q"].Success ? match.Groups["q"].Value
+                    : match.Groups["sq"].Success ? match.Groups["sq"].Value
+                    : match.Groups["bare"].Value;
+                var normalized = raw.Trim().Replace('\\', '/');
+                if (normalized.StartsWith("./", StringComparison.Ordinal))
+                {
+                    normalized = normalized[2..];
+                }
+                if (string.IsNullOrWhiteSpace(normalized) ||
+                    Path.IsPathRooted(normalized) ||
+                    normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(seg => seg == ".."))
+                {
+                    continue;
+                }
+
+                var candidateFullPath = Path.Combine(workspacePath, normalized.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(candidateFullPath) && seen.Add(normalized))
+                {
+                    extracted.Add(normalized);
+                }
+            }
+
+            if (extracted.Count > 0)
+            {
+                return extracted;
+            }
+        }
+
+        var rootSolutions = new List<string>();
+        var rootProjects = new List<string>();
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(workspacePath, "*", SearchOption.TopDirectoryOnly))
+            {
+                var ext = Path.GetExtension(file);
+                var name = Path.GetFileName(file);
+                if (ext.Equals(".sln", StringComparison.OrdinalIgnoreCase) ||
+                    ext.Equals(".slnx", StringComparison.OrdinalIgnoreCase))
+                {
+                    rootSolutions.Add(name);
+                }
+                else if (ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase) ||
+                         ext.Equals(".fsproj", StringComparison.OrdinalIgnoreCase) ||
+                         ext.Equals(".vbproj", StringComparison.OrdinalIgnoreCase))
+                {
+                    rootProjects.Add(name);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<string>();
+        }
+
+        if (rootSolutions.Count > 0)
+        {
+            return [SelectBestSolution(workspacePath, rootSolutions)];
+        }
+
+        if (rootProjects.Count > 0)
+        {
+            return rootProjects.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        return DiscoverDotNetTargets(workspacePath);
+    }
 
     [GeneratedRegex(@"Project\([^)]+\)\s*=\s*""(?<name>[^""]+)""\s*,\s*""(?<path>[^""]+\.(?:csproj|fsproj|vbproj))""", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SlnProjectEntryRegex();
@@ -238,13 +352,14 @@ internal static partial class BenchmarkTestCommandResolver
         string testCommand,
         string language,
         ExecutionMode executionMode) =>
-        WrapWithContainerDependencySetup(testCommand, language, executionMode, pipConstraints: null);
+        WrapWithContainerDependencySetup(testCommand, language, executionMode, pipConstraints: null, forceReinstallDeps: false);
 
     internal static string WrapWithContainerDependencySetup(
         string testCommand,
         string language,
         ExecutionMode executionMode,
-        IReadOnlyList<string>? pipConstraints)
+        IReadOnlyList<string>? pipConstraints,
+        bool forceReinstallDeps = false)
     {
         if (executionMode != ExecutionMode.ContainerSandbox || string.IsNullOrWhiteSpace(testCommand))
         {
@@ -254,8 +369,8 @@ internal static partial class BenchmarkTestCommandResolver
         var normalizedLanguage = BenchmarkLanguages.Normalize(language);
         return normalizedLanguage switch
         {
-            BenchmarkLanguages.Python => WrapPythonContainerCommand(testCommand, pipConstraints),
-            BenchmarkLanguages.TypeScript or BenchmarkLanguages.JavaScript => WrapNodeContainerCommand(testCommand),
+            BenchmarkLanguages.Python => WrapPythonContainerCommand(testCommand, pipConstraints, forceReinstallDeps),
+            BenchmarkLanguages.TypeScript or BenchmarkLanguages.JavaScript => WrapNodeContainerCommand(testCommand, forceReinstallDeps),
             _ => testCommand
         };
     }
@@ -299,29 +414,7 @@ internal static partial class BenchmarkTestCommandResolver
 
         if (solutions.Count > 0)
         {
-            var bestSolution = solutions
-                .Select(p =>
-                {
-                    var (testCount, totalCount) = InspectSolutionProjects(workspacePath, p);
-                    return (
-                        Path: p,
-                        IsLowPriority: IsLowPriorityTarget(p),
-                        HasTests: testCount > 0,
-                        IsAuxiliary: IsAuxiliarySolution(p),
-                        TestCount: testCount,
-                        TotalCount: totalCount,
-                        Depth: CountPathSegments(p));
-                })
-                .OrderBy(c => c.IsLowPriority)
-                .ThenByDescending(c => c.HasTests)
-                .ThenBy(c => c.IsAuxiliary)
-                .ThenByDescending(c => c.TestCount)
-                .ThenByDescending(c => c.TotalCount)
-                .ThenBy(c => c.Depth)
-                .ThenBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
-                .First()
-                .Path;
-            return [bestSolution];
+            return [SelectBestSolution(workspacePath, solutions)];
         }
 
         if (testProjects.Count > 0)
@@ -842,7 +935,34 @@ internal static partial class BenchmarkTestCommandResolver
             : $"MOCHA_FILE={resultsDir}/{BenchmarkPaths.JUnitFileName} {rewritten}";
     }
 
-    private static string WrapPythonContainerCommand(string testCommand, IReadOnlyList<string>? pipConstraints)
+    private static string SelectBestSolution(string workspacePath, IReadOnlyList<string> solutions) =>
+        solutions
+            .Select(p =>
+            {
+                var (testCount, totalCount) = InspectSolutionProjects(workspacePath, p);
+                return (
+                    Path: p,
+                    IsLowPriority: IsLowPriorityTarget(p),
+                    HasTests: testCount > 0,
+                    IsAuxiliary: IsAuxiliarySolution(p),
+                    TestCount: testCount,
+                    TotalCount: totalCount,
+                    Depth: CountPathSegments(p));
+            })
+            .OrderBy(c => c.IsLowPriority)
+            .ThenByDescending(c => c.HasTests)
+            .ThenBy(c => c.IsAuxiliary)
+            .ThenByDescending(c => c.TestCount)
+            .ThenByDescending(c => c.TotalCount)
+            .ThenBy(c => c.Depth)
+            .ThenBy(c => c.Path, StringComparer.OrdinalIgnoreCase)
+            .First()
+            .Path;
+
+    private static string WrapPythonContainerCommand(
+        string testCommand,
+        IReadOnlyList<string>? pipConstraints,
+        bool forceReinstallDeps = false)
     {
         var caBundleExport =
             $"if [ -z \"${{REQUESTS_CA_BUNDLE:-}}\" ] && [ -f {SystemCaBundlePath} ]; then export REQUESTS_CA_BUNDLE={SystemCaBundlePath}; fi";
@@ -873,24 +993,49 @@ internal static partial class BenchmarkTestCommandResolver
                 $"if [ -f {PythonPipConstraintsMarker} ]; then rm -rf {PythonVenvDir} {PythonPipConstraintsPath}; fi && ";
         }
 
-        var venvInstallBody =
-            $"if [ ! -d {PythonVenvDir}/bin ]; then python3 -m venv {PythonVenvDir}; fi && " +
-            "(for req in requirements/tests.txt requirements/test.txt requirements-test.txt test-requirements.txt requirements/dev.txt requirements-dev.txt requirements.txt; do " +
-            $"[ -f \"$req\" ] && {PythonVenvDir}/bin/pip install -q {constraintArg}-r \"$req\" || true; done) && " +
-            "(if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ]; then " +
-            $"{PythonVenvDir}/bin/pip install -q {constraintArg}-e . || {PythonVenvDir}/bin/pip install -q {constraintArg}--no-build-isolation -e . || true; fi) && " +
-            $"if [ ! -x {PythonVenvDir}/bin/pytest ]; then {PythonVenvDir}/bin/pip install -q {constraintArg}pytest; fi";
+        // Prefer pre-warmed /workspace/.venv (relocating /workspace/task-* prefixes when reused at /workspace,
+        // including PEP 660 __editable__*.py finders and direct_url.json).
+        var workspaceVenvRelocate =
+            "ncf_ws_venv=/workspace/.venv; " +
+            "if [ -d \"$ncf_ws_venv/bin\" ]; then " +
+            "if grep -qlE '/workspace/task-[0-9]+' \"$ncf_ws_venv/pyvenv.cfg\" \"$ncf_ws_venv/bin/pytest\" \"$ncf_ws_venv/lib/python\"*/site-packages/__editable__*.py \"$ncf_ws_venv/lib/python\"*/site-packages/*.pth \"$ncf_ws_venv/lib/python\"*/site-packages/*.egg-link 2>/dev/null; then " +
+            "grep -IlE '/workspace/task-[0-9]+' \"$ncf_ws_venv/pyvenv.cfg\" \"$ncf_ws_venv/bin/\"* \"$ncf_ws_venv/lib/python\"*/site-packages/__editable__*.py \"$ncf_ws_venv/lib/python\"*/site-packages/*.pth \"$ncf_ws_venv/lib/python\"*/site-packages/*.egg-link \"$ncf_ws_venv/lib/python\"*/site-packages/*.dist-info/direct_url.json 2>/dev/null | " +
+            "while IFS= read -r _f; do sed -i -E 's|/workspace/task-[0-9]+|/workspace|g' \"$_f\" 2>/dev/null || true; done; " +
+            "fi; " +
+            "fi";
 
-        if (sanitizedConstraints.Count > 0)
+        string BuildVenvInstallBody(string targetVenvDir) =>
+            $"if [ ! -d {targetVenvDir}/bin ]; then python3 -m venv {targetVenvDir}; fi && " +
+            "(for req in requirements/tests.txt requirements/test.txt requirements-test.txt test-requirements.txt requirements/dev.txt requirements-dev.txt requirements.txt; do " +
+            $"[ -f \"$req\" ] && {targetVenvDir}/bin/pip install -q {constraintArg}-r \"$req\" || true; done) && " +
+            "(if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ]; then " +
+            $"{targetVenvDir}/bin/pip install -q {constraintArg}-e . || {targetVenvDir}/bin/pip install -q {constraintArg}--no-build-isolation -e . || true; fi) && " +
+            $"if [ ! -x {targetVenvDir}/bin/pytest ]; then {targetVenvDir}/bin/pip install -q {constraintArg}pytest; fi";
+
+        string offlineOrFallbackSetup;
+        if (forceReinstallDeps)
         {
-            return $"{caBundleExport} && {scmVersionGuard} && {constraintSetup}{staleVenvGuard}" +
-                   $"if [ ! -x {PythonVenvDir}/bin/pytest ] || [ ! -f {PythonPipConstraintsMarker} ]; then {venvInstallBody} && cp {PythonPipConstraintsPath} {PythonPipConstraintsMarker}; fi && " +
-                   $"export PATH=\"{PythonVenvDir}/bin:$PATH\" && {WrapPosixCompoundBody(testCommand)}";
+            var wsConstraintPrefix = sanitizedConstraints.Count > 0 ? constraintSetup : string.Empty;
+            var markerUpdate = sanitizedConstraints.Count > 0
+                ? $" && cp {PythonPipConstraintsPath} {PythonPipConstraintsMarker}"
+                : string.Empty;
+            offlineOrFallbackSetup =
+                $"{wsConstraintPrefix}if [ -d /workspace/.venv/bin ]; then {BuildVenvInstallBody("/workspace/.venv")} && touch /workspace/{WorkspacePythonDepsReadyMarker} && export PATH=\"/workspace/.venv/bin:$PATH\"; " +
+                $"else {BuildVenvInstallBody(PythonVenvDir)}{markerUpdate} && export PATH=\"{PythonVenvDir}/bin:$PATH\"; fi";
+        }
+        else
+        {
+            var venvInstallBody = BuildVenvInstallBody(PythonVenvDir);
+            offlineOrFallbackSetup =
+                sanitizedConstraints.Count > 0
+                    ? $"if [ -x /workspace/.venv/bin/pytest ] && [ \"${{PIP_NO_INDEX:-}}\" = \"1\" ]; then export PATH=\"/workspace/.venv/bin:$PATH\"; " +
+                      $"elif [ -x /workspace/.venv/bin/pytest ] && [ -f /workspace/{WorkspacePythonDepsReadyMarker} ]; then export PATH=\"/workspace/.venv/bin:$PATH\"; " +
+                      $"else {constraintSetup}{staleVenvGuard}if [ ! -x {PythonVenvDir}/bin/pytest ] || [ ! -f {PythonPipConstraintsMarker} ]; then {venvInstallBody} && cp {PythonPipConstraintsPath} {PythonPipConstraintsMarker}; fi && export PATH=\"{PythonVenvDir}/bin:$PATH\"; fi"
+                    : $"if [ -x /workspace/.venv/bin/pytest ]; then export PATH=\"/workspace/.venv/bin:$PATH\"; " +
+                      $"else {staleVenvGuard}if [ ! -x {PythonVenvDir}/bin/pytest ]; then {venvInstallBody}; fi && export PATH=\"{PythonVenvDir}/bin:$PATH\"; fi";
         }
 
-        return $"{caBundleExport} && {scmVersionGuard} && {staleVenvGuard}" +
-               $"if [ ! -x {PythonVenvDir}/bin/pytest ]; then {venvInstallBody}; fi && " +
-               $"export PATH=\"{PythonVenvDir}/bin:$PATH\" && {WrapPosixCompoundBody(testCommand)}";
+        return $"{caBundleExport} && {scmVersionGuard} && {workspaceVenvRelocate} && {offlineOrFallbackSetup} && {WrapPosixCompoundBody(testCommand)}";
     }
 
     private static string QuoteSinglePosix(string value) =>
@@ -903,27 +1048,32 @@ internal static partial class BenchmarkTestCommandResolver
         $"if [ -z \"${{npm_config_store_dir:-}}\" ] || [ ! -w \"${{npm_config_store_dir}}\" ]; then mkdir -p {PnpmStoreDir} && export npm_config_store_dir=\"{PnpmStoreDir}\"; fi";
 
     private static string BuildEnsureNodePackageManagerGuard(string packageManager) =>
-        $"if ! command -v {packageManager} >/dev/null 2>&1; then if [ ! -x {NpmGlobalPrefix}/bin/{packageManager} ]; then mkdir -p {NpmGlobalPrefix} && npm install -g --prefix {NpmGlobalPrefix} --ignore-scripts --no-audit --no-fund {packageManager}; fi && export PATH=\"{NpmGlobalPrefix}/bin:$PATH\"; fi";
+        $"if [ -x \"$PWD/{WorkspaceNodePmPrefixRelative}/bin/{packageManager}\" ]; then export PATH=\"$PWD/{WorkspaceNodePmPrefixRelative}/bin:$PATH\"; " +
+        $"elif ! command -v {packageManager} >/dev/null 2>&1; then if [ ! -x {NpmGlobalPrefix}/bin/{packageManager} ] && [ \"${{npm_config_offline:-}}\" != \"true\" ] && [ \"${{NPM_CONFIG_OFFLINE:-}}\" != \"true\" ]; then mkdir -p {NpmGlobalPrefix} && npm install -g --prefix {NpmGlobalPrefix} --ignore-scripts --no-audit --no-fund {packageManager}; fi && if [ -x {NpmGlobalPrefix}/bin/{packageManager} ]; then export PATH=\"{NpmGlobalPrefix}/bin:$PATH\"; fi; fi";
 
-    private static string WrapNodeContainerCommand(string testCommand)
+    private static string WrapNodeContainerCommand(string testCommand, bool forceReinstallDeps = false)
     {
         var pathGuard =
+            $"if [ -d \"$PWD/{WorkspaceNodePmPrefixRelative}/bin\" ]; then export PATH=\"$PWD/{WorkspaceNodePmPrefixRelative}/bin:$PATH\"; fi && " +
             $"if [ -d \"{NpmGlobalPrefix}/bin\" ]; then case \":$PATH:\" in *\":{NpmGlobalPrefix}/bin:\"*) ;; *) export PATH=\"{NpmGlobalPrefix}/bin:$PATH\" ;; esac; fi";
 
-        var depsReadyCheck =
-            "ncf_node_deps_ready=0 && if [ -d node_modules ]; then " +
-            $"if [ -f {NodeDepsReadyMarker} ] || {{ [ -d node_modules/.bin ] && {{ " +
-            "{ [ -f pnpm-lock.yaml ] && [ -f node_modules/.modules.yaml ]; } || " +
-            "{ [ ! -f pnpm-lock.yaml ] && [ -f yarn.lock ] && { [ -f node_modules/.yarn-integrity ] || [ -f node_modules/.yarn-state.yml ]; }; } || " +
-            "{ [ ! -f pnpm-lock.yaml ] && [ ! -f yarn.lock ] && [ -f node_modules/.package-lock.json ]; }; }; }; then " +
-            "ncf_node_deps_ready=1; fi; fi";
+        var depsReadyCheck = forceReinstallDeps
+            ? "ncf_node_deps_ready=0"
+            : "ncf_node_deps_ready=0 && if [ -d node_modules ]; then " +
+              $"if [ -f {NodeDepsReadyMarker} ] || {{ [ -d node_modules/.bin ] && {{ " +
+              "{ [ -f pnpm-lock.yaml ] && [ -f node_modules/.modules.yaml ]; } || " +
+              "{ [ ! -f pnpm-lock.yaml ] && [ -f yarn.lock ] && { [ -f node_modules/.yarn-integrity ] || [ -f node_modules/.yarn-state.yml ]; }; } || " +
+              "{ [ ! -f pnpm-lock.yaml ] && [ ! -f yarn.lock ] && [ -f node_modules/.package-lock.json ]; }; }; }; then " +
+              "ncf_node_deps_ready=1; fi; fi";
 
         var cacheSetup = $"mkdir -p {NpmGlobalPrefix}";
+
+        var offlineCheck = "[ \"${npm_config_offline:-}\" = \"true\" ] || [ \"${NPM_CONFIG_OFFLINE:-}\" = \"true\" ]";
 
         var installStep =
             $"{BuildWritableNpmCacheGuard()} && {BuildWritablePnpmStoreGuard()} && " +
             $"{depsReadyCheck} && " +
-            "if [ -f package.json ] && [ \"$ncf_node_deps_ready\" -eq 0 ]; then " +
+            $"if [ -f package.json ] && [ \"$ncf_node_deps_ready\" -eq 0 ] && ! {{ {offlineCheck}; }}; then " +
             $"{cacheSetup} && " +
             "if [ -f pnpm-lock.yaml ]; then " +
             $"{BuildEnsureNodePackageManagerGuard("pnpm")} && " +
@@ -964,11 +1114,15 @@ internal static partial class BenchmarkTestCommandResolver
             return installStep;
         }
 
+        var wsReporterPrefix = $"$PWD/{WorkspaceNodeReportersPrefixRelative}/{packageName}";
         return installStep +
                $" && if [ -f package.json ] && [ ! -d node_modules/{packageName} ]; then " +
+               $"if [ -d \"{wsReporterPrefix}/node_modules/{packageName}\" ]; then export NODE_PATH=\"$PWD/node_modules:{wsReporterPrefix}/node_modules${{NODE_PATH:+:$NODE_PATH}}\"; " +
+               "else " +
                $"if [ -d {prefix}/node_modules/{peerRunnerPackage} ]; then rm -rf {prefix}; fi; " +
-               $"if [ ! -d {prefix}/node_modules/{packageName} ]; then mkdir -p {prefix} && {BuildWritableNpmCacheGuard()} && (npm install --prefix {prefix} --legacy-peer-deps --omit=peer --ignore-scripts --no-audit --no-fund --no-save {packageName} || true) && rm -rf {prefix}/node_modules/{peerRunnerPackage}; fi; " +
+               $"if [ ! -d {prefix}/node_modules/{packageName} ] && [ \"${{npm_config_offline:-}}\" != \"true\" ] && [ \"${{NPM_CONFIG_OFFLINE:-}}\" != \"true\" ]; then mkdir -p {prefix} && {BuildWritableNpmCacheGuard()} && (npm install --prefix {prefix} --legacy-peer-deps --omit=peer --ignore-scripts --no-audit --no-fund --no-save {packageName} || true) && rm -rf {prefix}/node_modules/{peerRunnerPackage}; fi; " +
                $"if [ -d {prefix}/node_modules/{packageName} ]; then export NODE_PATH=\"$PWD/node_modules:{prefix}/node_modules${{NODE_PATH:+:$NODE_PATH}}\"; fi; " +
+               "fi; " +
                "fi";
     }
 

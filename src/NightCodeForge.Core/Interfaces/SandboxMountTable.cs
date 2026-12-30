@@ -492,6 +492,8 @@ public sealed record SandboxScopeDescriptor
     public IReadOnlyList<string>? AllowedDotnetTools { get; init; } = null;
     public PackageCacheOverrides? PackageCacheOverrides { get; init; } = null;
     public bool ReadOnlyPackageCaches { get; init; } = false;
+    public IReadOnlyList<string>? ExtraPathDirectories { get; init; } = null;
+    public IReadOnlyDictionary<string, string>? ExtraEnvironmentVariables { get; init; } = null;
     public bool ProtectCloneWorkingTree { get; init; } = true;
     public bool DisableNetwork { get; init; } = false;
     public IReadOnlyList<string> BlockedHosts { get; init; } = Array.Empty<string>();
@@ -524,7 +526,9 @@ public sealed record SandboxScopeDescriptor
         bool mountAcpHostPaths = true,
         IReadOnlyList<string>? allowedDotnetTools = null,
         PackageCacheOverrides? packageCacheOverrides = null,
-        bool readOnlyPackageCaches = false)
+        bool readOnlyPackageCaches = false,
+        IReadOnlyList<string>? extraPathDirectories = null,
+        IReadOnlyDictionary<string, string>? extraEnvironmentVariables = null)
     {
         ArgumentNullException.ThrowIfNull(mountTable);
         var effectiveTaskId = taskId is > 0 ? taskId : null;
@@ -556,6 +560,8 @@ public sealed record SandboxScopeDescriptor
         AllowedDotnetTools = allowedDotnetTools;
         PackageCacheOverrides = packageCacheOverrides;
         ReadOnlyPackageCaches = readOnlyPackageCaches;
+        ExtraPathDirectories = extraPathDirectories;
+        ExtraEnvironmentVariables = extraEnvironmentVariables;
         ProtectCloneWorkingTree = protectCloneWorkingTree;
         DisableNetwork = disableNetwork;
         BlockedHosts = blockedHosts ?? Array.Empty<string>();

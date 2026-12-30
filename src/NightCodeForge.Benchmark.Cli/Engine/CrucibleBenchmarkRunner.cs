@@ -70,6 +70,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
     private readonly IExecutionEnvironmentProvider _envProvider;
     private readonly IBenchmarkToolchainPreflightValidator _toolchainPreflightValidator;
     private readonly ILlmModelPreloadService _modelPreloadService;
+    private readonly IBenchmarkDependencyPrewarmer _dependencyPrewarmer;
     private readonly ILogger<CrucibleBenchmarkRunner> _logger;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _predictionFileLocks = new(StringComparer.OrdinalIgnoreCase);
 
@@ -82,6 +83,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         IExecutionEnvironmentProvider envProvider,
         IBenchmarkToolchainPreflightValidator toolchainPreflightValidator,
         ILlmModelPreloadService modelPreloadService,
+        IBenchmarkDependencyPrewarmer dependencyPrewarmer,
         ILogger<CrucibleBenchmarkRunner> logger)
     {
         _datasetLoader = datasetLoader ?? throw new ArgumentNullException(nameof(datasetLoader));
@@ -92,6 +94,7 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         _envProvider = envProvider ?? throw new ArgumentNullException(nameof(envProvider));
         _toolchainPreflightValidator = toolchainPreflightValidator ?? throw new ArgumentNullException(nameof(toolchainPreflightValidator));
         _modelPreloadService = modelPreloadService ?? throw new ArgumentNullException(nameof(modelPreloadService));
+        _dependencyPrewarmer = dependencyPrewarmer ?? throw new ArgumentNullException(nameof(dependencyPrewarmer));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -475,6 +478,50 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
 
             var (resolvedTaskId, taskTitle) = ResolveEphemeralTaskMetadata(instance, category, workspace, _logger);
             int effectiveTaskId = ResolveEffectiveBenchmarkTaskId(resolvedTaskId);
+            string taskVirtualRoot = BuildTaskContainerWorkingDirectory(effectiveTaskId);
+
+            BenchmarkPrewarmResult prewarmResult;
+            prewarmStopwatch.Start();
+            try
+            {
+                prewarmResult = await _dependencyPrewarmer
+                    .PrewarmAsync(instance, workspace.WorkspacePath, taskVirtualRoot, request.ExecutionMode, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                prewarmStopwatch.Stop();
+            }
+
+            if (!prewarmResult.Succeeded)
+            {
+                stopwatch.Stop();
+                var prewarmError = string.IsNullOrWhiteSpace(prewarmResult.ErrorMessage)
+                    ? $"Dependency pre-warm failed for '{instance.InstanceId}'."
+                    : prewarmResult.ErrorMessage;
+                if (!string.IsNullOrWhiteSpace(prewarmResult.DiagnosticOutput))
+                {
+                    prewarmError = $"{prewarmError}\n{prewarmResult.DiagnosticOutput}";
+                }
+
+                var prewarmFailureResult = BuildAbnormalResult(
+                    instance,
+                    candidate,
+                    category,
+                    BenchmarkInstanceOutcome.Error,
+                    stopwatch.ElapsedMilliseconds,
+                    prewarmStopwatch.ElapsedMilliseconds,
+                    agentStopwatch.ElapsedMilliseconds,
+                    verificationStopwatch.ElapsedMilliseconds,
+                    capture,
+                    new AgentRunMetrics(),
+                    new ToolCallTelemetryBreakdown(),
+                    prewarmError,
+                    modelPatch: null);
+                request.ProgressCallback?.Invoke($"[ERROR] {candidate.CandidateId} | {instance.InstanceId}: {prewarmFailureResult.ErrorMessage}");
+                return prewarmFailureResult;
+            }
+
             var ephemeralTask = new ForgeTask
             {
                 Id = effectiveTaskId,
@@ -512,7 +559,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
                 candidate.EnableStackSkills,
                 instance.Language,
                 category,
-                effectiveTaskId);
+                effectiveTaskId,
+                prewarmResult.ExtraPathDirectories,
+                _dependencyPrewarmer.ResolveCacheOverrides());
 
             var projectConfig = BenchmarkStagePolicyResolver.BuildProjectConfig(instance, workspace.WorkspacePath, request.ExecutionMode);
 
@@ -1012,7 +1061,9 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
         bool enableStackSkills,
         string? language,
         BenchmarkProblemCategory category = BenchmarkProblemCategory.Implementation,
-        int taskId = BenchmarkDefaults.DefaultBenchmarkTaskId)
+        int taskId = BenchmarkDefaults.DefaultBenchmarkTaskId,
+        IReadOnlyList<string>? extraPathDirectories = null,
+        PackageCacheOverrides? packageCacheOverrides = null)
     {
         int effectiveTaskId = ResolveEffectiveBenchmarkTaskId(taskId);
         string taskVirtualPath = BuildTaskContainerWorkingDirectory(effectiveTaskId);
@@ -1022,6 +1073,8 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             wslWorkingDirectory: isWslUnc ? wslLinuxPath : null,
             isReadOnly: false,
             taskId: effectiveTaskId);
+
+        bool allowDotnetTools = enableStackSkills && BenchmarkLanguages.IsCSharp(language);
 
         return new SandboxScopeDescriptor(
             scopeKind: SandboxScopeKind.TaskWorktree,
@@ -1040,11 +1093,16 @@ public sealed partial class CrucibleBenchmarkRunner : ICrucibleBenchmarkRunner
             scopeCacheKey: $"bench-run:{containerName}",
             hostWorkspacePath: workspacePath,
             canonicalClonePath: null,
-            mountHostDotnetTools: enableStackSkills && BenchmarkLanguages.IsCSharp(language),
+            mountHostDotnetTools: allowDotnetTools,
             protectCloneWorkingTree: false,
-            disableNetwork: false,
+            disableNetwork: true,
             blockedHosts: BenchmarkDefaults.BlockedAntiCheatHosts,
-            mountAcpHostPaths: false);
+            mountAcpHostPaths: false,
+            allowedDotnetTools: allowDotnetTools ? BenchmarkDefaults.BenchmarkAllowedDotnetTools : null,
+            packageCacheOverrides: packageCacheOverrides,
+            readOnlyPackageCaches: true,
+            extraPathDirectories: extraPathDirectories,
+            extraEnvironmentVariables: BenchmarkDefaults.CreateOfflineEnvironmentVariables());
     }
 
     internal static (int TaskId, string TaskTitle) ResolveEphemeralTaskMetadata(

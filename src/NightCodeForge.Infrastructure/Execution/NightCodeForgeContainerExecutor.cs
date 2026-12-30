@@ -321,6 +321,7 @@ ENV CARGO_HOME=/cache/cargo
     public ContainerStackImageSpec? ResolvedStackImageSpec { get; set; }
     public IList<ContainerVolumeMount> AdditionalVolumeMounts { get; set; } = new List<ContainerVolumeMount>();
     public IList<string> ExtraPathDirectories { get; set; } = new List<string>();
+    public IReadOnlyDictionary<string, string>? ExtraEnvironmentVariables { get; set; }
     public bool ExpandTildeInMounts { get; set; } = false;
     public bool AutoStartContainer { get; set; } = false;
     public bool ProtectCloneWorkingTree { get; set; } = true;

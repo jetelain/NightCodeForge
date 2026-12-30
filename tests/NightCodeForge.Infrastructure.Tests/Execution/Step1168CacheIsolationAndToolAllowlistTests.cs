@@ -545,6 +545,160 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
         }
     }
 
+    [Fact]
+    public async Task ExtraPathDirectories_And_ExtraEnvironmentVariables_AreEmittedForwardedAndDriftChecked()
+    {
+        var extraPaths = new[] { "/workspace/task-1/.venv/bin", "/workspace/task-1/node_modules/.ncf-bench-pm/bin" };
+        var extraEnv = new Dictionary<string, string>
+        {
+            ["PIP_NO_INDEX"] = "1",
+            ["CARGO_NET_OFFLINE"] = "true",
+            ["QUOTED_VAL"] = "hello 'world' $HOME"
+        };
+
+        var options = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-step1168-extra-env",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/tmp/bench-wks",
+            MountPackageCaches = false,
+            ExtraPathDirectories = extraPaths.ToList(),
+            ExtraEnvironmentVariables = extraEnv
+        };
+
+        var pathParts = ContainerMountAndDriftBuilder.ComputePathEnvironmentVariable(options).Split(':');
+        Assert.Equal("/workspace/task-1/.venv/bin", pathParts[0]);
+        Assert.Equal("/workspace/task-1/node_modules/.ncf-bench-pm/bin", pathParts[1]);
+
+        var args = ContainerMountAndDriftBuilder.BuildDockerRunArgs(options);
+        Assert.Contains("PIP_NO_INDEX=1", args);
+        Assert.Contains("CARGO_NET_OFFLINE=true", args);
+        Assert.Contains("QUOTED_VAL=hello 'world' $HOME", args);
+
+        var preamble = await CapturePreambleAsync(options);
+        Assert.Contains("export PIP_NO_INDEX='1'", preamble);
+        Assert.Contains("export CARGO_NET_OFFLINE='true'", preamble);
+        Assert.Contains("export QUOTED_VAL='hello '\\''world'\\'' $HOME'", preamble);
+
+        var mountsOut = FormatMounts(ContainerMountAndDriftBuilder.BuildVolumeMounts(options));
+        var baseEnv = $"{DotNetCliEnvironmentConstants.CliHomeEnvVar}={ContainerExecutorOptions.ContainerDotNetCliHomePath}\n";
+
+        var missingDrift = await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(
+            CreateDriftRunner(mountsOut, string.Empty, baseEnv + "PIP_NO_INDEX=1\nCARGO_NET_OFFLINE=true\n").Object,
+            options);
+        Assert.NotNull(missingDrift);
+        Assert.Contains("QUOTED_VAL='hello 'world' $HOME'", missingDrift);
+
+        var matchingEnv = baseEnv +
+                          "PIP_NO_INDEX=1\n" +
+                          "CARGO_NET_OFFLINE=true\n" +
+                          "QUOTED_VAL=hello 'world' $HOME\n";
+        Assert.Null(await ContainerMountAndDriftBuilder.DetectContainerDriftAsync(
+            CreateDriftRunner(mountsOut, string.Empty, matchingEnv).Object,
+            options));
+
+        // Verify ContainerEnvironmentFactory forwards ExtraPathDirectories and ExtraEnvironmentVariables
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"ncf-step1168-fwd-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            var processRunner = new Mock<IProcessRunner>();
+            processRunner.Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ProcessExecutionResult(0, string.Empty, string.Empty));
+            processRunner.Setup(r => r.Run(It.IsAny<ProcessStartSpec>()))
+                .Returns(new ProcessExecutionResult(0, "1000:1000\n", string.Empty));
+
+            var pathResolver = new Mock<IWorkspacePathResolver>();
+            pathResolver.Setup(p => p.GetWslDistributionName()).Returns("Ubuntu");
+            pathResolver.Setup(p => p.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
+            pathResolver.Setup(p => p.ToHostPath(It.IsAny<string>(), It.IsAny<string>())).Returns<string, string>((p, _) => p);
+
+            var runtimeDetector = new Mock<IContainerRuntimeDetector>();
+            runtimeDetector.Setup(d => d.DetectAsync(It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ContainerRuntimeCapabilities(
+                    ContainerRuntimeFlavor.DockerRootfulLinux,
+                    "docker",
+                    ContainerRuntimeDetector.ArchAmd64,
+                    IsRootless: false,
+                    IsSelinuxEnforcing: false));
+
+            var stackImageBuilder = new Mock<IContainerStackImageBuilder>();
+            stackImageBuilder.Setup(b => b.IsManagedStackImage(It.IsAny<string?>())).Returns(false);
+
+            var identityResolver = new Mock<IHostUserIdentityResolver>();
+            identityResolver.Setup(i => i.ResolveUserIdentity(
+                It.IsAny<ContainerRuntimeCapabilities>(),
+                It.IsAny<bool>(),
+                It.IsAny<bool>(),
+                It.IsAny<string?>(),
+                It.IsAny<string>()))
+                .Returns("1000:1000");
+
+            var factory = new ContainerEnvironmentFactory(
+                processRunner.Object,
+                Options.Create(new ExecutionEnvironmentProviderOptions()),
+                Options.Create(new SecurityOptions()),
+                pathResolver.Object,
+                runtimeDetector.Object,
+                stackImageBuilder.Object,
+                Mock.Of<IContainerAcpProvisioner>(),
+                identityResolver.Object,
+                Mock.Of<IOperationsTelemetryService>(),
+                NullLogger<NightCodeForgeContainerExecutor>.Instance)
+            {
+                IsWindowsOverride = false,
+                SanitizedNuGetConfigDirectoryOverride = Path.Combine(tempRoot, "sanitized")
+            };
+
+            var scope = new SandboxScopeDescriptor(
+                scopeKind: SandboxScopeKind.WorkspaceClone,
+                executionMode: ExecutionMode.ContainerSandbox,
+                securityTier: SandboxSecurityTier.Standard,
+                mountTable: SandboxMountTable.ForWorkspace(tempRoot),
+                containerImage: "alpine",
+                hostWorkspacePath: tempRoot,
+                extraPathDirectories: ["/workspace/.venv/bin", "  "],
+                extraEnvironmentVariables: extraEnv,
+                mountAcpHostPaths: false);
+
+            var env = (NightCodeForgeContainerExecutor)await factory.CreateContainerEnvironmentAsync(scope);
+            Assert.Equal(["/workspace/.venv/bin"], env.Options.ExtraPathDirectories);
+            Assert.Equal(extraEnv, env.Options.ExtraEnvironmentVariables);
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("", "val")]
+    [InlineData("1ABC", "val")]
+    [InlineData("BAD-KEY", "val")]
+    [InlineData("KEY\n", "val")]
+    [InlineData("KEY", "line1\nline2")]
+    [InlineData("KEY", "line1\rline2")]
+    [InlineData("KEY", "nul\0byte")]
+    public async Task ExtraEnvironmentVariables_InvalidKeyOrValue_ThrowsArgumentException(string key, string value)
+    {
+        var options = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-step1168-bad-env",
+            ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
+            HostWorkspacePath = "/tmp/bench-wks",
+            MountPackageCaches = false,
+            ExtraEnvironmentVariables = new Dictionary<string, string> { [key] = value }
+        };
+
+        Assert.Throws<ArgumentException>(() => ContainerMountAndDriftBuilder.BuildDockerRunArgs(options));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            ContainerMountAndDriftBuilder.DetectContainerDriftAsync(CreateDriftRunner(string.Empty, string.Empty, string.Empty).Object, options));
+        await Assert.ThrowsAsync<ArgumentException>(() => CapturePreambleAsync(options));
+    }
+
     private static async Task<string> CapturePreambleAsync(ContainerExecutorOptions options)
     {
         var ms = new MemoryStream();

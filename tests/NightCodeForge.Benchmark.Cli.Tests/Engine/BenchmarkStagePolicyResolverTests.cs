@@ -395,19 +395,33 @@ public sealed class BenchmarkStagePolicyResolverTests
     }
 
     [Fact]
-    public void GetSandboxEnvironmentGuidance_ReturnsNodeFallbackGuidanceOnlyForJsAndTs()
+    public void GetSandboxEnvironmentGuidance_ReturnsOfflinePrewarmedGuidanceForAllFourStacks()
     {
+        var csGuidance = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.CSharp);
         var tsGuidance = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.TypeScript);
         var jsGuidance = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.JavaScript);
+        var pyGuidance = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.Python);
+        var rsGuidance = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.Rust);
+
+        Assert.NotNull(csGuidance);
+        Assert.Contains("--no-restore", csGuidance, StringComparison.Ordinal);
+        Assert.Contains("NuGetAudit=false", csGuidance, StringComparison.Ordinal);
 
         Assert.NotNull(tsGuidance);
-        Assert.Contains("--ignore-scripts", tsGuidance, StringComparison.Ordinal);
-        Assert.Contains("/tmp/ncf-npm-global", tsGuidance, StringComparison.Ordinal);
+        Assert.Contains("node_modules", tsGuidance, StringComparison.Ordinal);
+        Assert.Contains("npm_config_offline=true", tsGuidance, StringComparison.Ordinal);
+        Assert.Contains("COREPACK_ENABLE_NETWORK=0", tsGuidance, StringComparison.Ordinal);
         Assert.Equal(tsGuidance, jsGuidance);
 
-        Assert.Null(BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.CSharp));
-        Assert.Null(BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.Python));
-        Assert.Null(BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.Rust));
+        Assert.NotNull(pyGuidance);
+        Assert.Contains(".venv", pyGuidance, StringComparison.Ordinal);
+        Assert.Contains("PIP_NO_INDEX=1", pyGuidance, StringComparison.Ordinal);
+
+        Assert.NotNull(rsGuidance);
+        Assert.Contains("cargo test --offline", rsGuidance, StringComparison.Ordinal);
+        Assert.Contains("CARGO_NET_OFFLINE=true", rsGuidance, StringComparison.Ordinal);
+
+        Assert.Null(BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance("go"));
     }
 
     [Fact]
@@ -507,15 +521,17 @@ public sealed class BenchmarkStagePolicyResolverTests
     }
 
     [Fact]
-    public void Step1163_GetSandboxEnvironmentGuidance_PythonWithPipConstraints_SurfacesConstraintsAndEnvVar()
+    public void Step1163_GetSandboxEnvironmentGuidance_PythonWithPipConstraints_SurfacesConstraintsAndOfflineGuidance()
     {
         var unpinned = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.Python, null);
-        Assert.Null(unpinned);
+        Assert.NotNull(unpinned);
+        Assert.Contains(".venv", unpinned);
+        Assert.Contains("PIP_NO_INDEX=1", unpinned);
 
         var pinned = BenchmarkStagePolicyResolver.GetSandboxEnvironmentGuidance(BenchmarkLanguages.Python, ["Werkzeug<3.0"]);
         Assert.NotNull(pinned);
         Assert.Contains("Werkzeug<3.0", pinned);
-        Assert.Contains("PIP_CONSTRAINT=/tmp/ncf-pip-constraints.txt", pinned);
-        Assert.Contains("/tmp/ncf-pip-constraints.txt", pinned);
+        Assert.Contains(".venv", pinned);
+        Assert.Contains("PIP_NO_INDEX=1", pinned);
     }
 }

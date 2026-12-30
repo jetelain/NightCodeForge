@@ -297,6 +297,11 @@ public sealed partial class PersistentContainerShellSession : IDisposable
                 $"export {ContainerExecutorOptions.NpmConfigOfflineUpperEnvVarName}={ContainerExecutorOptions.OfflineTrueValue}");
         }
 
+        foreach (var (extraKey, extraValue) in ContainerMountAndDriftBuilder.NormalizeAndValidateExtraEnvironmentVariables(_options.ExtraEnvironmentVariables))
+        {
+            await _stdin.WriteLineAsync($"export {extraKey}={ShellQuoting.QuotePosix(extraValue)}");
+        }
+
         if (_options.IsRestrictedReadOnly)
         {
             await _stdin.WriteLineAsync("export HTTP_PROXY=\"\" HTTPS_PROXY=\"\" ALL_PROXY=\"\"");

@@ -270,6 +270,16 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
 
         var additionalMounts = new List<ContainerVolumeMount>();
         var extraPathDirectories = new List<string>();
+        if (scope.ExtraPathDirectories != null)
+        {
+            foreach (var dir in scope.ExtraPathDirectories)
+            {
+                if (!string.IsNullOrWhiteSpace(dir))
+                {
+                    extraPathDirectories.Add(dir.Trim());
+                }
+            }
+        }
 
         if (scope.ScopeKind != SandboxScopeKind.SystemNightwatch)
         {
@@ -380,6 +390,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             ReadOnlyPackageCaches = scope.ReadOnlyPackageCaches,
             AdditionalVolumeMounts = additionalMounts,
             ExtraPathDirectories = extraPathDirectories,
+            ExtraEnvironmentVariables = scope.ExtraEnvironmentVariables,
             AutoStartContainer = true,
             IsRestrictedReadOnly = isRestrictedReadOnly,
             UseWsl = useWsl,

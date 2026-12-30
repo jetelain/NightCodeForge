@@ -79,6 +79,9 @@ public static class BenchmarkSkillNames
     public const string CSharpNav = "csharp-nav";
     public const string CodeCondenser = "codecondenser";
     public const string MdFetch = "mdfetch";
+    public const string CsNavToolCommand = "csnav";
+    public const string CodeCondenserToolCommand = "codecondenser";
+    public const string MdFetchToolCommand = "mdfetch";
 }
 
 /// <summary>
@@ -92,6 +95,13 @@ public static class BenchmarkPaths
     public const string ResultsSubdir = "results";
     public const string ValidationsSubdir = "validations";
     public const string ReposCacheSubdir = "repos";
+    public const string CacheSubdir = "cache";
+    public const string NuGetCacheSubdir = "nuget";
+    public const string NpmCacheSubdir = "npm";
+    public const string PnpmCacheSubdir = "pnpm";
+    public const string UvCacheSubdir = "uv";
+    public const string CargoCacheSubdir = "cargo";
+    public const string DefaultWslCacheRootTilde = $"~/.nightcodeforge/{DefaultRootSubdir}/{CacheSubdir}";
     public const string WorkspacesSubdir = "workspaces";
     public const string TranscriptsSubdir = "transcripts";
     public const string VerificationLogsSubdir = "verification-logs";
@@ -125,6 +135,7 @@ public static class BenchmarkDefaults
     public const int DefaultInstanceTimeoutSeconds = 600;
     public const int DefaultJudgeTimeoutSeconds = 120;
     public const int DefaultVerificationTimeoutSeconds = 600;
+    public const int DefaultPrewarmTimeoutSeconds = 600;
     public const double DefaultJudgeTemperature = 0.0;
     public const int MinimumEnrichedBodyDeltaChars = 40;
     public const int MinimumReadyBodyChars = 80;
@@ -137,6 +148,34 @@ public static class BenchmarkDefaults
     public const string EnvFlagEnabled = "1";
     public const string MsBuildNodeCrashErrorCode = "MSB4166";
     public const string MsBuildNodeCommunicationErrorCode = "MSB5021";
+
+    public const string NuGetAuditEnvVar = "NuGetAudit";
+    public const string NuGetAuditFalseValue = "false";
+    public const string PipNoIndexEnvVar = "PIP_NO_INDEX";
+    public const string PipNoIndexTrueValue = "1";
+    public const string CargoNetOfflineEnvVar = "CARGO_NET_OFFLINE";
+    public const string CargoNetOfflineTrueValue = "true";
+    public const string CorepackEnableNetworkEnvVar = "COREPACK_ENABLE_NETWORK";
+    public const string CorepackEnableNetworkDisabledValue = "0";
+    public const string RequestsCaBundleEnvVar = "REQUESTS_CA_BUNDLE";
+    public const string SystemCaBundlePath = "/etc/ssl/certs/ca-certificates.crt";
+
+    public static readonly IReadOnlyList<string> BenchmarkAllowedDotnetTools =
+    [
+        BenchmarkSkillNames.CsNavToolCommand,
+        BenchmarkSkillNames.CodeCondenserToolCommand,
+        BenchmarkSkillNames.MdFetchToolCommand
+    ];
+
+    public static IReadOnlyDictionary<string, string> CreateOfflineEnvironmentVariables() =>
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [NuGetAuditEnvVar] = NuGetAuditFalseValue,
+            [PipNoIndexEnvVar] = PipNoIndexTrueValue,
+            [CargoNetOfflineEnvVar] = CargoNetOfflineTrueValue,
+            [CorepackEnableNetworkEnvVar] = CorepackEnableNetworkDisabledValue,
+            [RequestsCaBundleEnvVar] = SystemCaBundlePath
+        };
 
     public static readonly IReadOnlyList<string> BlockedAntiCheatHosts =
     [

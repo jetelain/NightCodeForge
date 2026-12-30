@@ -1098,4 +1098,50 @@ public sealed class BenchmarkWorkspaceManagerTests : IDisposable
         }
         Directory.Delete(path, recursive: true);
     }
+
+    [Fact]
+    public async Task Step1168_ResetToBaseAsync_PreservesVenvAndNodeModules_WhileRemovingBuildArtifacts()
+    {
+        File.WriteAllText(Path.Combine(_sourceRepoDir, "README.md"), "base\n");
+        RunGit(_sourceRepoDir, "add -A");
+        RunGit(_sourceRepoDir, "commit -m \"Base\"");
+        var baseCommit = RunGit(_sourceRepoDir, "rev-parse HEAD").Trim();
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "reset__001",
+            Repo = _sourceRepoDir,
+            BaseCommit = baseCommit,
+            ProblemStatement = "Reset test"
+        };
+
+        var handle = await _manager.ProvisionAsync(instance, BenchmarkProblemCategory.Implementation);
+
+        // Simulate pre-warmed deps and build artifacts
+        var venvMarker = Path.Combine(handle.WorkspacePath, ".venv", ".ncf-bench-deps-ok");
+        var nodeModulesMarker = Path.Combine(handle.WorkspacePath, "node_modules", ".ncf-bench-deps-ok");
+        var rustTargetFile = Path.Combine(handle.WorkspacePath, "target", "debug", "app");
+        var csBinFile = Path.Combine(handle.WorkspacePath, "bin", "Debug", "app.dll");
+        var csObjFile = Path.Combine(handle.WorkspacePath, "obj", "project.assets.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(venvMarker)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(nodeModulesMarker)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(rustTargetFile)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(csBinFile)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(csObjFile)!);
+        await File.WriteAllTextAsync(venvMarker, "ok");
+        await File.WriteAllTextAsync(nodeModulesMarker, "ok");
+        await File.WriteAllTextAsync(rustTargetFile, "bin");
+        await File.WriteAllTextAsync(csBinFile, "dll");
+        await File.WriteAllTextAsync(csObjFile, "{}");
+        await File.WriteAllTextAsync(Path.Combine(handle.WorkspacePath, "README.md"), "dirty\n");
+
+        await _manager.ResetToBaseAsync(handle.WorkspacePath, handle.BaseCommit);
+
+        Assert.Equal("base\n", await File.ReadAllTextAsync(Path.Combine(handle.WorkspacePath, "README.md")));
+        Assert.True(File.Exists(venvMarker));
+        Assert.True(File.Exists(nodeModulesMarker));
+        Assert.False(Directory.Exists(Path.Combine(handle.WorkspacePath, "target")));
+        Assert.False(Directory.Exists(Path.Combine(handle.WorkspacePath, "bin")));
+        Assert.False(Directory.Exists(Path.Combine(handle.WorkspacePath, "obj")));
+    }
 }

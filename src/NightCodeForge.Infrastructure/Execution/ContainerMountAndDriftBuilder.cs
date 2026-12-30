@@ -64,6 +64,9 @@ public partial class ContainerMountAndDriftBuilder
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z")]
     private static partial Regex DotnetToolNameValidationRegex();
 
+    [GeneratedRegex(@"\A[A-Za-z_][A-Za-z0-9_]*\z")]
+    private static partial Regex EnvVarKeyValidationRegex();
+
     private const string MarkdownFetchToolCommand = "mdfetch";
 
     private static readonly HashSet<string> PackageCacheBindContainerPaths = new(StringComparer.OrdinalIgnoreCase)
@@ -237,6 +240,49 @@ public partial class ContainerMountAndDriftBuilder
         }
 
         return normalized;
+    }
+
+    /// <summary>
+    /// Validates optional per-scope extra environment variables, rejecting invalid POSIX keys
+    /// or values containing NUL/CR/LF control characters. Returns pairs ordered by key (<see cref="StringComparer.Ordinal"/>).
+    /// </summary>
+    internal static IReadOnlyList<KeyValuePair<string, string>> NormalizeAndValidateExtraEnvironmentVariables(
+        IReadOnlyDictionary<string, string>? environmentVariables)
+    {
+        if (environmentVariables == null || environmentVariables.Count == 0)
+        {
+            return Array.Empty<KeyValuePair<string, string>>();
+        }
+
+        var validated = new List<KeyValuePair<string, string>>(environmentVariables.Count);
+        foreach (var (rawKey, rawValue) in environmentVariables)
+        {
+            if (string.IsNullOrEmpty(rawKey) || !EnvVarKeyValidationRegex().IsMatch(rawKey))
+            {
+                throw new ArgumentException(
+                    $"Invalid environment variable name '{rawKey}'. Names must match [A-Za-z_][A-Za-z0-9_]*.",
+                    nameof(environmentVariables));
+            }
+
+            if (rawValue == null)
+            {
+                throw new ArgumentException(
+                    $"Environment variable '{rawKey}' value must not be null.",
+                    nameof(environmentVariables));
+            }
+
+            if (rawValue.AsSpan().IndexOfAny('\0', '\r', '\n') >= 0)
+            {
+                throw new ArgumentException(
+                    $"Environment variable '{rawKey}' value must not contain NUL, CR, or LF characters.",
+                    nameof(environmentVariables));
+            }
+
+            validated.Add(new KeyValuePair<string, string>(rawKey, rawValue));
+        }
+
+        validated.Sort(static (a, b) => string.CompareOrdinal(a.Key, b.Key));
+        return validated;
     }
 
     /// <summary>
@@ -794,6 +840,7 @@ public partial class ContainerMountAndDriftBuilder
         ContainerExecutorOptions options)
     {
         var maskedPaths = GetDotnetToolsMaskPaths(options);
+        var validatedExtraEnv = NormalizeAndValidateExtraEnvironmentVariables(options.ExtraEnvironmentVariables);
 
         var mountResult = await runInspect(BuildDockerProcessSpec(
             options,
@@ -1129,6 +1176,15 @@ public partial class ContainerMountAndDriftBuilder
             if (staleIgnoreFailedDrift != null)
             {
                 return staleIgnoreFailedDrift;
+            }
+        }
+
+        foreach (var (extraKey, extraValue) in validatedExtraEnv)
+        {
+            var extraEnvDrift = EvaluateRequiredEnvVarDrift(envResult.StandardOutput, extraKey, extraValue);
+            if (extraEnvDrift != null)
+            {
+                return extraEnvDrift;
             }
         }
 
@@ -2104,6 +2160,11 @@ public partial class ContainerMountAndDriftBuilder
             args.AddRange(["--tmpfs", $"{ContainerExecutorOptions.ContainerHomePath}:rw,noexec,nosuid,size=16m"]);
             args.AddRange(["--cap-drop=ALL"]);
             args.AddRange(["--security-opt", "no-new-privileges:true"]);
+        }
+
+        foreach (var (extraKey, extraValue) in NormalizeAndValidateExtraEnvironmentVariables(options.ExtraEnvironmentVariables))
+        {
+            args.AddRange(["-e", $"{extraKey}={extraValue}"]);
         }
 
         var image = !string.IsNullOrWhiteSpace(options.ContainerImage)
