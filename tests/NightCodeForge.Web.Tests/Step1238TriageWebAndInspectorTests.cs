@@ -60,6 +60,7 @@ public class Step1238TriageWebAndInspectorTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             _taskRepository,
             _workspaceRepository,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStore,
             new MockTaskMarkdownSyncService(),
             mockOrchestrator,

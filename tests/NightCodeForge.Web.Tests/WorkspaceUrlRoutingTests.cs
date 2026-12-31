@@ -306,6 +306,7 @@ public class WorkspaceUrlRoutingTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             taskRepo,
             workspaceRepo,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStore,
             markdownSync,
             orchestrator,

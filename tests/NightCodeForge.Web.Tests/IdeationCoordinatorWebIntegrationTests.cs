@@ -252,6 +252,7 @@ public class IdeationCoordinatorWebIntegrationTests
         var mutationService = new TaskMutationService(
             taskRepo,
             workspaceRepo,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStore,
             markdownSync,
             orchestrator,

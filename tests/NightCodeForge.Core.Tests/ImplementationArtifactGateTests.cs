@@ -75,6 +75,9 @@ public class ImplementationArtifactGateTests
         var pipeline = new WorkflowPipeline(new IWorkflowStage[]
         {
             new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
+            {
+                RequiresNonEmptyDiff = true
+            }
         });
 
         var orchestrator = new TestOrchestratorBuilder

@@ -32,8 +32,8 @@ public class TaskMergeAndCascadeCoordinatorTests
         var stages = new IWorkflowStage[]
         {
             new TestWorkflowStage(StandardStageIds.TaskReview, WorkflowStageKind.Agentic) { QueueTier = StageQueueTier.TaskReview },
-            new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic) { QueueTier = StageQueueTier.Implementation },
-            new TestWorkflowStage(StandardStageIds.CodeReviewAndFix, WorkflowStageKind.Agentic) { QueueTier = StageQueueTier.CodeReview }
+            new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic) { QueueTier = StageQueueTier.Implementation, IsConflictResolutionTarget = true },
+            new TestWorkflowStage(StandardStageIds.CodeReviewAndFix, WorkflowStageKind.Agentic, AgentMode.Review) { QueueTier = StageQueueTier.CodeReview }
         };
         _pipelineProvider = new DefaultWorkflowPipelineProvider(new WorkflowPipeline(stages));
 

@@ -8,6 +8,13 @@ using NightCodeForge.Core.Workflow;
 public static class StandardWorkflowDefinitions
 {
     public const string Standard3AgentCode = "standard-3-agent";
+    public const string DocsAndSkillsCode = "docs-and-skills";
+
+    public const string ScopeGuardStageId = "deterministic-scope-guard";
+    public const string PostReviewGuardStageId = "deterministic-post-review-guard";
+
+    public const string DefaultDocsAndSkillsAllowPatterns = "docs/**,skills/**,**/*.md,AGENTS.md";
+    public const string DefaultDocsAndSkillsDenyPatterns = "**/*.cs,**/*.csproj,**/*.slnx,**/*.sln,**/*.razor,**/*.css,**/*.js,**/*.ts,**/*.py,**/*.rs,**/*.go,**/*.ps1,**/*.sh,.github/**,**/Directory.Build.*";
 
     /// <summary>
     /// Creates the standard 3-agent pipeline with deterministic quality gates.
@@ -22,6 +29,7 @@ public static class StandardWorkflowDefinitions
             Description = "Default autonomous pipeline: ForgeTask Review -> Pre-Impl Baseline -> Implementation -> Post-Impl Gates -> Code Review & Fix -> Post-Review Verification.",
             IsDefault = true,
             WorkspaceId = null,
+            ExecutionMode = WorkflowExecutionMode.BranchAndMerge,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
             Stages = new List<StageDefinition>
@@ -66,6 +74,8 @@ public static class StandardWorkflowDefinitions
                     QueueTier = StageQueueTier.Implementation,
                     Kind = WorkflowStageKind.Agentic,
                     CsharpImplementationType = StageImplementationTypes.Agentic,
+                    IsConflictResolutionTarget = true,
+                    RequiresNonEmptyDiff = true,
                     ConfigurationJson = """
                     {
                       "AgentProfileId": null,
@@ -121,6 +131,106 @@ public static class StandardWorkflowDefinitions
                     CsharpImplementationType = StageImplementationTypes.DeterministicComposite,
                     ConfigurationJson = """{"Action": "CompositeVerification", "LoopBackStageId": "{LOOPBACK}", "FailOnError": true, "TimeoutSeconds": 600, "ExtraParameters": {"Stages": "build,test-with-coverage,sast,security-guardrail"}}"""
                         .Replace("{LOOPBACK}", StandardStageIds.Implementation)
+                }
+            }
+        };
+
+        foreach (var stage in workflow.Stages)
+        {
+            stage.Workflow = workflow;
+        }
+
+        return workflow;
+    }
+
+    /// <summary>
+    /// Creates the lightweight docs-and-skills pipeline skipping compilation/tests while enforcing deterministic path-scope guardrails.
+    /// </summary>
+    public static WorkflowDefinition CreateDocsAndSkillsWorkflow()
+    {
+        var workflow = new WorkflowDefinition
+        {
+            Name = "Docs & Skills",
+            Code = DocsAndSkillsCode,
+            Icon = "📚",
+            Description = "Lightweight pipeline for documentation, skills, and instruction updates. Skips build/tests and enforces deterministic path-scope guardrails.",
+            IsDefault = false,
+            WorkspaceId = null,
+            ExecutionMode = WorkflowExecutionMode.BranchAndMerge,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+            Stages = new List<StageDefinition>
+            {
+                new StageDefinition
+                {
+                    StageId = StandardStageIds.Implementation,
+                    DisplayName = "Implementation",
+                    Icon = "📝",
+                    SequenceOrder = 1,
+                    QueueTier = StageQueueTier.Implementation,
+                    Kind = WorkflowStageKind.Agentic,
+                    CsharpImplementationType = StageImplementationTypes.Agentic,
+                    IsConflictResolutionTarget = true,
+                    RequiresNonEmptyDiff = true,
+                    ConfigurationJson = """
+                    {
+                      "AgentProfileId": null,
+                      "RequiredMode": 1,
+                      "MaxRetries": 6,
+                      "TimeoutMinutes": 45,
+                      "StageDirective": "You are a Staff Technical Writer & Agent Skills Author.\n1. Execute this documentation, SKILL.md, prompt, or repository instruction update adhering strictly to the task specification and repository conventions (AGENTS.md).\n2. Build and unit test steps are intentionally skipped in this workflow. Do NOT modify source code, project files, stylesheets, scripts, or CI workflows—any edit outside the allowed documentation/skills paths will be rejected and looped back by the deterministic path-scope guardrail.\n3. Verify all relative markdown links, YAML frontmatter syntax, checklist accuracy in docs/tasks/, and technical accuracy against the repository.\n4. If the task genuinely requires source code changes outside documentation/skills paths, invoke the 'ask' tool instead of editing out-of-scope files.",
+                      "PromptTemplate": "Execute stage '{{ stage.display_name }}' for task #{{ task.id }}: {{ task.title }}\nPlease review the task specification in the system prompt and [ForgeTask Specification Document] below to begin execution.\n{{- if context.task_markdown_path }}\n\n[ForgeTask Specification Document]:\n{{ context.task_markdown_path }} (You can read or update this document with read/edit tools.)\n{{- end }}\n{{- if context.path_scope_feedback }}\n\n[Path-Scope Guardrail Violations to Remediate]:\n{{ context.path_scope_feedback }}\n{{- end }}\n{{- if context.reviewer_feedback }}\n\n[Reviewer Requested Changes / Feedback]:\n{{ context.reviewer_feedback }}\n{{- end }}\n{{- if context.answered_questions }}\n\n[Human Clarifications & Answers]:\n{{ for qa in context.answered_questions }}\nQ: {{ qa.prompt }}\nA: {{ qa.answer }}\n{{ end }}\n{{- end }}"
+                    }
+                    """
+                },
+                new StageDefinition
+                {
+                    StageId = ScopeGuardStageId,
+                    DisplayName = "Path-Scope Guardrail",
+                    Icon = "🚧",
+                    SequenceOrder = 2,
+                    QueueTier = StageQueueTier.Implementation,
+                    Kind = WorkflowStageKind.Deterministic,
+                    CsharpImplementationType = StageImplementationTypes.DeterministicPathScope,
+                    ConfigurationJson = """{"Action": "PathScope", "LoopBackStageId": "{LOOPBACK}", "FailOnError": true, "TimeoutSeconds": 120, "ExtraParameters": {"AllowPatterns": "{ALLOW}", "DenyPatterns": "{DENY}"}}"""
+                        .Replace("{LOOPBACK}", StandardStageIds.Implementation)
+                        .Replace("{ALLOW}", DefaultDocsAndSkillsAllowPatterns)
+                        .Replace("{DENY}", DefaultDocsAndSkillsDenyPatterns)
+                },
+                new StageDefinition
+                {
+                    StageId = StandardStageIds.CodeReviewAndFix,
+                    DisplayName = "Code Review & Fix",
+                    Icon = "🧐",
+                    SequenceOrder = 3,
+                    QueueTier = StageQueueTier.CodeReview,
+                    Kind = WorkflowStageKind.Agentic,
+                    CsharpImplementationType = StageImplementationTypes.Agentic,
+                    ConfigurationJson = """
+                    {
+                      "AgentProfileId": null,
+                      "RequiredMode": 2,
+                      "LoopBackStageId": "{LOOPBACK}",
+                      "MaxRetries": 6,
+                      "TimeoutMinutes": 30,
+                      "StageDirective": "You are a Principal Documentation & Skills Reviewer.\n1. Review the git diff against the base branch for technical accuracy against the actual repository, clarity, adherence to AGENTS.md and skill authoring conventions, valid relative links, valid YAML frontmatter, and zero leaked secrets.\n2. Compilation and unit test runs are NOT required in this workflow. Do NOT edit or create source code, project files, scripts, or CI workflows.\n3. TIER 0 - APPROVE (NO EDITS): If the docs/skills changes are accurate, complete, and clean, approve immediately without modifying files.\n4. TIER 1 - MINOR FIX (DIRECT EDIT): For small typos, broken relative links, or concise wording fixes strictly within documentation/skills paths, apply precision edits directly using 'edit' and approve.\n5. TIER 2 - REJECTION GATE: Reject via RequestChanges if documentation contradicts repository behavior, omits required sections, violates path scope, or contains leaked secrets.{{- if tools.has_request_changes }}\n   - Invoke the 'request_changes(feedback, reason)' tool immediately to reject.{{- else }}\n   - Conclude your final response with:\n     <request_changes>\n     [Detailed explanation of defects and required corrections]\n     </request_changes>{{- end }}",
+                      "PromptTemplate": "Execute stage '{{ stage.display_name }}' for task #{{ task.id }}: {{ task.title }}\nPlease review the task specification in the system prompt and [ForgeTask Specification Document] below to begin execution.\n{{- if context.task_markdown_path }}\n\n[ForgeTask Specification Document]:\n{{ context.task_markdown_path }}\n{{- end }}\n{{- if context.implementation_summary }}\n\n[Implementation Agent Completion Summary]:\n{{ context.implementation_summary }}\n(Verify all claims directly against the git diff and referenced repository files.)\n{{- end }}\n{{- if context.review_diff }}\n\n[Git Diff ({{ task.base_branch }}...{{ task.feature_branch }})]:\n```diff\n{{ context.review_diff }}\n```\nTo inspect additional details, use 'bash' (e.g. git diff, git log).\n{{- else if context.review_diff_stat }}\n\n[Git Diff Summary]:\n```diff\n{{ context.review_diff_stat }}\n```\nTo inspect the diff of a specific file against base branch '{{ task.base_branch }}', run:\ngit diff {{ task.base_branch }}...{{ task.feature_branch }} -- <file-path>\n{{- end }}"
+                    }
+                    """.Replace("{LOOPBACK}", StandardStageIds.Implementation)
+                },
+                new StageDefinition
+                {
+                    StageId = PostReviewGuardStageId,
+                    DisplayName = "Post-Review Scope & Security Guard",
+                    Icon = "🛡️",
+                    SequenceOrder = 4,
+                    QueueTier = StageQueueTier.CodeReview,
+                    Kind = WorkflowStageKind.Deterministic,
+                    CsharpImplementationType = StageImplementationTypes.DeterministicComposite,
+                    ConfigurationJson = """{"Action": "CompositeVerification", "LoopBackStageId": "{LOOPBACK}", "FailOnError": true, "TimeoutSeconds": 300, "ExtraParameters": {"Stages": "path-scope,security-guardrail", "AllowPatterns": "{ALLOW}", "DenyPatterns": "{DENY}"}}"""
+                        .Replace("{LOOPBACK}", StandardStageIds.Implementation)
+                        .Replace("{ALLOW}", DefaultDocsAndSkillsAllowPatterns)
+                        .Replace("{DENY}", DefaultDocsAndSkillsDenyPatterns)
                 }
             }
         };

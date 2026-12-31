@@ -12,6 +12,7 @@ public static class StageImplementationTypes
     public const string DeterministicFormat = "deterministic-format";
     public const string DeterministicSast = "deterministic-sast";
     public const string DeterministicSecurityGuardrail = "deterministic-security-guardrail";
+    public const string DeterministicPathScope = "deterministic-path-scope";
     public const string DeterministicRatchet = "deterministic-ratchet";
     public const string DeterministicComposite = "deterministic-composite";
     public const string DeterministicScript = "deterministic-script";

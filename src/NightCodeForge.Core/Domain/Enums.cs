@@ -130,6 +130,15 @@ public enum WorkflowStageKind
 }
 
 /// <summary>
+/// Determines how a workflow executes relative to repository branches.
+/// </summary>
+public enum WorkflowExecutionMode
+{
+    BranchAndMerge = 0,
+    VerifyOnBaseBranch = 1
+}
+
+/// <summary>
 /// Role of a message or activity turn within a stage conversation.
 /// </summary>
 public enum StageTurnRole

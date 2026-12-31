@@ -90,19 +90,20 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
     public static IReadOnlyList<AIFunction> CreateFunctions(BacklogManagementToolModule? module) =>
     [
         AIFunctionFactory.Create(
-            ([Description("List of structured backlog task proposals (each item may specify title, description, priority, difficulty, depends_on_ids, attachment_ids), or omit for a single task")] object? tasks = null,
+            ([Description("List of structured backlog task proposals (each item may specify title, description, priority, difficulty, workflow, depends_on_ids, attachment_ids), or omit for a single task")] object? tasks = null,
              [Description("Task title if single proposal")] string? title = null,
              [Description("Task description with functional scope, acceptance criteria, and testing plan if single proposal")] string? description = null,
              [Description("Task priority (1 Highest - 5 Lowest) if single proposal")] int? priority = null,
              [Description("Prerequisite task IDs")] IReadOnlyList<int>? depends_on_ids = null,
              [Description("Task difficulty (single proposal, or fallback for batch items omitting per-item difficulty): " + DifficultyTierGuidance)] string? difficulty = null,
              [Description("Linked workspace attachment IDs")] IReadOnlyList<int>? attachment_ids = null,
+             [Description("Optional workflow code (e.g. 'standard-3-agent', 'docs-and-skills')")] string? workflow = null,
              CancellationToken ct = default) =>
                 module != null
-                    ? module.ProposeTasksAsync(tasks, title, description, priority, depends_on_ids, difficulty, attachment_ids, ct)
+                    ? module.ProposeTasksAsync(tasks, title, description, priority, depends_on_ids, difficulty, attachment_ids, workflow, ct)
                     : throw new InvalidOperationException(MissingModuleInstanceMessage),
             CanonicalToolNames.ProposeTasks,
-            "Proposes structured backlog tasks for ideation (Draft) or triage (Suggested). Returns the created task(s) with assigned numeric ID(s). Each task represents a full Pull Request / Merge Request unit of work with build, test, and code review gates. Subsequent calls to edit_task, remove_task, or propose_tasks (depends_on_ids) can reference the returned numeric IDs."),
+            "Proposes structured backlog tasks for ideation (Draft) or triage (Suggested). Returns the created task(s) with assigned numeric ID(s). Each task represents a full Pull Request / Merge Request unit of work with build, test, and code review gates (or lightweight path-scope guardrails when workflow is 'docs-and-skills'). Subsequent calls to edit_task, remove_task, or propose_tasks (depends_on_ids) can reference the returned numeric IDs."),
 
         AIFunctionFactory.Create(
             ([Description("Numeric ID of the backlog task")] int task_id,
@@ -111,7 +112,7 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                     ? module.GetTaskAsync(task_id, ct)
                     : throw new InvalidOperationException(MissingModuleInstanceMessage),
             CanonicalToolNames.GetTask,
-            "Fetches the complete details of one backlog task (title, description, status, origin, hasExecutionRun, priority, difficulty, prerequisites, dependents) on demand."),
+            "Fetches the complete details of one backlog task (title, description, status, origin, hasExecutionRun, priority, difficulty, workflow, prerequisites, dependents) on demand."),
 
         AIFunctionFactory.Create(
             ([Description("Numeric ID of the unstarted task to edit")] int task_id,
@@ -123,9 +124,10 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
              [Description("New base branch")] string? base_branch = null,
              [Description("New task difficulty: " + DifficultyTierGuidance)] string? difficulty = null,
              [Description("Complete new list of linked workspace attachment IDs")] int[]? attachment_ids = null,
+             [Description("New workflow code (e.g. 'standard-3-agent', 'docs-and-skills')")] string? workflow = null,
              CancellationToken ct = default) =>
                 module != null
-                    ? module.EditTaskAsync(task_id, title, description, priority, depends_on_ids, merge_mode, base_branch, difficulty, attachment_ids, ct)
+                    ? module.EditTaskAsync(task_id, title, description, priority, depends_on_ids, merge_mode, base_branch, difficulty, attachment_ids, workflow, ct)
                     : throw new InvalidOperationException(MissingModuleInstanceMessage),
             CanonicalToolNames.EditTask,
             "Edits an unstarted (Suggested or Open, never executed) backlog task. Omitted arguments are left unchanged. Only functionally resolved changes agreed with the maintainer should be applied."),
@@ -279,10 +281,24 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         string? baseBranch = null,
         string? difficulty = null,
         IReadOnlyList<int>? attachmentIds = null,
+        CancellationToken cancellationToken = default) =>
+        EditTaskAsync(taskId, title, description, priority, dependsOnIds, mergeMode, baseBranch, difficulty, attachmentIds, workflow: null, cancellationToken);
+
+    public Task<string> EditTaskAsync(
+        int taskId,
+        string? title,
+        string? description,
+        int? priority,
+        IReadOnlyList<int>? dependsOnIds,
+        string? mergeMode,
+        string? baseBranch,
+        string? difficulty,
+        IReadOnlyList<int>? attachmentIds,
+        string? workflow,
         CancellationToken cancellationToken = default)
     {
         var scope = RequireBacklogScope(CanonicalToolNames.EditTask);
-        var request = new TaskEditRequest(taskId, title, description, priority, dependsOnIds, mergeMode, baseBranch, difficulty, attachmentIds);
+        var request = new TaskEditRequest(taskId, title, description, priority, dependsOnIds, mergeMode, baseBranch, difficulty, attachmentIds, workflow);
         return ExecuteWithBacklogServiceAsync(
             CanonicalToolNames.EditTask,
             scope,
@@ -365,7 +381,7 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         CancellationToken cancellationToken) =>
         ProposeTasksAsync(tasks, title, description, priority, dependsOnIds, null, null, cancellationToken);
 
-    public async Task<string> ProposeTasksAsync(
+    public Task<string> ProposeTasksAsync(
         object? tasks = null,
         string? title = null,
         string? description = null,
@@ -373,6 +389,18 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         IReadOnlyList<int>? dependsOnIds = null,
         string? difficulty = null,
         IReadOnlyList<int>? attachmentIds = null,
+        CancellationToken cancellationToken = default) =>
+        ProposeTasksAsync(tasks, title, description, priority, dependsOnIds, difficulty, attachmentIds, workflow: null, cancellationToken);
+
+    public async Task<string> ProposeTasksAsync(
+        object? tasks,
+        string? title,
+        string? description,
+        int? priority,
+        IReadOnlyList<int>? dependsOnIds,
+        string? difficulty,
+        IReadOnlyList<int>? attachmentIds,
+        string? workflow,
         CancellationToken cancellationToken = default)
     {
         var isTriageMode = _backlogMutationPolicy?.Mode == BacklogMutationMode.Triage;
@@ -384,6 +412,7 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             dependsOnIds,
             difficulty,
             attachmentIds,
+            workflow,
             extractDescriptionCitations: !isTriageMode);
         if (discovered.Count == 0)
         {
@@ -505,11 +534,13 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         IReadOnlyList<int>? dependsOnIds,
         string? difficulty,
         IReadOnlyList<int>? attachmentIds,
+        string? workflow,
         bool extractDescriptionCitations)
     {
         var discovered = new List<TaskProposal>();
 
         var normalizedDifficulty = string.IsNullOrWhiteSpace(difficulty) ? null : difficulty.Trim();
+        var normalizedWorkflow = string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim();
 
         if (!string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(description))
         {
@@ -523,7 +554,8 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                 priority: priority ?? TaskPriority.Normal,
                 dependsOnIds: dependsOnIds,
                 difficulty: normalizedDifficulty,
-                attachmentIds: resolvedAttachments));
+                attachmentIds: resolvedAttachments,
+                workflow: normalizedWorkflow));
         }
 
         if (tasks != null)
@@ -572,6 +604,9 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                 var effectiveDifficulty = string.IsNullOrWhiteSpace(proposal.Difficulty)
                     ? normalizedDifficulty
                     : proposal.Difficulty.Trim();
+                var effectiveWorkflow = string.IsNullOrWhiteSpace(proposal.Workflow)
+                    ? normalizedWorkflow
+                    : proposal.Workflow.Trim();
                 IReadOnlyList<int>? effectiveAttachmentIds = proposal.AttachmentIds;
                 if (attachmentIds is { Count: > 0 })
                 {
@@ -582,11 +617,13 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                 }
 
                 if (!string.Equals(effectiveDifficulty, proposal.Difficulty, StringComparison.Ordinal) ||
+                    !string.Equals(effectiveWorkflow, proposal.Workflow, StringComparison.Ordinal) ||
                     !ReferenceEquals(effectiveAttachmentIds, proposal.AttachmentIds))
                 {
                     batchProposals[i] = proposal with
                     {
                         Difficulty = effectiveDifficulty,
+                        Workflow = effectiveWorkflow,
                         AttachmentIds = effectiveAttachmentIds
                     };
                 }
@@ -774,6 +811,19 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             }
         }
 
+        string? workflow = null;
+        if ((item.TryGetProperty("workflow", out var wfProp) ||
+             item.TryGetProperty("workflow_code", out wfProp) ||
+             item.TryGetProperty("workflowCode", out wfProp)) &&
+            wfProp.ValueKind == JsonValueKind.String)
+        {
+            var rawWorkflow = wfProp.GetString();
+            if (!string.IsNullOrWhiteSpace(rawWorkflow))
+            {
+                workflow = rawWorkflow.Trim();
+            }
+        }
+
         var resolvedAttachmentIds = ResolveProposalAttachmentIds(explicitAttachmentIds, desc, extractDescriptionCitations);
         return new TaskProposal(
             title,
@@ -786,7 +836,8 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             depIds,
             null,
             difficulty,
-            resolvedAttachmentIds);
+            resolvedAttachmentIds,
+            workflow);
     }
 
     private static IReadOnlyList<int>? ResolveProposalAttachmentIds(

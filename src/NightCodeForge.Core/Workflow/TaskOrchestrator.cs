@@ -248,12 +248,15 @@ public class TaskOrchestrator : ITaskOrchestrator
                 }
             }
 
+            // Resolve workflow pipeline before GitHub issue claim so non-task-review initial stages still trigger first-run claim.
+            var pipeline = await _mergeAndCascadeCoordinator.GetPipelineAsync(task, cancellationToken);
+
             var isGitHubLinkedTask = string.Equals(task.ExternalSource, GitHubSyncConstants.ExternalSourceGitHub, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(task.ExternalReferenceId);
             var canAutoCreateGitHubIssue = workspace.GitHubSettings is { Enabled: true, TaskMirroringEnabled: true, CreateGitHubIssuesForLocalTasks: true }
                 && string.IsNullOrWhiteSpace(task.ExternalReferenceId);
             if (!task.HasExecutionRun
-                && (string.IsNullOrWhiteSpace(task.CurrentStageId) || string.Equals(task.CurrentStageId, StandardStageIds.TaskReview, StringComparison.OrdinalIgnoreCase))
+                && (string.IsNullOrWhiteSpace(task.CurrentStageId) || string.Equals(task.CurrentStageId, pipeline.InitialStage?.StageId, StringComparison.OrdinalIgnoreCase))
                 && (isGitHubLinkedTask || canAutoCreateGitHubIssue))
             {
                 var claimAllowed = await _workspacePreparer.TryClaimIssueForExecutionAsync(task, workspace, cancellationToken);
@@ -315,7 +318,6 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             // 4. Resolve Stage & Pipeline
-            var pipeline = await _mergeAndCascadeCoordinator.GetPipelineAsync(task, cancellationToken);
             IWorkflowStage? stage;
 
             if (string.IsNullOrWhiteSpace(task.CurrentStageId))
@@ -604,8 +606,8 @@ public class TaskOrchestrator : ITaskOrchestrator
                         await ExecuteGate1BaselineSyncAsync(workspace, task, stage, deterministicConv, v => deterministicConvFinalized = v, cancellationToken);
                     }
 
-                    // Marker Materialization at Implementation stage start
-                    if (string.Equals(stage.StageId, StandardStageIds.Implementation, StringComparison.OrdinalIgnoreCase))
+                    // Marker Materialization at conflict resolution / implementation stage start
+                    if (IsConflictTargetStage(pipeline, stage))
                     {
                         await _workspacePreparer.MaterializeConflictMarkersForImplementationAsync(workspace, task, pipelineContext, cancellationToken);
                     }
@@ -673,8 +675,7 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                                     var reviewDiffStat = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.ReviewDiffStat);
                                     if (string.IsNullOrWhiteSpace(reviewDiffStat) &&
-                                        (string.Equals(stage.StageId, StandardStageIds.CodeReviewAndFix, StringComparison.OrdinalIgnoreCase) ||
-                                         string.Equals(stage.StageId, StandardStageIds.PostReviewVerification, StringComparison.OrdinalIgnoreCase)))
+                                        (IsReviewStage(stage) || IsPostReviewDeterministicStage(pipeline, stage)))
                                     {
                                         await _workspacePreparer.PopulateReviewDiffsAsync(workspace, task, pipelineContext, cancellationToken);
                                         reviewDiffStat = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.ReviewDiffStat);
@@ -1142,8 +1143,19 @@ public class TaskOrchestrator : ITaskOrchestrator
                 if (pendingProposals != null && pendingProposals.Count > 0)
                 {
                     var proposalAttachments = new List<IReadOnlyList<int>>(pendingProposals.Count);
+                    var proposalWorkflowIds = new List<int?>(pendingProposals.Count);
                     foreach (var p in pendingProposals)
                     {
+                        int? resolvedWorkflowId = null;
+                        if (!string.IsNullOrWhiteSpace(p.Workflow))
+                        {
+                            resolvedWorkflowId = await _lifecycleMutationCoordinator.ResolveWorkflowIdByCodeAsync(
+                                p.Workflow,
+                                workspace.Id,
+                                cancellationToken);
+                        }
+                        proposalWorkflowIds.Add(resolvedWorkflowId);
+
                         var resolvedAttachmentIds = await ResolveExistingWorkspaceAttachmentIdsAsync(
                             workspace.Id,
                             p.AttachmentIds,
@@ -1166,6 +1178,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                             Difficulty = Services.TaskMarkdownSyncService.ParseDifficultyOrDefault(p.Difficulty),
                             BaseBranch = workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch,
                             Priority = p.Priority > 0 ? p.Priority : TaskPriority.Normal,
+                            WorkflowId = proposalWorkflowIds[proposalIndex],
                             CreatedAt = DateTime.UtcNow,
                             UpdatedAt = DateTime.UtcNow
                         };
@@ -1463,8 +1476,8 @@ public class TaskOrchestrator : ITaskOrchestrator
                         }
                 }
 
-                // Implementation artifact gate: a stage that "succeeds" without touching any production/test file is a false completion.
-                if (string.Equals(stage.StageId, StandardStageIds.Implementation, StringComparison.OrdinalIgnoreCase) &&
+                // Non-empty diff artifact gate: a stage requiring repository changes that "succeeds" with an empty diff is a false completion.
+                if (stage.RequiresNonEmptyDiff &&
                     result.IsSuccess && !isStageCancelledOrPaused && !result.NeedsClarification &&
                     pipelineContext.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles) is not { Count: > 0 })
                 {
@@ -1808,7 +1821,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                     return;
                 }
 
-                if (result.IsSuccess && string.Equals(stage.StageId, StandardStageIds.Implementation, StringComparison.OrdinalIgnoreCase))
+                if (result.IsSuccess && IsConflictTargetStage(pipeline, stage))
                 {
                     var conflictOutcome = await _mergeAndCascadeCoordinator.VerifyAndHandleImplementationConflictsAsync(
                         task,
@@ -1847,6 +1860,11 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                     // Case B: Stage Completed
                     pipelineContext.ResetStageRetry(stage.StageId);
+                    if (stage.Kind == WorkflowStageKind.Deterministic)
+                    {
+                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.PathScopeViolations);
+                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.PathScopeRemediationFeedback);
+                    }
                     if (string.Equals(stage.StageId, StandardStageIds.PostImplementationGates, StringComparison.OrdinalIgnoreCase))
                     {
                         pipelineContext.DataBag.Remove(PipelineDataBagKeys.CompilerErrors);
@@ -1908,11 +1926,12 @@ public class TaskOrchestrator : ITaskOrchestrator
                         pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
                     }
 
-                    if (string.Equals(stage.StageId, StandardStageIds.Implementation, StringComparison.OrdinalIgnoreCase))
+                    if (IsConflictTargetStage(pipeline, stage))
                     {
                         await _workspacePreparer.PopulateReviewDiffsAsync(workspace, task, pipelineContext, cancellationToken);
                     }
-                    else if (string.Equals(stage.StageId, StandardStageIds.TaskReview, StringComparison.OrdinalIgnoreCase))
+
+                    if (string.Equals(stage.StageId, StandardStageIds.TaskReview, StringComparison.OrdinalIgnoreCase))
                     {
                         var specificationSummary =
                             pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.ApprovedPlan)
@@ -1944,8 +1963,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                         currentExecutingStage = nextStage;
                         currentExecutingProfile = null;
 
-                        if (string.Equals(nextStage.StageId, StandardStageIds.CodeReviewAndFix, StringComparison.OrdinalIgnoreCase) ||
-                            string.Equals(nextStage.StageId, StandardStageIds.PostReviewVerification, StringComparison.OrdinalIgnoreCase))
+                        if (IsReviewStage(nextStage) || IsPostReviewDeterministicStage(pipeline, nextStage))
                         {
                             await _workspacePreparer.PopulateReviewDiffsAsync(workspace, task, pipelineContext, cancellationToken);
                         }
@@ -2003,7 +2021,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                             {
                                 _logger.LogWarning("Re-verification after sync failed for task #{TaskId}: {Error}. Routing back to Implementation.",
                                     task.Id, reverifyResult.ErrorMessage);
-                                var loopBackStageId = reverifyResult.TargetRoutingStageId ?? stage.LoopBackStageId ?? StandardStageIds.Implementation;
+                                var loopBackStageId = ResolveLoopBackStageId(pipeline, stage, reverifyResult.TargetRoutingStageId);
                                 var reverifyRetryKey = $"{stage.StageId}:gate2-reverify";
                                 var reverifyRetries = pipelineContext.IncrementRetry(reverifyRetryKey);
                                 var reverifyMaxRetries = pipelineContext.DataBag.Get<int?>(PipelineDataBagKeys.MaxRetries) ?? WorkflowDefaults.DefaultMaxStageRetries;
@@ -2038,17 +2056,18 @@ public class TaskOrchestrator : ITaskOrchestrator
                         pipelineContext.DataBag.Set(PipelineDataBagKeys.ReviewDiffStat, diffStat);
 
                         var guardrailReport = pipelineContext.DataBag.Get<SecurityScannerReport>(PipelineDataBagKeys.SecurityGuardrailReport);
-                        var autoMergeDowngraded = false;
+                        var pathScopeReport = pipelineContext.DataBag.Get<PathScopeReport>(PipelineDataBagKeys.PathScopeReport);
+                        var downgradeReasons = new List<string>();
                         if (guardrailReport is { BlockingCount: > 0 } && task.MergeMode == MergeMode.Automatic)
                         {
                             task.MergeMode = MergeMode.ManualReviewRequired;
-                            autoMergeDowngraded = true;
                             pipelineContext.DataBag.Set(
                                 PipelineDataBagKeys.SecurityGuardrailReport,
                                 guardrailReport with { AutoMergeDowngraded = true });
 
                             var downgradeLogMessage =
                                 $"🛡️ Security guardrail detected {guardrailReport.BlockingCount} risk(s) requiring human review. Downgraded MergeMode from Automatic to ManualReviewRequired.";
+                            downgradeReasons.Add($"Security guardrail detected {guardrailReport.BlockingCount} risk(s)");
                             _logger.LogWarning("{Message} (Task #{TaskId})", downgradeLogMessage, task.Id);
                             await _taskRepository.AddExecutionLogAsync(new ExecutionLog
                             {
@@ -2057,6 +2076,28 @@ public class TaskOrchestrator : ITaskOrchestrator
                                 Level = LogLevel.Warning,
                                 Source = AuditActors.TaskOrchestrator,
                                 Message = downgradeLogMessage,
+                                Timestamp = DateTime.UtcNow
+                            }, cancellationToken);
+                        }
+
+                        if (pathScopeReport is { Passed: false } && task.MergeMode == MergeMode.Automatic)
+                        {
+                            task.MergeMode = MergeMode.ManualReviewRequired;
+                            pipelineContext.DataBag.Set(
+                                PipelineDataBagKeys.PathScopeReport,
+                                pathScopeReport with { AutoMergeDowngraded = true });
+
+                            var scopeDowngradeMessage =
+                                $"🚧 Path-scope guardrail recorded {pathScopeReport.Violations.Count} violating file(s). Downgraded MergeMode from Automatic to ManualReviewRequired.";
+                            downgradeReasons.Add($"Path-scope guardrail recorded {pathScopeReport.Violations.Count} violating file(s)");
+                            _logger.LogWarning("{Message} (Task #{TaskId})", scopeDowngradeMessage, task.Id);
+                            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                            {
+                                TaskId = task.Id,
+                                StageId = stage.StageId,
+                                Level = LogLevel.Warning,
+                                Source = AuditActors.TaskOrchestrator,
+                                Message = scopeDowngradeMessage,
                                 Timestamp = DateTime.UtcNow
                             }, cancellationToken);
                         }
@@ -2122,8 +2163,8 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                             task.Status = TaskOverallStatus.Ready;
                             var hasResolvedConflict = pipelineContext.DataBag.Get<bool?>(PipelineDataBagKeys.HasResolvedConflict) == true;
-                            var readyReason = autoMergeDowngraded
-                                ? $"Security guardrail detected {guardrailReport!.BlockingCount} risk(s) requiring human review; downgraded MergeMode from Automatic to ManualReviewRequired. Status: {task.Status}"
+                            var readyReason = downgradeReasons.Count > 0
+                                ? $"{string.Join("; ", downgradeReasons)}; downgraded MergeMode from Automatic to ManualReviewRequired. Status: {task.Status}"
                                 : (hasResolvedConflict
                                     ? ConflictResolutionConstants.AuditPostReviewVerificationPassedReopened
                                     : $"Pipeline completed all stages at '{stage.StageId}'. Status: {task.Status}");
@@ -2922,8 +2963,8 @@ public class TaskOrchestrator : ITaskOrchestrator
                 cancellationToken);
         }
 
-        if (!string.Equals(targetStage.StageId, StandardStageIds.CodeReviewAndFix, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(targetStage.StageId, StandardStageIds.PostReviewVerification, StringComparison.OrdinalIgnoreCase))
+        if (pipelineContext.Pipeline == null ||
+            !(IsReviewStage(targetStage) || IsPostReviewDeterministicStage(pipelineContext.Pipeline, targetStage)))
         {
             pipelineContext.DataBag.Remove(PipelineDataBagKeys.ReviewDiff);
             pipelineContext.DataBag.Remove(PipelineDataBagKeys.ReviewDiffStat);
@@ -2978,8 +3019,8 @@ public class TaskOrchestrator : ITaskOrchestrator
                 cancellationToken);
         }
 
-        if (!string.Equals(targetStage.StageId, StandardStageIds.CodeReviewAndFix, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(targetStage.StageId, StandardStageIds.PostReviewVerification, StringComparison.OrdinalIgnoreCase))
+        if (pipelineContext.Pipeline == null ||
+            !(IsReviewStage(targetStage) || IsPostReviewDeterministicStage(pipelineContext.Pipeline, targetStage)))
         {
             pipelineContext.DataBag.Remove(PipelineDataBagKeys.ReviewDiff);
             pipelineContext.DataBag.Remove(PipelineDataBagKeys.ReviewDiffStat);
@@ -3271,6 +3312,73 @@ public class TaskOrchestrator : ITaskOrchestrator
         return StageExecutionResult.Failure(runResult.Error ?? "Stage failed.", record: record);
     }
 
+    private static string? ResolveLoopBackStageId(
+        IWorkflowPipeline? pipeline,
+        IWorkflowStage stage,
+        string? explicitTargetStageId)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitTargetStageId))
+        {
+            return explicitTargetStageId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(stage.LoopBackStageId))
+        {
+            return stage.LoopBackStageId;
+        }
+
+        if (pipeline is { ExecutionMode: WorkflowExecutionMode.BranchAndMerge })
+        {
+            return pipeline.ResolveConflictResolutionTargetStage().StageId;
+        }
+
+        return null;
+    }
+
+    private static bool IsReviewStage(IWorkflowStage stage) =>
+        stage.Kind == WorkflowStageKind.Agentic && stage.RequiredMode == AgentMode.Review;
+
+    private static bool IsPostReviewDeterministicStage(IWorkflowPipeline pipeline, IWorkflowStage stage)
+    {
+        if (stage.Kind != WorkflowStageKind.Deterministic)
+        {
+            return false;
+        }
+
+        var foundReview = false;
+        foreach (var candidate in pipeline.Stages)
+        {
+            if (IsReviewStage(candidate))
+            {
+                foundReview = true;
+            }
+            else if (foundReview && string.Equals(candidate.StageId, stage.StageId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsConflictTargetStage(IWorkflowPipeline pipeline, IWorkflowStage stage)
+    {
+        if (stage.IsConflictResolutionTarget)
+        {
+            return true;
+        }
+
+        if (pipeline.Stages.Any(s => s.IsConflictResolutionTarget))
+        {
+            return false;
+        }
+
+        var fullAgentic = pipeline.Stages
+            .Where(s => s.Kind == WorkflowStageKind.Agentic && s.RequiredMode == AgentMode.Full)
+            .ToList();
+        return fullAgentic.Count == 1 && string.Equals(fullAgentic[0].StageId, stage.StageId, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool IsExecutedShellSubStage(StageCommandExecution exec) =>
         IsSingleExecutedShellCommand(exec.Command, exec.StageName);
 
@@ -3368,9 +3476,9 @@ public class TaskOrchestrator : ITaskOrchestrator
         }
         else
         {
-            targetAgentStageId = !string.IsNullOrWhiteSpace(result.TargetRoutingStageId)
-                ? result.TargetRoutingStageId
-                : (!string.IsNullOrWhiteSpace(stage.LoopBackStageId) ? stage.LoopBackStageId : StandardStageIds.Implementation);
+            targetAgentStageId = ResolveLoopBackStageId(pipelineContext.Pipeline, stage, result.TargetRoutingStageId)
+                ?? throw new WorkflowValidationException(
+                    $"Deterministic stage '{stage.StageId}' failed with no loop-back target or conflict-resolution target stage.");
         }
 
         var commandExecutions = pipelineContext.DataBag.Get<List<StageCommandExecution>>(PipelineDataBagKeys.StageCommands(stage.StageId))

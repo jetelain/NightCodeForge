@@ -472,7 +472,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         var targetStageId = currentStage?.LoopBackStageId
             ?? pipeline.Stages.LastOrDefault(s => !string.IsNullOrWhiteSpace(s.LoopBackStageId))?.LoopBackStageId
-            ?? StandardStageIds.Implementation;
+            ?? pipeline.ResolveConflictResolutionTargetStage().StageId;
 
         var targetStage = pipeline.GetStage(targetStageId)
             ?? throw new WorkflowValidationException($"Workflow does not contain stage '{targetStageId}'.");
@@ -991,6 +991,9 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         return true;
     }
+
+    public Task<int> ResolveWorkflowIdByCodeAsync(string workflowCode, int? workspaceId, CancellationToken cancellationToken = default) =>
+        _pipelineProvider.ResolveWorkflowIdByCodeAsync(workflowCode, workspaceId, cancellationToken);
 
     internal static bool CanRestoreCheckpointMemoryInternal(IEnumerable<Conversation>? conversations, StageCheckpoint? checkpoint, string? stageId)
     {

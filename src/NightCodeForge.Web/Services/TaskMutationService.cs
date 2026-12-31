@@ -21,6 +21,7 @@ public interface ITaskMutationService
     Task UpdateDifficultyAsync(int taskId, TaskDifficulty newDifficulty, CancellationToken cancellationToken = default);
     Task UpdateMergeModeAsync(ForgeTask task, MergeMode newMergeMode, IEnumerable<int>? prerequisiteIds = null, CancellationToken cancellationToken = default);
     Task UpdateMergeModeAsync(int taskId, MergeMode newMergeMode, CancellationToken cancellationToken = default);
+    Task UpdateWorkflowAsync(ForgeTask task, int workflowId, IEnumerable<int>? prerequisiteIds = null, CancellationToken cancellationToken = default);
     Task UpdateBaseBranchAsync(ForgeTask task, string newBaseBranch, IEnumerable<int>? prerequisiteIds = null, CancellationToken cancellationToken = default);
     Task UpdateBaseBranchAsync(int taskId, string newBaseBranch, CancellationToken cancellationToken = default);
     Task UpdateDependenciesAsync(ForgeTask task, IEnumerable<int> prerequisiteIds, CancellationToken cancellationToken = default);
@@ -35,6 +36,7 @@ public class TaskMutationService : ITaskMutationService
 {
     private readonly ITaskRepository _taskRepository;
     private readonly IWorkspaceRepository _workspaceRepository;
+    private readonly IWorkflowRepository _workflowRepository;
     private readonly ITaskDependencyStore _dependencyStore;
     private readonly ITaskMarkdownSyncService _markdownSyncService;
     private readonly ITaskOrchestrator _taskOrchestrator;
@@ -45,6 +47,7 @@ public class TaskMutationService : ITaskMutationService
     public TaskMutationService(
         ITaskRepository taskRepository,
         IWorkspaceRepository workspaceRepository,
+        IWorkflowRepository workflowRepository,
         ITaskDependencyStore dependencyStore,
         ITaskMarkdownSyncService markdownSyncService,
         ITaskOrchestrator taskOrchestrator,
@@ -54,6 +57,7 @@ public class TaskMutationService : ITaskMutationService
     {
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
+        _workflowRepository = workflowRepository ?? throw new ArgumentNullException(nameof(workflowRepository));
         _dependencyStore = dependencyStore ?? throw new ArgumentNullException(nameof(dependencyStore));
         _markdownSyncService = markdownSyncService ?? throw new ArgumentNullException(nameof(markdownSyncService));
         _taskOrchestrator = taskOrchestrator ?? throw new ArgumentNullException(nameof(taskOrchestrator));
@@ -254,6 +258,51 @@ public class TaskMutationService : ITaskMutationService
             throw new KeyNotFoundException($"ForgeTask #{taskId} not found.");
         }
         await UpdateMergeModeAsync(task, newMergeMode, null, cancellationToken);
+    }
+
+    public async Task UpdateWorkflowAsync(
+        ForgeTask task,
+        int workflowId,
+        IEnumerable<int>? prerequisiteIds = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        EnsureMutableNonTriageTask(task);
+
+        if (!TaskWorkflowPresentationHelper.CanEditWorkflow(task))
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                $"workflow can only be changed while a task has not started execution and status is Draft, Suggested, or Open (current status: {task.Status}, hasExecutionRun: {task.HasExecutionRun}).");
+        }
+
+        var workflow = await _workflowRepository.GetByIdWithStagesAsync(workflowId, cancellationToken)
+            ?? throw new WorkflowNotFoundException(workflowId);
+
+        if (workflow.WorkspaceId.HasValue && workflow.WorkspaceId.Value != task.WorkspaceId)
+        {
+            throw new WorkflowValidationException(
+                $"Workflow '{workflow.Code}' (#{workflow.Id}) belongs to workspace #{workflow.WorkspaceId.Value} and cannot be assigned to task #{task.Id} in workspace #{task.WorkspaceId}.");
+        }
+
+        if (task.WorkflowId == workflow.Id)
+        {
+            return;
+        }
+
+        var previousWorkflowId = task.WorkflowId;
+        task.WorkflowId = workflow.Id;
+        task.Workflow = workflow;
+        task.UpdatedAt = DateTime.UtcNow;
+
+        await _taskRepository.UpdateWithHistoryAsync(
+            task,
+            prerequisiteIds,
+            AuditActors.User,
+            $"Updated Workflow from {previousWorkflowId?.ToString() ?? "default"} to {workflow.Code} (#{workflow.Id})",
+            cancellationToken);
+
+        await SyncMarkdownToDiskAsync(task, prerequisiteIds, cancellationToken);
     }
 
     public async Task UpdateBaseBranchAsync(

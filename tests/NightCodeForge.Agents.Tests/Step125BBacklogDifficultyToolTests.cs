@@ -59,6 +59,7 @@ public class Step125BBacklogDifficultyToolTests : IDisposable
                 Options.Create(new SecurityOptions())),
             new InMemoryTaskAttachmentRepository(_repository),
             Mock.Of<ITaskLifecycleMutationCoordinator>(),
+            new InMemoryWorkflowRepository(),
             NullLogger<BacklogMutationToolService>.Instance);
     }
 

@@ -8,6 +8,8 @@ namespace NightCodeForge.Core.Workflow;
 public interface IWorkflowPipelineProvider
 {
     Task<IWorkflowPipeline> GetPipelineAsync(ForgeTask task, CancellationToken cancellationToken = default);
+    Task<int> ResolveWorkflowIdByCodeAsync(string workflowCode, int? workspaceId, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException($"Workflow code resolution is not supported by '{GetType().Name}'.");
 }
 
 /// <summary>
@@ -41,10 +43,12 @@ public class DefaultWorkflowPipelineProvider : IWorkflowPipelineProvider
                 StageId = s.StageId,
                 DisplayName = s.DisplayName,
                 Kind = s.Kind,
-                QueueTier = s.QueueTier
+                QueueTier = s.QueueTier,
+                IsConflictResolutionTarget = s.IsConflictResolutionTarget,
+                RequiresNonEmptyDiff = s.RequiresNonEmptyDiff
             });
 
-        return new WorkflowPipeline(stages);
+        return new WorkflowPipeline(stages, standardWorkflow.ExecutionMode);
     }
 
     private sealed class DefaultStage : IWorkflowStage
@@ -53,6 +57,8 @@ public class DefaultWorkflowPipelineProvider : IWorkflowPipelineProvider
         public string DisplayName { get; init; } = string.Empty;
         public WorkflowStageKind Kind { get; init; } = WorkflowStageKind.Agentic;
         public StageQueueTier QueueTier { get; set; } = StageQueueTier.Implementation;
+        public bool IsConflictResolutionTarget { get; init; }
+        public bool RequiresNonEmptyDiff { get; init; }
 
         public Task<StageExecutionResult> ExecuteAsync(PipelineContext context, CancellationToken cancellationToken = default)
             => Task.FromResult(StageExecutionResult.Success());

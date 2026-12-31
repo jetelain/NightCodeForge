@@ -118,16 +118,18 @@ public class EfCoreWorkflowRepositoryTests : IDisposable
         };
         await repo.CreateWorkflowAsync(customWs2);
 
-        // Query for workspace 2 should include global (standard-3-agent) + ws2-dedicated
+        // Query for workspace 2 should include global canonical workflows (standard-3-agent, docs-and-skills) + ws2-dedicated
         var ws2Workflows = await repo.GetWorkflowsAsync(workspaceId: 2);
-        Assert.Equal(2, ws2Workflows.Count);
+        Assert.Equal(3, ws2Workflows.Count);
         Assert.Contains(ws2Workflows, w => w.Code == StandardWorkflowDefinitions.Standard3AgentCode);
+        Assert.Contains(ws2Workflows, w => w.Code == StandardWorkflowDefinitions.DocsAndSkillsCode);
         Assert.Contains(ws2Workflows, w => w.Code == "ws2-dedicated");
 
-        // Query for workspace 99 should return only global
+        // Query for workspace 99 should return only global canonical workflows
         var ws99Workflows = await repo.GetWorkflowsAsync(workspaceId: 99);
-        Assert.Single(ws99Workflows);
-        Assert.Equal(StandardWorkflowDefinitions.Standard3AgentCode, ws99Workflows[0].Code);
+        Assert.Equal(2, ws99Workflows.Count);
+        Assert.Contains(ws99Workflows, w => w.Code == StandardWorkflowDefinitions.Standard3AgentCode);
+        Assert.Contains(ws99Workflows, w => w.Code == StandardWorkflowDefinitions.DocsAndSkillsCode);
     }
 
     [Fact]

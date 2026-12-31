@@ -553,7 +553,8 @@ public class PipelineCohortChainingTests
 
         var stage3 = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Deterministic)
         {
-            QueueTier = StageQueueTier.Implementation
+            QueueTier = StageQueueTier.Implementation,
+            IsConflictResolutionTarget = true
         };
         var stage6 = new TestWorkflowStage(StandardStageIds.PostReviewVerification, WorkflowStageKind.Deterministic)
         {
@@ -614,7 +615,8 @@ public class PipelineCohortChainingTests
 
         var stage3 = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Deterministic)
         {
-            QueueTier = StageQueueTier.Implementation
+            QueueTier = StageQueueTier.Implementation,
+            IsConflictResolutionTarget = true
         };
 
         int stage6Execution = 0;
@@ -1206,13 +1208,18 @@ public class PipelineCohortChainingTests
         var depStore = new InMemoryTaskDependencyStore();
         depStore.AddTask(task.Id, task.WorkspaceId, task.Status);
 
+        var stage3 = new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Deterministic)
+        {
+            QueueTier = StageQueueTier.Implementation,
+            IsConflictResolutionTarget = true
+        };
         var stage6 = new TestWorkflowStage(StandardStageIds.PostReviewVerification, WorkflowStageKind.Deterministic)
         {
             QueueTier = StageQueueTier.CodeReview,
             Handler = (ctx, ct) => Task.FromResult(StageExecutionResult.Success())
         };
 
-        var pipeline = new WorkflowPipeline(new IWorkflowStage[] { stage6 });
+        var pipeline = new WorkflowPipeline(new IWorkflowStage[] { stage3, stage6 });
 
         var gitManagerMock = new Mock<IGitWorkspaceManager>();
         gitManagerMock.Setup(m => m.CheckMergeableAsync(It.IsAny<Workspace>(), task.Id, "main", It.IsAny<CancellationToken>()))

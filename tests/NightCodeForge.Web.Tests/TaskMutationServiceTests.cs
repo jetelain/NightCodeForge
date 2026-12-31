@@ -32,6 +32,7 @@ public class TaskMutationServiceTests
         _service = new TaskMutationService(
             _taskRepository,
             _workspaceRepository,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             new InMemoryTaskDependencyStore(),
             _markdownSync,
             _taskOrchestrator,
@@ -428,6 +429,7 @@ public class TaskMutationServiceTests
         var mutationService = new TaskMutationService(
             taskRepo,
             _workspaceRepository,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStore,
             _markdownSync,
             orchestrator,

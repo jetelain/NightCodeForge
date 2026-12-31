@@ -551,7 +551,7 @@ public class Step917DiffStatAndBatchedClarificationTests
         var reviewStage = new GenericAgenticStage(
             StandardStageIds.CodeReviewAndFix,
             "Review",
-            new AgenticStageConfig(),
+            new AgenticStageConfig { RequiredMode = AgentMode.Review },
             new ScribanPromptTemplateRenderer(),
             TimeProvider.System)
         {
@@ -659,7 +659,7 @@ public class Step917DiffStatAndBatchedClarificationTests
         var reviewStage = new GenericAgenticStage(
             StandardStageIds.CodeReviewAndFix,
             "Review",
-            new AgenticStageConfig(),
+            new AgenticStageConfig { RequiredMode = AgentMode.Review },
             new ScribanPromptTemplateRenderer(),
             TimeProvider.System)
         {

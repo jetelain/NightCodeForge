@@ -311,6 +311,8 @@ public class TestWorkflowStage : IWorkflowStage
     public AgentMode RequiredMode { get; set; } = AgentMode.Full;
     public string? PromptTemplate { get; set; }
     public string? LoopBackStageId { get; set; }
+    public bool IsConflictResolutionTarget { get; set; }
+    public bool RequiresNonEmptyDiff { get; set; }
     public Func<PipelineContext, CancellationToken, Task<StageExecutionResult>>? Handler { get; set; }
 
     public TestWorkflowStage(

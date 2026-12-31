@@ -37,6 +37,11 @@ public class WorkflowDefinition
     /// </summary>
     public int? WorkspaceId { get; set; }
 
+    /// <summary>
+    /// Execution mode defining whether this workflow operates on a feature branch with merge or verifies directly on the base branch.
+    /// </summary>
+    public WorkflowExecutionMode ExecutionMode { get; set; } = WorkflowExecutionMode.BranchAndMerge;
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

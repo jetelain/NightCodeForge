@@ -36,6 +36,11 @@ public class WorkflowStageFactory : IWorkflowStageFactory
 
         var stage = factory(_serviceProvider, definition);
         stage.QueueTier = definition.QueueTier;
+        if (stage is Stages.GenericAgenticStage agenticStage)
+        {
+            agenticStage.IsConflictResolutionTarget = definition.IsConflictResolutionTarget;
+            agenticStage.RequiresNonEmptyDiff = definition.RequiresNonEmptyDiff;
+        }
         return stage;
     }
 }

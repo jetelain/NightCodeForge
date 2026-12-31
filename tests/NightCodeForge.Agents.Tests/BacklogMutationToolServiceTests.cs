@@ -72,6 +72,7 @@ public class BacklogMutationToolServiceTests
                 Options.Create(_securityOptions)),
             new InMemoryTaskAttachmentRepository(_repository),
             _lifecycleCoordinatorMock.Object,
+            new InMemoryWorkflowRepository(),
             NullLogger<BacklogMutationToolService>.Instance);
     }
 
@@ -842,6 +843,7 @@ public class BacklogMutationToolServiceTests
             new BacklogMergeModeValidator(wsRepo, _pullRequestDeliveryService.Object, Options.Create(_securityOptions)),
             new InMemoryTaskAttachmentRepository(taskRepo),
             coordinator,
+            new InMemoryWorkflowRepository(),
             NullLogger<BacklogMutationToolService>.Instance);
 
         var blocker1 = await taskRepo.CreateAsync(new ForgeTask { WorkspaceId = WorkspaceId, Title = "B1", Status = TaskOverallStatus.Open });

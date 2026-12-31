@@ -2120,6 +2120,7 @@ Some resolved documentation.
             new TestWorkflowStage(StandardStageIds.Implementation, WorkflowStageKind.Agentic)
             {
                 QueueTier = StageQueueTier.Implementation,
+                IsConflictResolutionTarget = true,
                 Handler = (ctx, ct) => { stagesVisited.Add(StandardStageIds.Implementation); return Task.FromResult(StageExecutionResult.Success()); }
             },
             new TestWorkflowStage(StandardStageIds.PostImplementationGates, WorkflowStageKind.Deterministic)
@@ -2127,7 +2128,7 @@ Some resolved documentation.
                 QueueTier = StageQueueTier.Implementation,
                 Handler = (ctx, ct) => { stagesVisited.Add(StandardStageIds.PostImplementationGates); return Task.FromResult(StageExecutionResult.Success()); }
             },
-            new TestWorkflowStage(StandardStageIds.CodeReviewAndFix, WorkflowStageKind.Agentic)
+            new TestWorkflowStage(StandardStageIds.CodeReviewAndFix, WorkflowStageKind.Agentic, AgentMode.Review)
             {
                 QueueTier = StageQueueTier.CodeReview,
                 Handler = (ctx, ct) => { stagesVisited.Add(StandardStageIds.CodeReviewAndFix); return Task.FromResult(StageExecutionResult.Success()); }

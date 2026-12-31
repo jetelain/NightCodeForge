@@ -15,6 +15,8 @@ public interface IWorkflowStage
     AgentMode RequiredMode => AgentMode.Full;
     string? PromptTemplate => null;
     string? LoopBackStageId => null;
+    bool IsConflictResolutionTarget => false;
+    bool RequiresNonEmptyDiff => false;
     int MaxRetries => WorkflowDefaults.DefaultMaxStageRetries;
     string BuildBootstrapPrompt(ForgeTask task, PipelineContext context, string? stageDirective = null) =>
         DefaultBootstrapPromptBuilder.Build(this, task, context, stageDirective);

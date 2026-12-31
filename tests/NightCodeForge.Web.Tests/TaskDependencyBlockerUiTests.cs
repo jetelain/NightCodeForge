@@ -56,6 +56,7 @@ public class TaskDependencyBlockerUiTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             _taskRepository,
             _workspaceRepository,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             _depStore,
             _markdownSync,
             _orchestrator,
@@ -208,6 +209,7 @@ public class TaskDependencyBlockerUiTests : BunitContext
         var svc = new TaskMutationService(
             taskRepo,
             _workspaceRepository,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStoreMock.Object,
             _markdownSync,
             orchestratorMock.Object,

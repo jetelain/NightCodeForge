@@ -25,6 +25,9 @@ public class TaskFrontmatter
     [YamlMember(Alias = "difficulty")]
     public string? Difficulty { get; set; }
 
+    [YamlMember(Alias = "workflow")]
+    public string? Workflow { get; set; }
+
     [YamlMember(Alias = "waiting_for_human")]
     public bool WaitingForHuman { get; set; } = false;
 

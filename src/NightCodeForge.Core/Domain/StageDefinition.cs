@@ -51,6 +51,16 @@ public class StageDefinition
     /// </summary>
     public string ConfigurationJson { get; set; } = "{}";
 
+    /// <summary>
+    /// Indicates whether this stage is the designated target for merge conflict resolution loops.
+    /// </summary>
+    public bool IsConflictResolutionTarget { get; set; }
+
+    /// <summary>
+    /// Indicates whether completing this stage requires a non-empty repository diff against the base branch.
+    /// </summary>
+    public bool RequiresNonEmptyDiff { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public WorkflowDefinition? Workflow { get; set; }

@@ -205,6 +205,7 @@ public class ShowcaseUiRenderingTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             taskRepo,
             wsRepo,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStore,
             new MockTaskMarkdownSyncService(),
             orchestrator,

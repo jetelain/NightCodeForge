@@ -351,6 +351,7 @@ public class InspectorSecurityFindingsTests : BunitContext
         inspectorCtx.Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             inspectorTasks,
             new InMemoryWorkspaceRepository(),
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             new NightCodeForge.Core.Dependencies.InMemoryTaskDependencyStore(),
             new MockTaskMarkdownSyncService(),
             mockOrchestrator,

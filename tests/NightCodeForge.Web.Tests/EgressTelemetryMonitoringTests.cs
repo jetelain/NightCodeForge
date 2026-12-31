@@ -119,6 +119,7 @@ public sealed class EgressTelemetryMonitoringTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             taskRepo,
             new InMemoryWorkspaceRepository(),
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             new NightCodeForge.Core.Dependencies.InMemoryTaskDependencyStore(),
             new MockTaskMarkdownSyncService(),
             mockOrchestrator,

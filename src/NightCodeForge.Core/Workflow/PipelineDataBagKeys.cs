@@ -56,6 +56,9 @@ public static class PipelineDataBagKeys
     public const string SastFailureReason = "sast.failure.reason";
     public const string SastReport = "sast.report";
     public const string SecurityGuardrailReport = "security.guardrail.report";
+    public const string PathScopeReport = "path_scope.report";
+    public const string PathScopeViolations = "path_scope.violations";
+    public const string PathScopeRemediationFeedback = "path_scope.remediation_feedback";
     public const string SastGateStatus = "sast.gate.status";
     public const string SastFindingsSummary = "sast.findings.summary";
     public const string RatchetFailureReason = "ratchet.failure.reason";

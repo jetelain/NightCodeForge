@@ -284,6 +284,7 @@ public class CompositeDeterministicStage : IWorkflowStage
             DeterministicStageConstants.FormatSubStage => config.FormatCommand ?? DeterministicStageConstants.DefaultFormatCommand,
             DeterministicStageConstants.SastSubStage => config.SastCommand ?? DeterministicStageConstants.DefaultSastCommand,
             DeterministicStageConstants.SecurityGuardrailSubStage => DeterministicStageConstants.DefaultSecurityGuardrailCommand,
+            DeterministicStageConstants.PathScopeSubStage => DeterministicStageConstants.DefaultPathScopeCommand,
             _ => bag.Get<string>(PipelineDataBagKeys.StageCommand(subStage.StageId)) ?? subStage.DisplayName
         };
     }
@@ -306,12 +307,25 @@ public class CompositeDeterministicStage : IWorkflowStage
             implementationType = normalized;
         }
 
+        // Propagate parent ExtraParameters and gate configuration without leaking a parent Command override.
+        var propagatedConfig = new DeterministicStageConfig
+        {
+            Action = Config.Action,
+            Command = null,
+            LoopBackStageId = Config.LoopBackStageId,
+            FailOnError = Config.FailOnError,
+            TimeoutSeconds = Config.TimeoutSeconds,
+            IgnoreFormatFailures = Config.IgnoreFormatFailures,
+            ExtraParameters = new Dictionary<string, string>(Config.ExtraParameters, StringComparer.OrdinalIgnoreCase)
+        };
+
         var subDef = new StageDefinition
         {
             StageId = $"{StageId}-{stageName}",
             DisplayName = $"{DisplayName} ({stageName})",
             Kind = WorkflowStageKind.Deterministic,
-            CsharpImplementationType = implementationType
+            CsharpImplementationType = implementationType,
+            ConfigurationJson = JsonSerializer.Serialize(propagatedConfig, JsonOptions)
         };
 
         var stage = factory(_serviceProvider, subDef);

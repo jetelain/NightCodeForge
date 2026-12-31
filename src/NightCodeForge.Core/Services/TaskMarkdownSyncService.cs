@@ -113,7 +113,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         ForgeTask task,
         IReadOnlyList<int>? dependencies = null,
         string? agentProfileId = null,
-        IReadOnlyList<int>? attachmentIds = null)
+        IReadOnlyList<int>? attachmentIds = null,
+        string? workflowCode = null)
     {
         var depList = dependencies != null
             ? dependencies.ToList()
@@ -128,6 +129,12 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 .OrderBy(id => id)
                 .ToList();
 
+        var resolvedWorkflowCode = !string.IsNullOrWhiteSpace(workflowCode)
+            ? workflowCode.Trim()
+            : (task.Workflow is { IsDefault: false } && (!task.WorkflowId.HasValue || task.Workflow.Id == task.WorkflowId.Value)
+                ? task.Workflow.Code
+                : null);
+
         var frontmatter = new TaskFrontmatter
         {
             Id = task.Id > 0 ? task.Id : null,
@@ -139,6 +146,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             Priority = task.Priority,
             MergeMode = FormatMergeMode(task.MergeMode),
             Difficulty = FormatDifficulty(task.Difficulty),
+            Workflow = string.IsNullOrWhiteSpace(resolvedWorkflowCode) ? null : resolvedWorkflowCode,
             WaitingForHuman = task.IsWaitingForHuman,
             Version = task.Version > 0 ? task.Version : 1,
             BaseBranch = task.BaseBranch,
@@ -215,6 +223,10 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             $"description:{normDesc}"
         };
 
+        if (!string.IsNullOrWhiteSpace(frontmatter.Workflow))
+        {
+            lines.Add($"workflow:{frontmatter.Workflow.Trim()}");
+        }
         if (!string.IsNullOrWhiteSpace(frontmatter.ExternalSource))
         {
             lines.Add($"external_source:{frontmatter.ExternalSource.Trim()}");
@@ -526,7 +538,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         CleanupOtherFilesForTaskId(effectiveTargetIndex, oppositeTargetIndex, task.Id, targetFile);
 
         var attachmentIds = await ResolvePersistedAttachmentIdsForTaskAsync(task, cancellationToken);
-        var markdown = GenerateMarkdownWithFrontmatter(task, dependencies, agentProfileId, attachmentIds).Markdown;
+        var workflowCode = await ResolveNonDefaultWorkflowCodeAsync(serviceProvider: null, task, cancellationToken);
+        var markdown = GenerateMarkdownWithFrontmatter(task, dependencies, agentProfileId, attachmentIds, workflowCode).Markdown;
         var normalizedMarkdown = markdown.Replace("\r\n", "\n");
         var hash = ComputeContentHash(normalizedMarkdown);
         _suppressedHashes[hash] = 1;
@@ -740,7 +753,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 CleanupOtherFilesForTaskId(effectiveTargetIndex, oppositeTargetIndex, task.Id, targetFile);
 
                 var taskAttachmentIds = await ResolvePersistedAttachmentIdsForTaskAsync(task, scopedAttachmentRepo, cancellationToken);
-                var (markdown, frontmatter) = GenerateMarkdownWithFrontmatter(task, depIds, attachmentIds: taskAttachmentIds);
+                var taskWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, task, cancellationToken);
+                var (markdown, frontmatter) = GenerateMarkdownWithFrontmatter(task, depIds, attachmentIds: taskAttachmentIds, workflowCode: taskWorkflowCode);
                 var normalizedMarkdown = markdown.Replace("\r\n", "\n");
                 var hash = ComputeContentHash(normalizedMarkdown);
 
@@ -1616,6 +1630,13 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
                 var mergeMode = ParseMergeMode(nt.Item.Frontmatter.MergeMode) ?? Domain.MergeMode.ManualReviewRequired;
                 var difficulty = ParseDifficulty(nt.Item.Frontmatter.Difficulty, nt.Item.FilePath) ?? TaskDifficulty.Standard;
+                var resolvedWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
+                    scope.ServiceProvider,
+                    workspace.Id,
+                    nt.Item.Frontmatter.Workflow,
+                    nt.Item.FilePath,
+                    taskId: null,
+                    cancellationToken);
                 var newTaskDescription = !string.IsNullOrWhiteSpace(nt.Item.Description) ? nt.Item.Description : nt.Item.Body;
 
                 var resolvedAttachmentIds = await ResolveMarkdownAttachmentsTolerantlyAsync(
@@ -1633,6 +1654,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     Priority = nt.Item.Frontmatter.Priority > 0 ? nt.Item.Frontmatter.Priority : TaskSyncConstants.DefaultPriority,
                     MergeMode = mergeMode,
                     Difficulty = difficulty,
+                    WorkflowId = resolvedWorkflowId,
                     IsWaitingForHuman = nt.Item.Frontmatter.WaitingForHuman,
                     BaseBranch = !string.IsNullOrWhiteSpace(nt.Item.Frontmatter.BaseBranch) ? nt.Item.Frontmatter.BaseBranch : (workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch),
                     FeatureBranch = nt.Item.Frontmatter.FeatureBranch ?? string.Empty,
@@ -1688,7 +1710,9 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 nt.Item.Frontmatter.DependsOn = new TaskDependencyReferenceList(finalDepIds);
                 nt.Item.Frontmatter.AttachmentIds = resolvedAttachmentIds.Count > 0 ? resolvedAttachmentIds.ToList() : null;
 
-                var rewrittenMarkdown = GenerateMarkdownWithFrontmatter(created, finalDepIds, nt.Item.Frontmatter.AgentProfile, resolvedAttachmentIds).Markdown;
+                var createdWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, created, cancellationToken);
+                nt.Item.Frontmatter.Workflow = createdWorkflowCode;
+                var rewrittenMarkdown = GenerateMarkdownWithFrontmatter(created, finalDepIds, nt.Item.Frontmatter.AgentProfile, resolvedAttachmentIds, createdWorkflowCode).Markdown;
                 var rewrittenHash = ComputeContentHash(rewrittenMarkdown);
                 _suppressedHashes[rewrittenHash] = 1;
 
@@ -1774,7 +1798,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         CleanupOtherFilesForTaskId(archiveIndex, tasksIndex, task.Id, archivedTargetFile);
 
                         var archivedAttachmentIds = await ResolvePersistedAttachmentIdsForTaskAsync(task, cancellationToken);
-                        var authoritativeMarkdown = GenerateMarkdownWithFrontmatter(task, archivedDeps, item.Frontmatter.AgentProfile, archivedAttachmentIds).Markdown;
+                        var archivedWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, task, cancellationToken);
+                        var authoritativeMarkdown = GenerateMarkdownWithFrontmatter(task, archivedDeps, item.Frontmatter.AgentProfile, archivedAttachmentIds, archivedWorkflowCode).Markdown;
                         var authHash = ComputeContentHash(authoritativeMarkdown);
 
                         bool archMatches = archiveIndex.TryGetEntryByPath(archivedTargetFile, out var exArch) &&
@@ -1832,6 +1857,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 int newPriority;
                 Domain.MergeMode newMergeMode;
                 TaskDifficulty newDifficulty;
+                int? newWorkflowId = task.WorkflowId;
                 string newBaseBranch;
                 List<int>? finalDepIds = null;
 
@@ -1875,6 +1901,22 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     var baselineDifficulty = ParseDifficulty(baseline.Frontmatter.Difficulty, item.FilePath, taskId) ?? TaskDifficulty.Standard;
                     bool diskDifficultyChanged = diskDifficulty.HasValue && diskDifficulty.Value != baselineDifficulty;
                     newDifficulty = diskDifficultyChanged ? diskDifficulty!.Value : task.Difficulty;
+
+                    // 5b. Workflow: disk modification takes effect only if disk altered it relative to baseline
+                    bool diskWorkflowChanged = !string.Equals(
+                        item.Frontmatter.Workflow?.Trim(),
+                        baseline.Frontmatter.Workflow?.Trim(),
+                        StringComparison.OrdinalIgnoreCase);
+                    if (diskWorkflowChanged)
+                    {
+                        newWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
+                            scope.ServiceProvider,
+                            workspace.Id,
+                            item.Frontmatter.Workflow,
+                            item.FilePath,
+                            taskId,
+                            cancellationToken);
+                    }
 
                     // 6. BaseBranch: DB takes precedence if DB modified base branch; otherwise disk modification takes effect if disk altered it relative to baseline
                     var fallbackBaseBranch = task.BaseBranch ?? workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch;
@@ -1928,6 +1970,16 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         newPriority = item.Frontmatter.Priority > 0 ? item.Frontmatter.Priority : task.Priority;
                         newMergeMode = ParseMergeMode(item.Frontmatter.MergeMode) ?? task.MergeMode;
                         newDifficulty = ParseDifficulty(item.Frontmatter.Difficulty, item.FilePath, taskId) ?? task.Difficulty;
+                        if (!string.IsNullOrWhiteSpace(item.Frontmatter.Workflow))
+                        {
+                            newWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
+                                scope.ServiceProvider,
+                                workspace.Id,
+                                item.Frontmatter.Workflow,
+                                item.FilePath,
+                                taskId,
+                                cancellationToken);
+                        }
                         newBaseBranch = !string.IsNullOrWhiteSpace(item.Frontmatter.BaseBranch) ? item.Frontmatter.BaseBranch.Trim() : task.BaseBranch;
                     }
                 }
@@ -1944,6 +1996,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     newPriority,
                     newMergeMode,
                     newDifficulty,
+                    newWorkflowId,
                     newBaseBranch,
                     newOrigin,
                     newExternalSource,
@@ -2054,11 +2107,14 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     item.Frontmatter.AttachmentIds = attachmentUpdate.TargetAttachmentIds.Count > 0
                         ? attachmentUpdate.TargetAttachmentIds.ToList()
                         : null;
+                    var normalizedWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, task, cancellationToken);
+                    item.Frontmatter.Workflow = normalizedWorkflowCode;
                     var normalizedMarkdown = GenerateMarkdownWithFrontmatter(
                         task,
                         effectiveDeps,
                         item.Frontmatter.AgentProfile,
-                        attachmentUpdate.TargetAttachmentIds).Markdown;
+                        attachmentUpdate.TargetAttachmentIds,
+                        normalizedWorkflowCode).Markdown;
                     var normHash = ComputeContentHash(normalizedMarkdown);
                     CleanupOtherFilesForTaskId(effectiveTargetIndex, oppositeTargetIndex, task.Id, targetWritePath);
                     _suppressedHashes[normHash] = 1;
@@ -2489,6 +2545,10 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     var effectiveMergeMode = ParseMergeMode(frontmatter.MergeMode);
                     var newMergeMode = effectiveMergeMode ?? task.MergeMode;
                     var newDifficulty = ParseDifficulty(frontmatter.Difficulty, filePath, task.Id) ?? task.Difficulty;
+                    // Single-file sync has no baseline snapshot: preserve task.WorkflowId when workflow is omitted from frontmatter.
+                    var newWorkflowId = !string.IsNullOrWhiteSpace(frontmatter.Workflow)
+                        ? await ResolveWorkflowIdFromFrontmatterAsync(scope.ServiceProvider, workspaceId, frontmatter.Workflow, filePath, task.Id, cancellationToken)
+                        : task.WorkflowId;
                     var newBaseBranch = !string.IsNullOrWhiteSpace(frontmatter.BaseBranch) ? frontmatter.BaseBranch.Trim() : task.BaseBranch;
                     var newOrigin = ParseOrigin(frontmatter.Origin);
                     var newExternalSource = !string.IsNullOrWhiteSpace(frontmatter.ExternalSource) ? frontmatter.ExternalSource.Trim() : task.ExternalSource;
@@ -2502,6 +2562,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         newPriority,
                         newMergeMode,
                         newDifficulty,
+                        newWorkflowId,
                         newBaseBranch,
                         newOrigin,
                         newExternalSource,
@@ -2574,11 +2635,14 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         frontmatter.AttachmentIds = attachmentUpdate.TargetAttachmentIds.Count > 0
                             ? attachmentUpdate.TargetAttachmentIds.ToList()
                             : null;
+                        var normalizedWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, task, cancellationToken);
+                        frontmatter.Workflow = normalizedWorkflowCode;
                         var normalizedMarkdown = GenerateMarkdownWithFrontmatter(
                             task,
                             effectiveDeps,
                             frontmatter.AgentProfile,
-                            attachmentUpdate.TargetAttachmentIds).Markdown;
+                            attachmentUpdate.TargetAttachmentIds,
+                            normalizedWorkflowCode).Markdown;
                         var normHash = ComputeContentHash(normalizedMarkdown);
                         _suppressedHashes[normHash] = 1;
                         await File.WriteAllTextAsync(filePath, normalizedMarkdown.Replace("\r\n", "\n"), Utf8NoBom, cancellationToken);
@@ -2618,6 +2682,13 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
             var mergeMode = ParseMergeMode(frontmatter.MergeMode) ?? Domain.MergeMode.ManualReviewRequired;
             var difficulty = ParseDifficulty(frontmatter.Difficulty, filePath) ?? TaskDifficulty.Standard;
+            var resolvedNewWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
+                scope.ServiceProvider,
+                workspaceId,
+                frontmatter.Workflow,
+                filePath,
+                taskId: null,
+                cancellationToken);
 
             string defaultBaseBranch = WorkflowDefaults.DefaultBaseBranch;
             if (string.IsNullOrWhiteSpace(frontmatter.BaseBranch))
@@ -2649,6 +2720,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 Priority = frontmatter.Priority > 0 ? frontmatter.Priority : TaskSyncConstants.DefaultPriority,
                 MergeMode = mergeMode,
                 Difficulty = difficulty,
+                WorkflowId = resolvedNewWorkflowId,
                 IsWaitingForHuman = frontmatter.WaitingForHuman,
                 BaseBranch = string.IsNullOrWhiteSpace(frontmatter.BaseBranch) ? defaultBaseBranch : frontmatter.BaseBranch.Trim(),
                 ExternalSource = string.IsNullOrWhiteSpace(frontmatter.ExternalSource) ? null : frontmatter.ExternalSource.Trim(),
@@ -2704,7 +2776,9 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             frontmatter.DependsOn = newResolvedDeps != null ? new TaskDependencyReferenceList(newResolvedDeps) : null;
             frontmatter.AttachmentIds = resolvedAttachmentIds.Count > 0 ? resolvedAttachmentIds.ToList() : null;
 
-            var inPlaceMarkdown = GenerateMarkdownWithFrontmatter(created, newResolvedDeps, frontmatter.AgentProfile, resolvedAttachmentIds).Markdown;
+            var createdWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, created, cancellationToken);
+            frontmatter.Workflow = createdWorkflowCode;
+            var inPlaceMarkdown = GenerateMarkdownWithFrontmatter(created, newResolvedDeps, frontmatter.AgentProfile, resolvedAttachmentIds, createdWorkflowCode).Markdown;
             var inPlaceHash = ComputeContentHash(inPlaceMarkdown);
             _suppressedHashes[inPlaceHash] = 1;
 
@@ -3591,6 +3665,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         int Priority,
         MergeMode MergeMode,
         TaskDifficulty Difficulty,
+        int? WorkflowId,
         string BaseBranch,
         TaskOrigin Origin,
         string? ExternalSource,
@@ -3605,6 +3680,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                resolved.Priority != task.Priority ||
                resolved.MergeMode != task.MergeMode ||
                resolved.Difficulty != task.Difficulty ||
+               resolved.WorkflowId != task.WorkflowId ||
                !string.Equals(resolved.BaseBranch, task.BaseBranch, StringComparison.Ordinal) ||
                resolved.Origin != task.Origin ||
                !string.Equals(resolved.ExternalSource, task.ExternalSource, StringComparison.Ordinal) ||
@@ -3623,6 +3699,11 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         task.Priority = resolved.Priority;
         task.MergeMode = resolved.MergeMode;
         task.Difficulty = resolved.Difficulty;
+        if (task.WorkflowId != resolved.WorkflowId)
+        {
+            task.Workflow = null;
+        }
+        task.WorkflowId = resolved.WorkflowId;
         task.BaseBranch = resolved.BaseBranch;
         task.Origin = resolved.Origin;
         task.ExternalSource = resolved.ExternalSource;
@@ -3634,6 +3715,80 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             task.FeatureBranch = featureBranch;
         }
         task.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private async Task<string?> ResolveNonDefaultWorkflowCodeAsync(
+        IServiceProvider? serviceProvider,
+        ForgeTask task,
+        CancellationToken cancellationToken)
+    {
+        if (task.Workflow != null && (!task.WorkflowId.HasValue || task.Workflow.Id == task.WorkflowId.Value))
+        {
+            return task.Workflow.IsDefault ? null : task.Workflow.Code;
+        }
+
+        if (!task.WorkflowId.HasValue || task.WorkflowId.Value <= 0)
+        {
+            return null;
+        }
+
+        var workflowRepo = serviceProvider?.GetService<IWorkflowRepository>();
+        if (workflowRepo != null)
+        {
+            var workflow = await workflowRepo.GetByIdWithStagesAsync(task.WorkflowId.Value, cancellationToken).ConfigureAwait(false);
+            if (workflow == null)
+            {
+                throw new WorkflowNotFoundException(task.WorkflowId.Value);
+            }
+
+            return workflow.IsDefault ? null : workflow.Code;
+        }
+
+        using var scope = _scopeFactory.CreateScope();
+        var scopedRepo = scope.ServiceProvider.GetService<IWorkflowRepository>()
+            ?? throw new TaskMarkdownSyncException(
+                $"Cannot resolve workflow #{task.WorkflowId.Value} for task #{task.Id}: IWorkflowRepository is not registered.",
+                filePath: null,
+                task.Id);
+
+        var resolvedWorkflow = await scopedRepo.GetByIdWithStagesAsync(task.WorkflowId.Value, cancellationToken).ConfigureAwait(false);
+        if (resolvedWorkflow == null)
+        {
+            throw new WorkflowNotFoundException(task.WorkflowId.Value);
+        }
+
+        return resolvedWorkflow.IsDefault ? null : resolvedWorkflow.Code;
+    }
+
+    private static async Task<int?> ResolveWorkflowIdFromFrontmatterAsync(
+        IServiceProvider serviceProvider,
+        int workspaceId,
+        string? workflowCode,
+        string filePath,
+        int? taskId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(workflowCode))
+        {
+            return null;
+        }
+
+        var workflowRepo = serviceProvider.GetService<IWorkflowRepository>()
+            ?? throw new TaskMarkdownSyncException(
+                $"Cannot resolve workflow '{workflowCode.Trim()}': IWorkflowRepository is not registered.",
+                filePath,
+                taskId);
+
+        var workflow = await workflowRepo.FindByCodeAsync(workflowCode, workspaceId, cancellationToken).ConfigureAwait(false);
+        if (workflow == null)
+        {
+            throw new TaskMarkdownSyncException(
+                $"Unknown workflow code '{workflowCode.Trim()}' in task frontmatter for workspace #{workspaceId}.",
+                filePath,
+                taskId);
+        }
+
+        return workflow.Id;
     }
 
     private async Task<(bool Changed, IReadOnlyList<int> TargetAttachmentIds)> ResolveExistingTaskAttachmentUpdateAsync(

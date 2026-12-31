@@ -69,6 +69,8 @@ public static class DefaultBootstrapPromptBuilder
 
         var buildFailure = context.DataBag.Get<string>(PipelineDataBagKeys.BuildFailureReason);
         var testFailure = context.DataBag.Get<string>(PipelineDataBagKeys.TestFailureReason);
+        var pathScopeViolations = context.DataBag.Get<List<string>>(PipelineDataBagKeys.PathScopeViolations);
+        var pathScopeFeedback = context.DataBag.Get<string>(PipelineDataBagKeys.PathScopeRemediationFeedback);
         var latestAnsweredBatchId = task.Questions?
             .Where(q => q.Status == QuestionStatus.Answered && !string.IsNullOrEmpty(q.BatchId))
             .OrderByDescending(q => q.AnsweredAt)
@@ -123,6 +125,8 @@ public static class DefaultBootstrapPromptBuilder
                 failure_reason = testFailure ?? buildFailure,
                 build_failure_reason = string.IsNullOrWhiteSpace(buildFailure) ? null : buildFailure,
                 test_failure_reason = string.IsNullOrWhiteSpace(testFailure) ? null : testFailure,
+                path_scope_violations = pathScopeViolations is { Count: > 0 } ? pathScopeViolations : null,
+                path_scope_feedback = string.IsNullOrWhiteSpace(pathScopeFeedback) ? null : pathScopeFeedback,
                 answered_questions = answeredQuestions is { Count: > 0 } ? answeredQuestions : null,
                 build_command = buildCommand,
                 test_command = testCommand
@@ -147,6 +151,13 @@ public static class DefaultBootstrapPromptBuilder
         if (!string.IsNullOrWhiteSpace(effectiveDirective) && !rendered.Contains(effectiveDirective))
         {
             rendered = $"{rendered}\n\n[Stage Directive]:\n{effectiveDirective}".Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(pathScopeFeedback) &&
+            !promptTemplate.Contains("path_scope_feedback", StringComparison.OrdinalIgnoreCase) &&
+            !rendered.Contains(pathScopeFeedback, StringComparison.Ordinal))
+        {
+            rendered = $"{rendered}\n\n[Path-Scope Guardrail Violations to Remediate]:\n{pathScopeFeedback}".Trim();
         }
 
         if (conflictFiles is { Count: > 0 } && !rendered.Contains(ConflictResolutionConstants.ConflictDirectiveHeader))

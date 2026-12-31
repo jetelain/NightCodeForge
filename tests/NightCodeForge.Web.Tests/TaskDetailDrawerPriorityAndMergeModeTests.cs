@@ -32,6 +32,7 @@ public class TaskDetailDrawerPriorityAndMergeModeTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             _taskRepository,
             new InMemoryWorkspaceRepository(),
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             new NightCodeForge.Core.Dependencies.InMemoryTaskDependencyStore(),
             new MockTaskMarkdownSyncService(),
             mockOrchestrator,

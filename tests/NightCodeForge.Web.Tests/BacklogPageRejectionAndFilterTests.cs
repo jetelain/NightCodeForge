@@ -43,6 +43,7 @@ public class BacklogPageRejectionAndFilterTests : BunitContext
         _mutationService = new TaskMutationService(
             _taskRepository,
             _workspaceRepository,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             _depStore,
             _markdownSync,
             _orchestrator,

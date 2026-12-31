@@ -667,6 +667,7 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         target.Priority = source.Priority;
         target.MergeMode = source.MergeMode;
         target.Difficulty = source.Difficulty;
+        target.WorkflowId = source.WorkflowId;
         target.BaseBranch = source.BaseBranch;
         target.FeatureBranch = source.FeatureBranch;
         target.Origin = source.Origin;

@@ -205,6 +205,8 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             var totalAttempts = (pipelineContext.DataBag.Get<int?>(PipelineDataBagKeys.TotalConflictResolutionAttempts) ?? 0) + 1;
             pipelineContext.DataBag.Set(PipelineDataBagKeys.TotalConflictResolutionAttempts, totalAttempts);
 
+            var conflictTargetStage = pipeline.ResolveConflictResolutionTargetStage();
+
             if (attempts >= ConflictResolutionConstants.MaxConflictResolutionAttempts ||
                 totalAttempts >= ConflictResolutionConstants.MaxTotalConflictResolutionAttempts)
             {
@@ -212,7 +214,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                     task.Id, attempts, totalAttempts);
 
                 task.IsWaitingForHuman = true;
-                task.InterruptedStageId = StandardStageIds.Implementation;
+                task.InterruptedStageId = conflictTargetStage.StageId;
                 pipelineContext.SyncDataBagToTask();
 
                 await _taskRepository.UpdateWithHistoryAsync(
@@ -249,12 +251,12 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                 pipelineContext.DataBag.Remove(PipelineDataBagKeys.CompilerErrors);
             }
 
-            // Preserve worktree state and MERGE_HEAD; re-enqueue to Implementation directly without incrementing quality gate retries
-            task.CurrentStageId = StandardStageIds.Implementation;
+            // Preserve worktree state and MERGE_HEAD; re-enqueue to conflict target stage directly without incrementing quality gate retries
+            task.CurrentStageId = conflictTargetStage.StageId;
             task.Status = TaskOverallStatus.Open;
             pipelineContext.SyncDataBagToTask();
 
-            var retryMsg = $"Conflict resolution verification failed ({verifierResult.ErrorMessage}). Looping back to '{StandardStageIds.Implementation}' (attempt {attempts}/{ConflictResolutionConstants.MaxConflictResolutionAttempts}, total: {totalAttempts}/{ConflictResolutionConstants.MaxTotalConflictResolutionAttempts}).";
+            var retryMsg = $"Conflict resolution verification failed ({verifierResult.ErrorMessage}). Looping back to '{conflictTargetStage.StageId}' (attempt {attempts}/{ConflictResolutionConstants.MaxConflictResolutionAttempts}, total: {totalAttempts}/{ConflictResolutionConstants.MaxTotalConflictResolutionAttempts}).";
             _logger.LogWarning("Task #{TaskId}: {Message}", task.Id, retryMsg);
 
             await _taskRepository.UpdateWithHistoryAsync(
@@ -275,10 +277,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
 
-            var implementationStage = pipeline.GetStage(StandardStageIds.Implementation)
-                ?? throw new WorkflowValidationException($"Task #{task.Id} workflow does not contain target implementation stage '{StandardStageIds.Implementation}' for conflict resolution loopback.");
-
-            task.LastHangfireJobId = _jobQueue.EnqueueStage(task.Id, implementationStage.QueueTier, task.Priority);
+            task.LastHangfireJobId = _jobQueue.EnqueueStage(task.Id, conflictTargetStage.QueueTier, task.Priority);
             await _taskRepository.UpdateAsync(task, cancellationToken: cancellationToken);
             return ConflictVerificationOutcome.LoopedBackToImplementation;
         }
@@ -747,13 +746,16 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         pipelineContext.DataBag.Set(PipelineDataBagKeys.LifetimeConflictDetections, lifetimeDetections);
         pipelineContext.DataBag.Set(PipelineDataBagKeys.ConflictResolutionAttempts, 0);
 
+        var pipeline = await _pipelineProvider.GetPipelineAsync(task, cancellationToken);
+        var conflictTargetStage = pipeline.ResolveConflictResolutionTargetStage();
+
         if (lifetimeDetections >= ConflictResolutionConstants.MaxLifetimeConflictDetections)
         {
             var escalationMsg = $"Task has experienced {ConflictResolutionConstants.MaxLifetimeConflictDetections} distinct merge conflicts against advancing base branch. Escalated to maintainer to rebase manually.";
             _logger.LogWarning("Task #{TaskId}: {Message}", task.Id, escalationMsg);
 
             task.IsWaitingForHuman = true;
-            task.InterruptedStageId = StandardStageIds.Implementation;
+            task.InterruptedStageId = conflictTargetStage.StageId;
             pipelineContext.SyncDataBagToTask();
 
             await _taskRepository.UpdateWithHistoryAsync(
@@ -782,7 +784,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         pipelineContext.DataBag.Set(PipelineDataBagKeys.ConflictDetectedAt, DateTime.UtcNow);
 
         task.Status = TaskOverallStatus.Open;
-        task.CurrentStageId = StandardStageIds.Implementation;
+        task.CurrentStageId = conflictTargetStage.StageId;
         task.IsWaitingForHuman = false;
         pipelineContext.SyncDataBagToTask();
 
@@ -790,11 +792,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             ? string.Format(ConflictResolutionConstants.AuditApprovalDiscardedFormat, task.BaseBranch)
             : string.Format(ConflictResolutionConstants.AuditConflictResolutionRoutedFormat, task.BaseBranch);
 
-        var pipeline = await _pipelineProvider.GetPipelineAsync(task, cancellationToken);
-        var implementationStage = pipeline.GetStage(StandardStageIds.Implementation)
-            ?? throw new WorkflowValidationException($"Task #{task.Id} workflow does not contain target implementation stage '{StandardStageIds.Implementation}' for conflict resolution.");
-
-        task.LastHangfireJobId = _jobQueue.EnqueueStage(task.Id, implementationStage.QueueTier, task.Priority);
+        task.LastHangfireJobId = _jobQueue.EnqueueStage(task.Id, conflictTargetStage.QueueTier, task.Priority);
 
         await _taskRepository.UpdateWithHistoryAsync(
             task,

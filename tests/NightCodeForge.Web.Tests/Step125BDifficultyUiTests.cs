@@ -85,6 +85,7 @@ public class Step125BDifficultyUiTests : BunitContext
         var mutationService = new TaskMutationService(
             taskRepo,
             workspaceRepo,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             new InMemoryTaskDependencyStore(),
             syncMock,
             orchestrator,

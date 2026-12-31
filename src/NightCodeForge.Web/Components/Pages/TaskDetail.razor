@@ -16,6 +16,7 @@
 @inject ITaskRepository TaskRepository
 @inject ITaskDependencyStore DependencyStore
 @inject IWorkspaceRepository WorkspaceRepository
+@inject IWorkflowRepository WorkflowRepository
 @inject ITaskMutationService TaskMutationService
 @inject IDevQueueService DevQueueService
 @inject ITaskDiffService TaskDiffService
@@ -96,6 +97,12 @@
                             </span>
                             <span class="forge-badge @MergeModeHelper.GetBadgeClass(_task.MergeMode)">
                                 @MergeModeHelper.GetBadgeLabel(_task.MergeMode)
+                            </span>
+                            var assignedWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(_task, _availableWorkflows);
+                            <span class="forge-badge @TaskWorkflowPresentationHelper.GetBadgeCssClass(assignedWorkflow)"
+                                  data-testid="task-workflow-badge"
+                                  title="@TaskWorkflowPresentationHelper.GetBadgeTitle(assignedWorkflow)">
+                                @TaskWorkflowPresentationHelper.GetBadgeLabel(assignedWorkflow, _task)
                             </span>
                         }
                         @if (!string.IsNullOrWhiteSpace(_task.CurrentStageId))
@@ -621,6 +628,44 @@
                     </div>
                 </div>
 
+                <!-- Execution Workflow Card -->
+                <div class="forge-card card-glass form-section td-sidebar-card">
+                    <label for="task-detail-workflow-select" class="form-label td-sidebar-label">
+                        Execution Workflow
+                    </label>
+                    <p class="text-secondary td-sidebar-hint">
+                        @if (TaskWorkflowPresentationHelper.CanEditWorkflow(_task))
+                        {
+                            <span>Select the pipeline preset used when this task begins execution.</span>
+                        }
+                        else
+                        {
+                            <span>Workflow is locked once execution starts or the task leaves Draft/Suggested/Open.</span>
+                        }
+                    </p>
+                    @if (TaskWorkflowPresentationHelper.CanEditWorkflow(_task))
+                    {
+                        <select id="task-detail-workflow-select"
+                                class="forge-select"
+                                value="@(TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(_task, _availableWorkflows)?.Id.ToString() ?? string.Empty)"
+                                @onchange="HandleWorkflowChangedAsync"
+                                disabled="@(_isUpdatingWorkflow || _availableWorkflows.Count == 0)">
+                            @foreach (var wf in _availableWorkflows)
+                            {
+                                <option value="@wf.Id">@TaskWorkflowPresentationHelper.GetOptionLabel(wf)</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        var lockedWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(_task, _availableWorkflows);
+                        <span class="forge-badge @TaskWorkflowPresentationHelper.GetBadgeCssClass(lockedWorkflow)"
+                              title="@TaskWorkflowPresentationHelper.GetBadgeTitle(lockedWorkflow)">
+                            @TaskWorkflowPresentationHelper.GetBadgeLabel(lockedWorkflow, _task)
+                        </span>
+                    }
+                </div>
+
                 <!-- Difficulty Tier Card -->
                 <div class="forge-card card-glass form-section td-sidebar-card">
                     <label class="form-label td-sidebar-label">
@@ -889,6 +934,8 @@
     private bool _isUpdatingPriority;
     private bool _isUpdatingDifficulty;
     private bool _isUpdatingMergeMode;
+    private bool _isUpdatingWorkflow;
+    private IReadOnlyList<WorkflowDefinition> _availableWorkflows = Array.Empty<WorkflowDefinition>();
     private bool _isPrDeliveryAvailable;
     private bool _isPrActionBusy;
 
@@ -953,6 +1000,7 @@
             _task = await TaskRepository.GetByIdAsync(TaskId);
             if (_task != null)
             {
+                _availableWorkflows = await WorkflowRepository.GetWorkflowsAsync(_task.WorkspaceId > 0 ? _task.WorkspaceId : null);
                 if (TaskInspectorPresentationHelper.IsTriageSession(_task))
                 {
                     _isEditingTitle = false;
@@ -1230,6 +1278,31 @@
         finally
         {
             _isUpdatingDifficulty = false;
+        }
+    }
+
+    private async Task HandleWorkflowChangedAsync(ChangeEventArgs e)
+    {
+        if (_task == null || _isUpdatingWorkflow) return;
+        var parsedId = TaskWorkflowPresentationHelper.ParseSelectedWorkflowId(e.Value?.ToString());
+        if (!parsedId.HasValue || _task.WorkflowId == parsedId.Value) return;
+
+        _isUpdatingWorkflow = true;
+        try
+        {
+            await TaskMutationService.UpdateWorkflowAsync(_task, parsedId.Value, _prerequisiteIds);
+            var updatedWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(_task, _availableWorkflows);
+            ToastService.Show("Workflow Updated", $"Task #{_task.Id} workflow set to {TaskWorkflowPresentationHelper.GetBadgeLabel(updatedWorkflow)}.", ToastLevel.Success);
+            await ReloadTaskAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to update workflow for Task #{TaskId}", _task.Id);
+            ToastService.Show("Workflow Update Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isUpdatingWorkflow = false;
         }
     }
 

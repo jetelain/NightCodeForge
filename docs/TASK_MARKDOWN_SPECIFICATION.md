@@ -91,6 +91,7 @@ id: 101
 title: "Implement Model Latency Tracking in Router"
 priority: 2
 merge_mode: "manual_review_required"
+workflow: "docs-and-skills"
 base_branch: "main"
 feature_branch: "feature/task-101-latency-tracking"
 status: "Suggested"
@@ -113,6 +114,7 @@ updated_at: 2026-10-20T08:30:00Z
 | `id` | `integer` | **FORBIDDEN on creation** (Do NOT provide) | Allocated by DB | Unique database primary key. **MUST be omitted when creating new tasks.** Providing a manual `id` causes database collisions, overwrites existing tasks, or triggers duplicate intake errors. NightCodeForge automatically allocates the next unique ID upon sync and writes it back to disk. |
 | `priority` | `integer` | No | `3` (Normal) | Priority level from `1` (highest) to `5` (lowest):<br/>• `1`: **Critical / Urgent** (Blockers, hotfixes)<br/>• `2`: **High** (Architectural milestones)<br/>• `3`: **Normal** (Standard feature development)<br/>• `4`: **Low** (Minor polish)<br/>• `5`: **Lowest / Trivial** (Cosmetic, typos) |
 | `merge_mode` | `string` | No | `"manual_review_required"` | Git merge policy once all quality gates pass:<br/>• `"manual_review_required"`: Requires human maintainer sign-off in Review Room.<br/>• `"automatic"`: Automatically merges to base branch once all pipeline stages, tests, and SAST checks succeed. |
+| `workflow` | `string` | No | Default workflow (`"standard-3-agent"`) | Optional `WorkflowDefinition.Code` selecting the execution pipeline preset (for example, `"standard-3-agent"` for full code changes or `"docs-and-skills"` for documentation/skills/instruction updates enforced by deterministic path-scope guardrails). Unknown workflow codes fail fast with `TaskMarkdownSyncException` (no silent fallback or synthetic workflow creation). Exported on disk when non-default. |
 | `base_branch` | `string` | No | Workspace default (e.g. `"main"`) | Target Git branch from which the feature branch is created and into which it will be merged. |
 | `feature_branch` | `string` | No | Generated on launch | Dedicated Git branch for the task's execution worktree. |
 | `status` | `string` | **Do not modify** | `"Suggested"` | **Protected workflow status:** `Suggested`, `Open`, `InProgress`, `Review`, `Closed`, `Failed`. Modifying status directly via markdown is **strictly forbidden** and rejected by the sync service. Status transitions must occur through workflow gates. |

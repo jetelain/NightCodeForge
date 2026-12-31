@@ -461,6 +461,7 @@ public class AppDbContext : DbContext
             b.Property(w => w.Icon).HasMaxLength(32).HasDefaultValue("⚡");
             b.Property(w => w.Description).HasMaxLength(2048);
             b.Property(w => w.IsDefault).HasDefaultValue(false);
+            b.Property(w => w.ExecutionMode).HasConversion<int>().HasDefaultValue(WorkflowExecutionMode.BranchAndMerge);
 
             b.HasIndex(w => w.Code).IsUnique();
 
@@ -492,6 +493,8 @@ public class AppDbContext : DbContext
             b.Property(s => s.QueueTier).HasConversion<int>().IsRequired();
             b.Property(s => s.CsharpImplementationType).IsRequired().HasMaxLength(256);
             b.Property(s => s.ConfigurationJson).IsRequired();
+            b.Property(s => s.IsConflictResolutionTarget).HasDefaultValue(false);
+            b.Property(s => s.RequiresNonEmptyDiff).HasDefaultValue(false);
 
             b.HasIndex(s => new { s.WorkflowId, s.StageId }).IsUnique();
             b.HasIndex(s => new { s.WorkflowId, s.SequenceOrder });
@@ -844,6 +847,11 @@ public class AppDbContext : DbContext
     public const string AddSandboxCustomizationMigrationId = "20261230201409_AddSandboxCustomization";
 
     /// <summary>
+    /// Migration ID for adding WorkflowDefinition.ExecutionMode and StageDefinition conflict/diff capability flags.
+    /// </summary>
+    public const string AddWorkflowCapabilitiesAndExecutionModeMigrationId = "20261231064936_AddWorkflowCapabilitiesAndExecutionMode";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>
@@ -1127,6 +1135,19 @@ VALUES ('" + DropAgentProfileMaxOutputTokensMigrationId + @"', '10.0.12');";
 VALUES ('" + AddSandboxCustomizationMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = @"SELECT
+                    (SELECT COUNT(*) FROM pragma_table_info('WorkflowDefinitions') WHERE name = 'ExecutionMode') +
+                    (SELECT COUNT(*) FROM pragma_table_info('StageDefinitions') WHERE name IN ('IsConflictResolutionTarget', 'RequiresNonEmptyDiff'));";
+                var workflowCapabilityColumnsCount = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken));
+
+                if (workflowCapabilityColumnsCount == 3)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddWorkflowCapabilitiesAndExecutionModeMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
             }
         }
         finally
@@ -1381,139 +1402,171 @@ VALUES ('" + AddSandboxCustomizationMigrationId + @"', '10.0.12');";
     private static string NormalizeLineEndings(string value) => value.Replace("\r\n", "\n");
 
     /// <summary>
-    /// Seeds the standard default workflow ("standard-3-agent") and its stages if not already present in the database,
-    /// and synchronizes existing stages to match canonical definitions in <see cref="StandardWorkflowDefinitions"/>.
+    /// Seeds and reconciles canonical global workflows ("standard-3-agent" and "docs-and-skills")
+    /// and synchronizes existing stages to match <see cref="StandardWorkflowDefinitions"/>.
     /// Preserves existing workflows without duplicating them.
     /// </summary>
     public async Task<WorkflowDefinition> EnsureDefaultWorkflowsAsync(CancellationToken cancellationToken = default)
     {
-        var standardWorkflow = await WorkflowDefinitions
+        var standardWorkflow = await ReconcileCanonicalWorkflowAsync(
+            StandardWorkflowDefinitions.CreateStandard3AgentWorkflow(),
+            cancellationToken);
+
+        await ReconcileCanonicalWorkflowAsync(
+            StandardWorkflowDefinitions.CreateDocsAndSkillsWorkflow(),
+            cancellationToken);
+
+        return standardWorkflow;
+    }
+
+    private async Task<WorkflowDefinition> ReconcileCanonicalWorkflowAsync(
+        WorkflowDefinition canonical,
+        CancellationToken cancellationToken)
+    {
+        var workflow = await WorkflowDefinitions
             .Include(w => w.Stages)
-            .FirstOrDefaultAsync(w => w.Code == StandardWorkflowDefinitions.Standard3AgentCode, cancellationToken);
+            .FirstOrDefaultAsync(w => w.Code == canonical.Code && w.WorkspaceId == null, cancellationToken);
 
-        if (standardWorkflow == null)
+        if (workflow == null)
         {
-            standardWorkflow = StandardWorkflowDefinitions.CreateStandard3AgentWorkflow();
-            WorkflowDefinitions.Add(standardWorkflow);
+            WorkflowDefinitions.Add(canonical);
             await SaveChangesAsync(cancellationToken);
+            return canonical;
         }
-        else
+
+        var modified = false;
+
+        if (workflow.IsDefault != canonical.IsDefault)
         {
-            var canonical = StandardWorkflowDefinitions.CreateStandard3AgentWorkflow();
-            var modified = false;
+            workflow.IsDefault = canonical.IsDefault;
+            modified = true;
+        }
 
-            if (!standardWorkflow.IsDefault)
+        if (workflow.ExecutionMode != canonical.ExecutionMode)
+        {
+            workflow.ExecutionMode = canonical.ExecutionMode;
+            modified = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(workflow.Description))
+        {
+            workflow.Description = canonical.Description;
+            modified = true;
+        }
+
+        var canonicalStageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var canonicalStage in canonical.Stages)
+        {
+            canonicalStageIds.Add(canonicalStage.StageId);
+            var existingStage = workflow.Stages.FirstOrDefault(s =>
+                string.Equals(s.StageId, canonicalStage.StageId, StringComparison.OrdinalIgnoreCase));
+
+            if (existingStage != null)
             {
-                standardWorkflow.IsDefault = true;
-                modified = true;
-            }
-
-            if (string.IsNullOrWhiteSpace(standardWorkflow.Description))
-            {
-                standardWorkflow.Description = canonical.Description;
-                modified = true;
-            }
-
-            var canonicalStageIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var canonicalStage in canonical.Stages)
-            {
-                canonicalStageIds.Add(canonicalStage.StageId);
-                var existingStage = standardWorkflow.Stages.FirstOrDefault(s =>
-                    string.Equals(s.StageId, canonicalStage.StageId, StringComparison.OrdinalIgnoreCase));
-
-                if (existingStage != null)
+                if (existingStage.DisplayName != canonicalStage.DisplayName)
                 {
-                    if (existingStage.DisplayName != canonicalStage.DisplayName)
-                    {
-                        existingStage.DisplayName = canonicalStage.DisplayName;
-                        modified = true;
-                    }
-
-                    if (existingStage.Icon != canonicalStage.Icon)
-                    {
-                        existingStage.Icon = canonicalStage.Icon;
-                        modified = true;
-                    }
-
-                    if (existingStage.SequenceOrder != canonicalStage.SequenceOrder)
-                    {
-                        existingStage.SequenceOrder = canonicalStage.SequenceOrder;
-                        modified = true;
-                    }
-
-                    if (existingStage.QueueTier != canonicalStage.QueueTier)
-                    {
-                        existingStage.QueueTier = canonicalStage.QueueTier;
-                        modified = true;
-                    }
-
-                    if (existingStage.Kind != canonicalStage.Kind)
-                    {
-                        existingStage.Kind = canonicalStage.Kind;
-                        modified = true;
-                    }
-
-                    if (existingStage.CsharpImplementationType != canonicalStage.CsharpImplementationType)
-                    {
-                        existingStage.CsharpImplementationType = canonicalStage.CsharpImplementationType;
-                        modified = true;
-                    }
-
-                    if (!string.Equals(existingStage.ConfigurationJson?.Trim(), canonicalStage.ConfigurationJson?.Trim(), StringComparison.Ordinal))
-                    {
-                        existingStage.ConfigurationJson = canonicalStage.ConfigurationJson ?? "{}";
-                        modified = true;
-                    }
+                    existingStage.DisplayName = canonicalStage.DisplayName;
+                    modified = true;
                 }
-                else
+
+                if (existingStage.Icon != canonicalStage.Icon)
                 {
-                    var newStage = new StageDefinition
-                    {
-                        WorkflowId = standardWorkflow.Id,
-                        Workflow = standardWorkflow,
-                        StageId = canonicalStage.StageId,
-                        DisplayName = canonicalStage.DisplayName,
-                        Icon = canonicalStage.Icon,
-                        SequenceOrder = canonicalStage.SequenceOrder,
-                        QueueTier = canonicalStage.QueueTier,
-                        Kind = canonicalStage.Kind,
-                        CsharpImplementationType = canonicalStage.CsharpImplementationType,
-                        ConfigurationJson = canonicalStage.ConfigurationJson ?? "{}",
-                        CreatedAt = DateTime.UtcNow
-                    };
-                    StageDefinitions.Add(newStage);
-                    if (!standardWorkflow.Stages.Contains(newStage))
-                    {
-                        standardWorkflow.Stages.Add(newStage);
-                    }
+                    existingStage.Icon = canonicalStage.Icon;
+                    modified = true;
+                }
+
+                if (existingStage.SequenceOrder != canonicalStage.SequenceOrder)
+                {
+                    existingStage.SequenceOrder = canonicalStage.SequenceOrder;
+                    modified = true;
+                }
+
+                if (existingStage.QueueTier != canonicalStage.QueueTier)
+                {
+                    existingStage.QueueTier = canonicalStage.QueueTier;
+                    modified = true;
+                }
+
+                if (existingStage.Kind != canonicalStage.Kind)
+                {
+                    existingStage.Kind = canonicalStage.Kind;
+                    modified = true;
+                }
+
+                if (existingStage.CsharpImplementationType != canonicalStage.CsharpImplementationType)
+                {
+                    existingStage.CsharpImplementationType = canonicalStage.CsharpImplementationType;
+                    modified = true;
+                }
+
+                if (existingStage.IsConflictResolutionTarget != canonicalStage.IsConflictResolutionTarget)
+                {
+                    existingStage.IsConflictResolutionTarget = canonicalStage.IsConflictResolutionTarget;
+                    modified = true;
+                }
+
+                if (existingStage.RequiresNonEmptyDiff != canonicalStage.RequiresNonEmptyDiff)
+                {
+                    existingStage.RequiresNonEmptyDiff = canonicalStage.RequiresNonEmptyDiff;
+                    modified = true;
+                }
+
+                if (!string.Equals(existingStage.ConfigurationJson?.Trim(), canonicalStage.ConfigurationJson?.Trim(), StringComparison.Ordinal))
+                {
+                    existingStage.ConfigurationJson = canonicalStage.ConfigurationJson ?? "{}";
                     modified = true;
                 }
             }
-
-            // Remove obsolete stages no longer present in canonical standard workflow
-            var stagesToRemove = standardWorkflow.Stages
-                .Where(s => !canonicalStageIds.Contains(s.StageId))
-                .ToList();
-
-            if (stagesToRemove.Count > 0)
+            else
             {
-                StageDefinitions.RemoveRange(stagesToRemove);
-                foreach (var stage in stagesToRemove)
+                var newStage = new StageDefinition
                 {
-                    standardWorkflow.Stages.Remove(stage);
+                    WorkflowId = workflow.Id,
+                    Workflow = workflow,
+                    StageId = canonicalStage.StageId,
+                    DisplayName = canonicalStage.DisplayName,
+                    Icon = canonicalStage.Icon,
+                    SequenceOrder = canonicalStage.SequenceOrder,
+                    QueueTier = canonicalStage.QueueTier,
+                    Kind = canonicalStage.Kind,
+                    CsharpImplementationType = canonicalStage.CsharpImplementationType,
+                    ConfigurationJson = canonicalStage.ConfigurationJson ?? "{}",
+                    IsConflictResolutionTarget = canonicalStage.IsConflictResolutionTarget,
+                    RequiresNonEmptyDiff = canonicalStage.RequiresNonEmptyDiff,
+                    CreatedAt = DateTime.UtcNow
+                };
+                StageDefinitions.Add(newStage);
+                if (!workflow.Stages.Contains(newStage))
+                {
+                    workflow.Stages.Add(newStage);
                 }
                 modified = true;
             }
-
-            if (modified)
-            {
-                standardWorkflow.UpdatedAt = DateTime.UtcNow;
-                await SaveChangesAsync(cancellationToken);
-            }
         }
 
-        return standardWorkflow;
+        // Remove obsolete stages no longer present in canonical workflow
+        var stagesToRemove = workflow.Stages
+            .Where(s => !canonicalStageIds.Contains(s.StageId))
+            .ToList();
+
+        if (stagesToRemove.Count > 0)
+        {
+            StageDefinitions.RemoveRange(stagesToRemove);
+            foreach (var stage in stagesToRemove)
+            {
+                workflow.Stages.Remove(stage);
+            }
+            modified = true;
+        }
+
+        if (modified)
+        {
+            workflow.UpdatedAt = DateTime.UtcNow;
+            await SaveChangesAsync(cancellationToken);
+        }
+
+        return workflow;
     }
 
     /// <summary>

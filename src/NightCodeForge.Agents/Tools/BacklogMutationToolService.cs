@@ -53,7 +53,8 @@ public sealed record TaskEditRequest(
     string? MergeMode = null,
     string? BaseBranch = null,
     string? Difficulty = null,
-    IReadOnlyList<int>? AttachmentIds = null);
+    IReadOnlyList<int>? AttachmentIds = null,
+    string? Workflow = null);
 
 /// <summary>Single entry of a batched priority rework.</summary>
 public sealed record TaskPriorityUpdate(int TaskId, int Priority);
@@ -114,6 +115,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
     private readonly IBacklogMergeModeValidator _mergeModeValidator;
     private readonly ITaskAttachmentRepository _attachmentRepository;
     private readonly ITaskLifecycleMutationCoordinator _lifecycleMutationCoordinator;
+    private readonly IWorkflowRepository _workflowRepository;
     private readonly ILogger<BacklogMutationToolService> _logger;
 
     public BacklogMutationToolService(
@@ -125,6 +127,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         IBacklogMergeModeValidator mergeModeValidator,
         ITaskAttachmentRepository attachmentRepository,
         ITaskLifecycleMutationCoordinator lifecycleMutationCoordinator,
+        IWorkflowRepository workflowRepository,
         ILogger<BacklogMutationToolService> logger)
     {
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
@@ -135,6 +138,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         _mergeModeValidator = mergeModeValidator ?? throw new ArgumentNullException(nameof(mergeModeValidator));
         _attachmentRepository = attachmentRepository ?? throw new ArgumentNullException(nameof(attachmentRepository));
         _lifecycleMutationCoordinator = lifecycleMutationCoordinator ?? throw new ArgumentNullException(nameof(lifecycleMutationCoordinator));
+        _workflowRepository = workflowRepository ?? throw new ArgumentNullException(nameof(workflowRepository));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -155,6 +159,18 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             .OrderBy(id => id)
             .ToList();
 
+        string? workflowCode = null;
+        if (task.Workflow != null && (!task.WorkflowId.HasValue || task.Workflow.Id == task.WorkflowId.Value))
+        {
+            workflowCode = task.Workflow.Code;
+        }
+        else if (task.WorkflowId.HasValue && task.WorkflowId.Value > 0)
+        {
+            var wf = await _workflowRepository.GetByIdWithStagesAsync(task.WorkflowId.Value, cancellationToken)
+                ?? throw new WorkflowNotFoundException(task.WorkflowId.Value);
+            workflowCode = wf.Code;
+        }
+
         return JsonSerializer.Serialize(new
         {
             id = task.Id,
@@ -165,6 +181,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             hasExecutionRun = task.HasExecutionRun,
             priority = task.Priority,
             difficulty = task.Difficulty,
+            workflow = workflowCode,
             mergeMode = task.MergeMode,
             baseBranch = task.BaseBranch,
             externalSource = task.ExternalSource,
@@ -213,6 +230,12 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             if (request.Difficulty != null)
             {
                 difficulty = ParseDifficulty(request.Difficulty, nameof(request));
+            }
+
+            WorkflowDefinition? resolvedWorkflow = null;
+            if (request.Workflow != null)
+            {
+                resolvedWorkflow = await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, request.Workflow, nameof(request), cancellationToken);
             }
 
             var baseBranch = request.BaseBranch?.Trim();
@@ -321,6 +344,13 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             {
                 changes.Add($"difficulty {task.Difficulty} -> {difficulty.Value}");
                 task.Difficulty = difficulty.Value;
+            }
+
+            if (resolvedWorkflow != null && task.WorkflowId != resolvedWorkflow.Id)
+            {
+                changes.Add($"workflow {task.WorkflowId?.ToString() ?? "default"} -> {resolvedWorkflow.Code} (#{resolvedWorkflow.Id})");
+                task.WorkflowId = resolvedWorkflow.Id;
+                task.Workflow = resolvedWorkflow;
             }
 
             if (baseBranch != null && !string.Equals(task.BaseBranch, baseBranch, StringComparison.Ordinal))
@@ -498,6 +528,11 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 ParseDifficulty(proposal.Difficulty, nameof(proposals));
             }
 
+            if (!string.IsNullOrWhiteSpace(proposal.Workflow))
+            {
+                await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, proposal.Workflow, nameof(proposals), cancellationToken);
+            }
+
             if (proposal.DependsOnIds is { Count: > 0 })
             {
                 var distinctIds = proposal.DependsOnIds.Distinct().OrderBy(id => id).ToList();
@@ -537,6 +572,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 singleDeps,
                 single.Difficulty,
                 single.AttachmentIds,
+                single.Workflow,
                 cancellationToken);
             return singleJson;
         }
@@ -556,6 +592,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 deps,
                 p.Difficulty,
                 p.AttachmentIds,
+                p.Workflow,
                 cancellationToken);
 
             createdEntities.Add(created);
@@ -625,6 +662,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         IReadOnlyList<int>? dependsOnIds = null,
         string? difficulty = null,
         IReadOnlyList<int>? attachmentIds = null,
+        string? workflow = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -641,6 +679,13 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         var effDifficulty = !string.IsNullOrWhiteSpace(difficulty)
             ? ParseDifficulty(difficulty, nameof(difficulty))
             : TaskDifficulty.Standard;
+
+        int? effWorkflowId = null;
+        if (!string.IsNullOrWhiteSpace(workflow))
+        {
+            var resolvedWorkflow = await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, workflow, nameof(workflow), cancellationToken);
+            effWorkflowId = resolvedWorkflow.Id;
+        }
 
         IReadOnlyList<int>? validDependencies = null;
         if (dependsOnIds != null && dependsOnIds.Count > 0)
@@ -677,6 +722,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             Status = scope.IsTriage ? TaskOverallStatus.Suggested : TaskOverallStatus.Draft,
             Priority = effPriority,
             Difficulty = effDifficulty,
+            WorkflowId = effWorkflowId,
             MergeMode = MergeMode.ManualReviewRequired,
             BaseBranch = !string.IsNullOrWhiteSpace(scope.DefaultBaseBranch)
                 ? scope.DefaultBaseBranch
@@ -758,6 +804,29 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             description,
             _logger,
             cancellationToken);
+
+    private async Task<WorkflowDefinition> ResolveWorkflowOrThrowAsync(
+        int workspaceId,
+        string rawWorkflowCode,
+        string paramName,
+        CancellationToken cancellationToken)
+    {
+        var normalized = rawWorkflowCode.Trim();
+        if (string.IsNullOrEmpty(normalized))
+        {
+            throw new ArgumentException("Workflow code cannot be empty.", paramName);
+        }
+
+        var workflow = await _workflowRepository.FindByCodeAsync(normalized, workspaceId, cancellationToken);
+        if (workflow == null)
+        {
+            throw new ArgumentException(
+                $"Unknown workflow code '{normalized}' for workspace #{workspaceId}.",
+                paramName);
+        }
+
+        return workflow;
+    }
 
     private static TaskDifficulty ParseDifficulty(string rawDifficulty, string paramName)
     {

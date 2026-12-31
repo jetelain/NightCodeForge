@@ -56,7 +56,11 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
                 : new AgenticStageConfig();
             var renderer = sp.GetRequiredService<IPromptTemplateRenderer>();
             var timeProvider = sp.GetRequiredService<TimeProvider>();
-            return new GenericAgenticStage(def.StageId, def.DisplayName, config, renderer, timeProvider);
+            return new GenericAgenticStage(def.StageId, def.DisplayName, config, renderer, timeProvider)
+            {
+                IsConflictResolutionTarget = def.IsConflictResolutionTarget,
+                RequiresNonEmptyDiff = def.RequiresNonEmptyDiff
+            };
         });
 
         // 2. Deterministic discrete quality gate stages
@@ -124,6 +128,15 @@ public class WorkflowStageRegistry : IWorkflowStageRegistry
                 ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicSecurityGuardrailStage>.Instance;
             var config = DeserializeDeterministicStageConfig(def) ?? new DeterministicStageConfig();
             return new DeterministicSecurityGuardrailStage(diffRiskScanner, securitySettings, streamer, logger, config, def.StageId, def.DisplayName);
+        });
+        RegisterHandler(StageImplementationTypes.DeterministicPathScope, (sp, def) =>
+        {
+            var env = sp.GetRequiredService<IExecutionEnvironmentProvider>();
+            var streamer = sp.GetRequiredService<Streaming.IAgentActivityStreamer>();
+            var logger = sp.GetService<Microsoft.Extensions.Logging.ILogger<DeterministicPathScopeStage>>()
+                ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<DeterministicPathScopeStage>.Instance;
+            var config = DeserializeDeterministicStageConfig(def) ?? new DeterministicStageConfig();
+            return new DeterministicPathScopeStage(env, streamer, logger, config, def.StageId, def.DisplayName);
         });
         RegisterHandler(StageImplementationTypes.DeterministicRatchet, (sp, def) => new DeterministicWarningRatchetStage(def.StageId, def.DisplayName));
         RegisterHandler(StageImplementationTypes.DeterministicComposite, (sp, def) =>

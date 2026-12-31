@@ -76,11 +76,6 @@ public class WorkflowPipelineEngine : IWorkflowPipelineEngine
             // Reset retry count on forward progression
             context.ResetRetries();
 
-            if (string.Equals(stage.StageId, StandardStageIds.PostReviewVerification, StringComparison.OrdinalIgnoreCase))
-            {
-                context.ForgeTask.Status = TaskOverallStatus.Ready;
-            }
-
             var nextStageId = result.TargetRoutingStageId;
             IWorkflowStage? nextStage;
 

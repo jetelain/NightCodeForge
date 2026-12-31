@@ -1414,6 +1414,7 @@ public class Step122BAttachmentToolsAndPromptDigestTests : IDisposable
                 sp.GetRequiredService<IBacklogMergeModeValidator>(),
                 sp.GetRequiredService<ITaskAttachmentRepository>(),
                 sp.GetRequiredService<ITaskLifecycleMutationCoordinator>(),
+                new InMemoryWorkflowRepository(),
                 NullLogger<BacklogMutationToolService>.Instance));
 
         var provider = services.BuildServiceProvider();

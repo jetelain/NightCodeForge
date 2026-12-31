@@ -662,7 +662,7 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("\"WorkspaceId\" IS NOT NULL");
 
-                    b.ToTable("SandboxEnvVarDefinitions", t =>
+                    b.ToTable("SandboxEnvVarDefinitions", null, t =>
                         {
                             t.HasCheckConstraint("CK_SandboxEnvVarDefinitions_SecretPlainValueNull", "\"IsSecret\" = 0 OR \"PlainValue\" IS NULL");
                         });
@@ -725,7 +725,7 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("\"WorkspaceId\" IS NOT NULL");
 
-                    b.ToTable("SandboxReferenceMounts", t =>
+                    b.ToTable("SandboxReferenceMounts", null, t =>
                         {
                             t.HasCheckConstraint("CK_SandboxReferenceMounts_SourceKindExclusivity", "(\"SourceKind\" = 0 AND \"TargetWorkspaceUid\" IS NOT NULL AND \"HostDirectoryPath\" IS NULL) OR (\"SourceKind\" = 1 AND \"TargetWorkspaceUid\" IS NULL AND \"HostDirectoryPath\" IS NOT NULL)");
                         });
@@ -794,11 +794,21 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .HasColumnType("TEXT")
                         .HasDefaultValue("⚙️");
 
+                    b.Property<bool>("IsConflictResolutionTarget")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
+
                     b.Property<int>("Kind")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("QueueTier")
                         .HasColumnType("INTEGER");
+
+                    b.Property<bool>("RequiresNonEmptyDiff")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false);
 
                     b.Property<int>("SequenceOrder")
                         .HasColumnType("INTEGER");
@@ -1064,6 +1074,11 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(2048)
                         .HasColumnType("TEXT");
+
+                    b.Property<int>("ExecutionMode")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
 
                     b.Property<string>("Icon")
                         .IsRequired()

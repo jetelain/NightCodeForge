@@ -54,6 +54,23 @@ public class DatabaseWorkflowPipelineProvider : IWorkflowPipelineProvider
             .Select(_stageFactory.CreateStage)
             .ToList();
 
-        return new WorkflowPipeline(stages);
+        return new WorkflowPipeline(stages, workflow.ExecutionMode);
+    }
+
+    public async Task<int> ResolveWorkflowIdByCodeAsync(string workflowCode, int? workspaceId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(workflowCode))
+        {
+            throw new WorkflowValidationException("Workflow code cannot be empty.");
+        }
+
+        var workflow = await _workflowRepo.FindByCodeAsync(workflowCode, workspaceId, cancellationToken).ConfigureAwait(false);
+        if (workflow == null)
+        {
+            throw new WorkflowNotFoundException(
+                $"Unknown workflow code '{workflowCode.Trim()}' for workspace {workspaceId?.ToString() ?? "global"}.");
+        }
+
+        return workflow.Id;
     }
 }

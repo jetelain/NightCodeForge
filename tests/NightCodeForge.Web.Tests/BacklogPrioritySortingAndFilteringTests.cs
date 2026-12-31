@@ -53,6 +53,7 @@ public class BacklogPrioritySortingAndFilteringTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(new TaskMutationService(
             _taskRepository,
             new InMemoryWorkspaceRepository(),
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             _depStore,
             _markdownSync,
             _orchestrator,

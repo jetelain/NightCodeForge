@@ -41,5 +41,6 @@ public interface ITaskLifecycleMutationCoordinator
         TaskRestartGitMode gitMode = TaskRestartGitMode.PreserveWork,
         CancellationToken cancellationToken = default);
     Task<bool> TryScheduleOpenTaskIfReadyAsync(int taskId, CancellationToken cancellationToken = default);
+    Task<int> ResolveWorkflowIdByCodeAsync(string workflowCode, int? workspaceId, CancellationToken cancellationToken = default);
 }
 

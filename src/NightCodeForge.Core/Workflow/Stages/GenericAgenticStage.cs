@@ -17,6 +17,8 @@ public class GenericAgenticStage : IWorkflowStage
     public string? PromptTemplate { get; set; }
     public string? AgentProfileId { get; }
     public string? LoopBackStageId { get; }
+    public bool IsConflictResolutionTarget { get; set; }
+    public bool RequiresNonEmptyDiff { get; set; }
     public int MaxRetries { get; }
     public int? TimeoutMinutes { get; }
 

@@ -1711,6 +1711,7 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
         var mutationService = new TaskMutationService(
             harness.TaskRepo,
             harness.WorkspaceRepo,
+            new NightCodeForge.Core.Repositories.InMemoryWorkflowRepository(),
             depStore,
             markdownSync,
             orchestrator,

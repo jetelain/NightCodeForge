@@ -9,6 +9,7 @@
 @using NightCodeForge.Web.Services
 @inject ITaskRepository TaskRepository
 @inject IWorkspaceRepository WorkspaceRepository
+@inject IWorkflowRepository WorkflowRepository
 @inject WorkspaceStateService WorkspaceState
 @inject IDevQueueService DevQueueService
 @inject ITaskMutationService TaskMutationService
@@ -38,6 +39,14 @@
                             </span>
                             <span class="forge-badge @MergeModeHelper.GetBadgeClass(Task.MergeMode)">
                                 @MergeModeHelper.GetBadgeLabel(Task.MergeMode)
+                            </span>
+                            @{
+                                var drawerWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, _availableWorkflows);
+                            }
+                            <span class="forge-badge @TaskWorkflowPresentationHelper.GetBadgeCssClass(drawerWorkflow)"
+                                  data-testid="drawer-workflow-badge"
+                                  title="@TaskWorkflowPresentationHelper.GetBadgeTitle(drawerWorkflow)">
+                                @TaskWorkflowPresentationHelper.GetBadgeLabel(drawerWorkflow, Task)
                             </span>
                             @if (TaskCostPresentationHelper.ComputeTaskCost(Task) is { HasCostData: true } drawerCostSummary)
                             {
@@ -211,6 +220,34 @@
                                 @MergeModeHelper.GetLabel(Task.MergeMode)
                             </small>
                         </div>
+                    </div>
+
+                    <!-- Editable Workflow -->
+                    <div class="tdd-difficulty-section">
+                        <label for="drawer-workflow-select" class="meta-label tdd-field-label">
+                            Execution Workflow
+                        </label>
+                        @if (TaskWorkflowPresentationHelper.CanEditWorkflow(Task))
+                        {
+                            <select id="drawer-workflow-select"
+                                    class="forge-select"
+                                    value="@(TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, _availableWorkflows)?.Id.ToString() ?? string.Empty)"
+                                    @onchange="HandleWorkflowChangedAsync"
+                                    disabled="@(_isUpdatingWorkflow || _availableWorkflows.Count == 0)">
+                                @foreach (var wf in _availableWorkflows)
+                                {
+                                    <option value="@wf.Id">@TaskWorkflowPresentationHelper.GetOptionLabel(wf)</option>
+                                }
+                            </select>
+                        }
+                        else
+                        {
+                            var lockedDrawerWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, _availableWorkflows);
+                            <span class="forge-badge @TaskWorkflowPresentationHelper.GetBadgeCssClass(lockedDrawerWorkflow)"
+                                  title="@TaskWorkflowPresentationHelper.GetBadgeTitle(lockedDrawerWorkflow)">
+                                @TaskWorkflowPresentationHelper.GetBadgeLabel(lockedDrawerWorkflow, Task)
+                            </span>
+                        }
                     </div>
 
                     <!-- Editable Difficulty -->
@@ -565,6 +602,8 @@
     private bool _isUpdatingPriority;
     private bool _isUpdatingDifficulty;
     private bool _isUpdatingMergeMode;
+    private bool _isUpdatingWorkflow;
+    private IReadOnlyList<WorkflowDefinition> _availableWorkflows = Array.Empty<WorkflowDefinition>();
     private bool _isPrDeliveryAvailable;
     private bool _isPrActionBusy;
     private string _activeDrawerTab = "details";
@@ -582,6 +621,7 @@
                 SecurityOptions.Value,
                 GitHubPrDeliveryService,
                 workspace);
+            _availableWorkflows = await WorkflowRepository.GetWorkflowsAsync(Task.WorkspaceId > 0 ? Task.WorkspaceId : null);
             _taskAttachments = await AttachmentUiService.LoadTaskAttachmentsAsync(Task);
         }
         else
@@ -746,6 +786,31 @@
         finally
         {
             _isPrActionBusy = false;
+        }
+    }
+
+    private async Task HandleWorkflowChangedAsync(ChangeEventArgs e)
+    {
+        if (Task == null || _isUpdatingWorkflow) return;
+        var parsedId = TaskWorkflowPresentationHelper.ParseSelectedWorkflowId(e.Value?.ToString());
+        if (!parsedId.HasValue || Task.WorkflowId == parsedId.Value) return;
+
+        _isUpdatingWorkflow = true;
+        try
+        {
+            await TaskMutationService.UpdateWorkflowAsync(Task, parsedId.Value, PrerequisiteIds);
+            var updatedWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, _availableWorkflows);
+            ToastService.Show("Workflow Updated", $"Task #{Task.Id} workflow set to {TaskWorkflowPresentationHelper.GetBadgeLabel(updatedWorkflow)}.", ToastLevel.Success);
+            await OnTaskUpdated.InvokeAsync(Task);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to update workflow for Task #{TaskId}", Task.Id);
+            ToastService.Show("Workflow Update Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isUpdatingWorkflow = false;
         }
     }
 

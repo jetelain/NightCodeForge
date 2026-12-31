@@ -69,6 +69,7 @@ public class Step1238TriageBacklogMutationAndHarnessTests : IDisposable
             mergeValidator,
             attachmentRepo ?? new InMemoryTaskAttachmentRepository(taskRepo),
             new Mock<ITaskLifecycleMutationCoordinator>().Object,
+            new InMemoryWorkflowRepository(),
             NullLogger<BacklogMutationToolService>.Instance);
     }
 
