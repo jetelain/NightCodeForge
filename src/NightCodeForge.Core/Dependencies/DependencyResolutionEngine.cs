@@ -109,34 +109,64 @@ public class DependencyResolutionEngine : IDependencyResolutionEngine
 
     public async Task<bool> IsReadyForExecutionAsync(int taskId, CancellationToken cancellationToken = default)
     {
+        var evaluation = await EvaluateReadinessAsync(taskId, cancellationToken);
+        return evaluation.IsReady;
+    }
+
+    public async Task<TaskReadinessEvaluation> EvaluateReadinessAsync(int taskId, CancellationToken cancellationToken = default)
+    {
         var status = await _store.GetTaskStatusAsync(taskId, cancellationToken);
-        if (status != TaskOverallStatus.Open && status != TaskOverallStatus.Reviewed && status != TaskOverallStatus.Implemented)
-        {
-            return false;
-        }
-
+        var isExecutableStatus = status is TaskOverallStatus.Open or TaskOverallStatus.Reviewed or TaskOverallStatus.Implemented;
         var isWaiting = await _store.IsTaskWaitingForHumanAsync(taskId, cancellationToken);
-        if (isWaiting)
-        {
-            return false;
-        }
 
+        var unclosedPrerequisites = new List<int>();
         var prerequisites = await _store.GetPrerequisiteTaskIdsAsync(taskId, cancellationToken);
-        if (prerequisites.Count == 0)
-        {
-            return true;
-        }
-
-        foreach (var prereqId in prerequisites)
+        foreach (var prereqId in prerequisites.OrderBy(id => id))
         {
             var prereqStatus = await _store.GetTaskStatusAsync(prereqId, cancellationToken);
             if (prereqStatus != TaskOverallStatus.Closed)
             {
-                return false;
+                unclosedPrerequisites.Add(prereqId);
             }
         }
 
-        return true;
+        var blockingChildTaskIds = new List<int>();
+        var hasNoActiveChildren = false;
+        var kind = await _store.GetTaskKindAsync(taskId, cancellationToken);
+        if (kind == TaskKind.Epic)
+        {
+            var childStatuses = await _store.GetChildTaskStatusesAsync(taskId, cancellationToken);
+            var activeChildren = childStatuses
+                .Where(c => c.Status is not (TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled))
+                .ToList();
+
+            if (activeChildren.Count == 0)
+            {
+                hasNoActiveChildren = true;
+            }
+            else
+            {
+                blockingChildTaskIds.AddRange(
+                    activeChildren
+                        .Where(c => c.Status != TaskOverallStatus.Closed)
+                        .Select(c => c.TaskId)
+                        .OrderBy(id => id));
+            }
+        }
+
+        var isReady = isExecutableStatus
+            && !isWaiting
+            && unclosedPrerequisites.Count == 0
+            && !hasNoActiveChildren
+            && blockingChildTaskIds.Count == 0;
+
+        return new TaskReadinessEvaluation(
+            IsReady: isReady,
+            Status: status,
+            IsWaitingForHuman: isWaiting,
+            UnclosedPrerequisiteIds: unclosedPrerequisites,
+            BlockingChildTaskIds: blockingChildTaskIds,
+            HasNoActiveChildren: hasNoActiveChildren);
     }
 
     public async Task<IReadOnlyList<int>> ResolveCascadeUnblockedTasksAsync(int completedTaskId)

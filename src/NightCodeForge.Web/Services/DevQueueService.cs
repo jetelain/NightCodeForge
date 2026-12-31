@@ -259,6 +259,12 @@ public class DevQueueService : IDevQueueService
                         cancellationToken: cancellationToken);
                     _logger.LogInformation("Marked Task #{TaskId} status as Cancelled after job cancellation", taskId.Value);
 
+                    if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+                    {
+                        var cascadeCoordinator = scope.ServiceProvider.GetRequiredService<ITaskMergeAndCascadeCoordinator>();
+                        await cascadeCoordinator.TryReevaluateParentEpicAsync(task.ParentTaskId.Value, cancellationToken);
+                    }
+
                     var telemetryService = scope.ServiceProvider.GetRequiredService<IOperationsTelemetryService>();
                     await TaskBadgeCounter.SynchronizeBadgeCountsAsync(taskRepo, telemetryService, cancellationToken);
 

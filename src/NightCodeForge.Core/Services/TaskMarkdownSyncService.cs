@@ -141,6 +141,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             Title = task.Title,
             Workspace = task.Workspace?.Name,
             Status = task.Status.ToString(),
+            Kind = task.Kind == TaskKind.Epic ? TaskHierarchyValidator.EpicKindToken : null,
+            Parent = task.ParentTaskId,
             Origin = FormatOrigin(task.Origin),
             CurrentStage = task.CurrentStageId,
             Priority = task.Priority,
@@ -226,6 +228,15 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         if (!string.IsNullOrWhiteSpace(frontmatter.Workflow))
         {
             lines.Add($"workflow:{frontmatter.Workflow.Trim()}");
+        }
+        if (!string.IsNullOrWhiteSpace(frontmatter.Kind) &&
+            !string.Equals(frontmatter.Kind.Trim(), TaskHierarchyValidator.TaskKindToken, StringComparison.OrdinalIgnoreCase))
+        {
+            lines.Add($"kind:{frontmatter.Kind.Trim().ToLowerInvariant()}");
+        }
+        if (frontmatter.Parent != null && !string.IsNullOrWhiteSpace(frontmatter.Parent.ToString()))
+        {
+            lines.Add($"parent:{frontmatter.Parent.ToString()!.Trim()}");
         }
         if (!string.IsNullOrWhiteSpace(frontmatter.ExternalSource))
         {
@@ -1425,7 +1436,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 }
             }
 
-            (int? ExistingTaskId, int? NewTaskIndex) ResolveBatchReference(object rawRef, string taskTitle, string filePath)
+            (int? ExistingTaskId, int? NewTaskIndex) ResolveBatchReference(object rawRef, string taskTitle, string filePath, string relationLabel = "depends on")
             {
                 if (rawRef == null) return (null, null);
 
@@ -1434,7 +1445,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     if (dbTasks.ContainsKey(intId)) return (intId, null);
                     if (existingTaskLookup.TryGetValue(intId.ToString(), out var mappedId)) return (mappedId, null);
                     throw new TaskMarkdownSyncException(
-                        $"Task '{taskTitle}' in '{filePath}' depends on #{intId}, which does not exist in workspace #{workspace.Id}.",
+                        $"Task '{taskTitle}' in '{filePath}' {relationLabel} #{intId}, which does not exist in workspace #{workspace.Id}.",
                         filePath,
                         intId);
                 }
@@ -1442,12 +1453,12 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 var str = rawRef.ToString()?.Trim() ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(str)) return (null, null);
 
-                if (int.TryParse(str, out var parsedId))
+                if (TaskHierarchyValidator.TryParseNumericTaskId(str, out var parsedId))
                 {
                     if (dbTasks.ContainsKey(parsedId)) return (parsedId, null);
-                    if (existingTaskLookup.TryGetValue(str, out var mappedId)) return (mappedId, null);
+                    if (existingTaskLookup.TryGetValue(parsedId.ToString(CultureInfo.InvariantCulture), out var mappedId)) return (mappedId, null);
                     throw new TaskMarkdownSyncException(
-                        $"Task '{taskTitle}' in '{filePath}' depends on #{parsedId}, which does not exist in workspace #{workspace.Id}.",
+                        $"Task '{taskTitle}' in '{filePath}' {relationLabel} #{parsedId}, which does not exist in workspace #{workspace.Id}.",
                         filePath,
                         parsedId);
                 }
@@ -1465,7 +1476,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 }
 
                 throw new TaskMarkdownSyncException(
-                    $"Task '{taskTitle}' in '{filePath}' depends on '{str}', which could not be resolved to any existing or pending task in workspace #{workspace.Id}.",
+                    $"Task '{taskTitle}' in '{filePath}' {relationLabel} '{str}', which could not be resolved to any existing or pending task in workspace #{workspace.Id}.",
                     filePath);
             }
 
@@ -1591,52 +1602,366 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 }
             }
 
-            // 3. Topological ordering for new tasks
-            var orderedNewTaskIndices = new List<int>();
-            var newVisited = new HashSet<int>();
-
-            void VisitNewTask(int idx)
+            // Parse kinds and resolve parent references for new & modified existing tasks before persistence
+            var newTaskKinds = new Dictionary<int, TaskKind>(newTasks.Count);
+            var resolvedNewParents = new Dictionary<int, (int? ExistingParentId, int? NewParentIndex)>(newTasks.Count);
+            foreach (var nt in newTasks)
             {
-                if (newVisited.Contains(idx)) return;
-                newVisited.Add(idx);
+                var parsedKind = ParseKindForSync(nt.Item.Frontmatter.Kind, nt.Item.FilePath, taskId: null) ?? TaskKind.Task;
+                newTaskKinds[nt.Index] = parsedKind;
 
-                var prereqIndices = resolvedNewDeps[idx].NewDepIndices;
-                foreach (var pIdx in prereqIndices)
+                if (nt.Item.Frontmatter.Parent != null && !string.IsNullOrWhiteSpace(nt.Item.Frontmatter.Parent.ToString()))
                 {
-                    VisitNewTask(pIdx);
+                    var (parentExistingId, parentNewIdx) = ResolveBatchReference(
+                        nt.Item.Frontmatter.Parent,
+                        nt.Item.Frontmatter.Title,
+                        nt.Item.FilePath,
+                        relationLabel: "references parent");
+                    if (parentNewIdx == nt.Index)
+                    {
+                        throw new TaskMarkdownSyncException(
+                            $"New task '{nt.Item.Frontmatter.Title}' in '{nt.Item.FilePath}' cannot reference itself as its parent.",
+                            nt.Item.FilePath);
+                    }
+                    if (parsedKind == TaskKind.Epic)
+                    {
+                        throw new TaskMarkdownSyncException(
+                            $"Epic '{nt.Item.Frontmatter.Title}' in '{nt.Item.FilePath}' cannot have a parent task. Only 1-level Epic hierarchies are supported.",
+                            nt.Item.FilePath);
+                    }
+                    resolvedNewParents[nt.Index] = (parentExistingId, parentNewIdx);
                 }
-                orderedNewTaskIndices.Add(idx);
+                else
+                {
+                    resolvedNewParents[nt.Index] = (null, null);
+                }
             }
 
-            for (int i = 0; i < newTasks.Count; i++)
+            // Pre-project Kind, ParentTaskId, and WorkflowId across BOTH existingFiles and newTasks BEFORE any DB writes or disk rewrites!
+            var preProjectedKinds = dbTasks.ToDictionary(kv => kv.Key, kv => kv.Value.Kind);
+            var preProjectedExistingParents = dbTasks.ToDictionary(kv => kv.Key, kv => kv.Value.ParentTaskId);
+            var preProjectedExistingNewParentIdx = new Dictionary<int, int>();
+            var preValidatedExistingWorkflowIds = new Dictionary<int, int?>();
+
+            foreach (var item in existingFiles)
             {
-                VisitNewTask(i);
+                var taskId = item.Frontmatter.Id!.Value;
+                if (untouchedOrStaleTaskIds.Contains(taskId))
+                {
+                    continue;
+                }
+
+                var task = dbTasks[taskId];
+                var projKind = task.Kind;
+                var projWorkflowId = task.WorkflowId;
+                bool hasBaselineForProj = baselineSnapshot != null && baselineSnapshot.TryGetValue(taskId, out var bProj) && bProj != null;
+                TaskBaselineEntry? baselineForProj = hasBaselineForProj ? baselineSnapshot![taskId] : null;
+
+                if (baselineForProj != null)
+                {
+                    var diskKindProj = ParseKindForSync(item.Frontmatter.Kind, item.FilePath, taskId) ?? TaskKind.Task;
+                    var baselineKindProj = ParseKindForSync(baselineForProj.Frontmatter.Kind, item.FilePath, taskId) ?? TaskKind.Task;
+                    bool diskKindChangedProj = diskKindProj != baselineKindProj;
+                    if (diskKindChangedProj)
+                    {
+                        projKind = diskKindProj;
+                        preProjectedKinds[taskId] = diskKindProj;
+                    }
+
+                    bool diskWorkflowChangedProj = !string.Equals(
+                        item.Frontmatter.Workflow?.Trim(),
+                        baselineForProj.Frontmatter.Workflow?.Trim(),
+                        StringComparison.OrdinalIgnoreCase);
+                    if (diskWorkflowChangedProj)
+                    {
+                        projWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
+                            scope.ServiceProvider,
+                            workspace.Id,
+                            projKind,
+                            item.Frontmatter.Workflow,
+                            item.FilePath,
+                            taskId,
+                            requireEpicDefault: projKind == TaskKind.Epic && string.IsNullOrWhiteSpace(item.Frontmatter.Workflow),
+                            cancellationToken);
+                    }
+                    else if (diskKindChangedProj)
+                    {
+                        if (projKind == TaskKind.Epic && !projWorkflowId.HasValue)
+                        {
+                            projWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
+                                scope.ServiceProvider,
+                                workspace.Id,
+                                projKind,
+                                workflowCode: null,
+                                item.FilePath,
+                                taskId,
+                                requireEpicDefault: true,
+                                cancellationToken);
+                        }
+                        else if (projWorkflowId.HasValue)
+                        {
+                            await ValidateExistingWorkflowCompatibilityForSyncAsync(
+                                scope.ServiceProvider,
+                                projKind,
+                                projWorkflowId.Value,
+                                item.FilePath,
+                                taskId,
+                                cancellationToken);
+                        }
+                    }
+
+                    var diskParentStrProj = item.Frontmatter.Parent?.ToString()?.Trim();
+                    var baselineParentStrProj = baselineForProj.Frontmatter.Parent?.ToString()?.Trim();
+                    if (!string.Equals(diskParentStrProj, baselineParentStrProj, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (string.IsNullOrWhiteSpace(diskParentStrProj))
+                        {
+                            preProjectedExistingParents[taskId] = null;
+                        }
+                        else
+                        {
+                            var (pExId, pNewIdx) = ResolveBatchReference(
+                                item.Frontmatter.Parent!,
+                                item.Frontmatter.Title ?? string.Empty,
+                                item.FilePath,
+                                relationLabel: "references parent");
+                            preProjectedExistingParents[taskId] = pExId;
+                            if (pNewIdx.HasValue)
+                            {
+                                preProjectedExistingNewParentIdx[taskId] = pNewIdx.Value;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    bool isAuthoritativeDbVersionNewer = currentTaskId.HasValue && taskId == currentTaskId.Value &&
+                                                         item.Frontmatter.Version.HasValue && task.Version > item.Frontmatter.Version.Value;
+                    if (!isAuthoritativeDbVersionNewer)
+                    {
+                        var parsedDiskKindProj = ParseKindForSync(item.Frontmatter.Kind, item.FilePath, taskId);
+                        if (parsedDiskKindProj.HasValue)
+                        {
+                            projKind = parsedDiskKindProj.Value;
+                            preProjectedKinds[taskId] = parsedDiskKindProj.Value;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(item.Frontmatter.Workflow))
+                        {
+                            projWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
+                                scope.ServiceProvider,
+                                workspace.Id,
+                                projKind,
+                                item.Frontmatter.Workflow,
+                                item.FilePath,
+                                taskId,
+                                requireEpicDefault: false,
+                                cancellationToken);
+                        }
+                        else if (projKind != task.Kind && projWorkflowId.HasValue)
+                        {
+                            await ValidateExistingWorkflowCompatibilityForSyncAsync(
+                                scope.ServiceProvider,
+                                projKind,
+                                projWorkflowId.Value,
+                                item.FilePath,
+                                taskId,
+                                cancellationToken);
+                        }
+                        else if (projKind == TaskKind.Epic && !projWorkflowId.HasValue)
+                        {
+                            projWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
+                                scope.ServiceProvider,
+                                workspace.Id,
+                                projKind,
+                                workflowCode: null,
+                                item.FilePath,
+                                taskId,
+                                requireEpicDefault: true,
+                                cancellationToken);
+                        }
+
+                        if (item.Frontmatter.Parent != null)
+                        {
+                            if (string.IsNullOrWhiteSpace(item.Frontmatter.Parent.ToString()))
+                            {
+                                preProjectedExistingParents[taskId] = null;
+                            }
+                            else
+                            {
+                                var (pExId, pNewIdx) = ResolveBatchReference(
+                                    item.Frontmatter.Parent,
+                                    item.Frontmatter.Title ?? string.Empty,
+                                    item.FilePath,
+                                    relationLabel: "references parent");
+                                preProjectedExistingParents[taskId] = pExId;
+                                if (pNewIdx.HasValue)
+                                {
+                                    preProjectedExistingNewParentIdx[taskId] = pNewIdx.Value;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                preValidatedExistingWorkflowIds[taskId] = projWorkflowId;
             }
+
+            // Validate ALL new tasks' parent references against the combined projected state (existing promotions/demotions + new Epics).
+            foreach (var nt in newTasks)
+            {
+                var (parentExistingId, parentNewIdx) = resolvedNewParents[nt.Index];
+                if (parentExistingId.HasValue)
+                {
+                    var projectedParentKind = preProjectedKinds.TryGetValue(parentExistingId.Value, out var pk)
+                        ? pk
+                        : dbTasks[parentExistingId.Value].Kind;
+                    if (projectedParentKind != TaskKind.Epic)
+                    {
+                        throw new TaskMarkdownSyncException(
+                            $"Task '{nt.Item.Frontmatter.Title}' in '{nt.Item.FilePath}' references parent #{parentExistingId.Value}, which has projected kind '{projectedParentKind}'. Only tasks with kind 'Epic' may be parents.",
+                            nt.Item.FilePath,
+                            parentExistingId.Value);
+                    }
+                }
+                else if (parentNewIdx.HasValue && newTaskKinds[parentNewIdx.Value] != TaskKind.Epic)
+                {
+                    throw new TaskMarkdownSyncException(
+                        $"Task '{nt.Item.Frontmatter.Title}' in '{nt.Item.FilePath}' references parent '{newTasks[parentNewIdx.Value].Item.Frontmatter.Title}', which has kind '{newTaskKinds[parentNewIdx.Value]}'. Only tasks with kind 'Epic' may be parents.",
+                        nt.Item.FilePath);
+                }
+            }
+
+            // Validate ALL active existing files' kind transitions & parent references against combined projected state BEFORE Pass 1 writes.
+            foreach (var item in existingFiles)
+            {
+                var taskId = item.Frontmatter.Id!.Value;
+                if (untouchedOrStaleTaskIds.Contains(taskId))
+                {
+                    continue;
+                }
+
+                var task = dbTasks[taskId];
+                var projectedKind = preProjectedKinds[taskId];
+                var projectedParentId = preProjectedExistingParents[taskId];
+                bool hasNewParent = preProjectedExistingNewParentIdx.TryGetValue(taskId, out var newParentIdxForExisting);
+
+                if (projectedKind != task.Kind)
+                {
+                    var combinedChildCount = preProjectedExistingParents.Values.Count(pid => pid == taskId)
+                                             + resolvedNewParents.Values.Count(p => p.ExistingParentId == taskId);
+                    try
+                    {
+                        TaskHierarchyValidator.ValidateKindTransition(
+                            taskId,
+                            task.Kind,
+                            projectedKind,
+                            hasNewParent ? -1 : projectedParentId,
+                            combinedChildCount);
+                    }
+                    catch (TaskHierarchyValidationException ex)
+                    {
+                        throw new TaskMarkdownSyncException(ex.Message, ex, item.FilePath, taskId);
+                    }
+                }
+
+                if (hasNewParent)
+                {
+                    if (projectedKind == TaskKind.Epic)
+                    {
+                        throw new TaskMarkdownSyncException(
+                            $"Epic #{taskId} in '{item.FilePath}' cannot have a parent task. Only 1-level Epic hierarchies are supported.",
+                            item.FilePath,
+                            taskId);
+                    }
+                    if (newTaskKinds[newParentIdxForExisting] != TaskKind.Epic)
+                    {
+                        throw new TaskMarkdownSyncException(
+                            $"Task #{taskId} in '{item.FilePath}' references parent '{newTasks[newParentIdxForExisting].Item.Frontmatter.Title}', which has kind '{newTaskKinds[newParentIdxForExisting]}'. Only tasks with kind 'Epic' may be parents.",
+                            item.FilePath,
+                            taskId);
+                    }
+                }
+                else if (projectedParentId != task.ParentTaskId || projectedKind != task.Kind)
+                {
+                    ForgeTask? projectedParent = null;
+                    if (projectedParentId.HasValue && dbTasks.TryGetValue(projectedParentId.Value, out var rawP))
+                    {
+                        projectedParent = new ForgeTask
+                        {
+                            Id = rawP.Id,
+                            WorkspaceId = rawP.WorkspaceId,
+                            Kind = preProjectedKinds[rawP.Id]
+                        };
+                    }
+                    ValidateParentForSync(taskId, workspace.Id, projectedKind, projectedParentId, projectedParent, item.FilePath);
+                }
+            }
+
+            // 3. 2-pass creation for new tasks:
+            // Pass 1 persists Epics before children (with ParentTaskId resolved) and defers depends_on edges
+            // so even an Epic depending on a child created in the same batch cannot deadlock.
+            var orderedNewTaskIndices = newTasks
+                .OrderBy(nt => newTaskKinds[nt.Index] == TaskKind.Epic ? 0 : 1)
+                .ThenBy(nt => nt.Index)
+                .Select(nt => nt.Index)
+                .ToList();
 
             var refreshedTasks = new List<ForgeTask>();
             var newTaskIdMap = new Dictionary<int, int>();
+            var createdNewTasks = new List<(int NewIndex, ForgeTask Task, List<int> FinalDepIds, IReadOnlyList<int> AttachmentIds, string? WorkflowCode)>();
 
-            // 4. Create new tasks in topological order
+            // Pre-parse difficulty & pre-resolve/validate workflow IDs for ALL new tasks BEFORE creating Pass 1 rows (zero partial writes).
+            var newTaskDifficulties = new Dictionary<int, TaskDifficulty>(newTasks.Count);
+            var newTaskWorkflowIds = new Dictionary<int, int?>(newTasks.Count);
+            var newTaskMergeModes = new Dictionary<int, Domain.MergeMode>(newTasks.Count);
             foreach (var newIdx in orderedNewTaskIndices)
             {
                 var nt = newTasks[newIdx];
-                var (existingDepIds, newDepIndices) = resolvedNewDeps[newIdx];
-                var finalDepIds = new List<int>(existingDepIds);
-                foreach (var prereqNewIdx in newDepIndices)
-                {
-                    finalDepIds.Add(newTaskIdMap[prereqNewIdx]);
-                }
-                finalDepIds = finalDepIds.Distinct().ToList();
-
-                var mergeMode = ParseMergeMode(nt.Item.Frontmatter.MergeMode) ?? Domain.MergeMode.ManualReviewRequired;
-                var difficulty = ParseDifficulty(nt.Item.Frontmatter.Difficulty, nt.Item.FilePath) ?? TaskDifficulty.Standard;
-                var resolvedWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
+                var kind = newTaskKinds[newIdx];
+                newTaskMergeModes[newIdx] = ParseMergeMode(nt.Item.Frontmatter.MergeMode) ?? Domain.MergeMode.ManualReviewRequired;
+                newTaskDifficulties[newIdx] = ParseDifficulty(nt.Item.Frontmatter.Difficulty, nt.Item.FilePath) ?? TaskDifficulty.Standard;
+                newTaskWorkflowIds[newIdx] = await ResolveAndValidateWorkflowIdForSyncAsync(
                     scope.ServiceProvider,
                     workspace.Id,
+                    kind,
                     nt.Item.Frontmatter.Workflow,
                     nt.Item.FilePath,
                     taskId: null,
+                    requireEpicDefault: kind == TaskKind.Epic,
                     cancellationToken);
+            }
+
+            // Pass 1: Create new tasks (Epics first) with resolved ParentTaskId and pre-validated workflow mode
+            foreach (var newIdx in orderedNewTaskIndices)
+            {
+                var nt = newTasks[newIdx];
+                var kind = newTaskKinds[newIdx];
+                var (parentExistingId, parentNewIdx) = resolvedNewParents[newIdx];
+                int? resolvedParentId = parentExistingId ?? (parentNewIdx.HasValue ? newTaskIdMap[parentNewIdx.Value] : null);
+                ForgeTask? parentTask = null;
+                if (resolvedParentId.HasValue)
+                {
+                    if (dbTasks.TryGetValue(resolvedParentId.Value, out var existingP))
+                    {
+                        parentTask = new ForgeTask
+                        {
+                            Id = existingP.Id,
+                            WorkspaceId = existingP.WorkspaceId,
+                            Kind = preProjectedKinds.TryGetValue(existingP.Id, out var ppk) ? ppk : existingP.Kind
+                        };
+                    }
+                    else
+                    {
+                        parentTask = createdNewTasks.FirstOrDefault(c => c.Task.Id == resolvedParentId.Value).Task;
+                    }
+                }
+
+                ValidateParentForSync(taskId: null, workspace.Id, kind, resolvedParentId, parentTask, nt.Item.FilePath);
+
+                var mergeMode = newTaskMergeModes[newIdx];
+                var difficulty = newTaskDifficulties[newIdx];
+                var resolvedWorkflowId = newTaskWorkflowIds[newIdx];
                 var newTaskDescription = !string.IsNullOrWhiteSpace(nt.Item.Description) ? nt.Item.Description : nt.Item.Body;
 
                 var resolvedAttachmentIds = await ResolveMarkdownAttachmentsTolerantlyAsync(
@@ -1654,6 +1979,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     Priority = nt.Item.Frontmatter.Priority > 0 ? nt.Item.Frontmatter.Priority : TaskSyncConstants.DefaultPriority,
                     MergeMode = mergeMode,
                     Difficulty = difficulty,
+                    Kind = kind,
+                    ParentTaskId = resolvedParentId,
                     WorkflowId = resolvedWorkflowId,
                     IsWaitingForHuman = nt.Item.Frontmatter.WaitingForHuman,
                     BaseBranch = !string.IsNullOrWhiteSpace(nt.Item.Frontmatter.BaseBranch) ? nt.Item.Frontmatter.BaseBranch : (workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch),
@@ -1672,14 +1999,13 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
                 var created = await taskRepo.CreateWithBaselineAsync(
                     newTask,
-                    finalDepIds,
+                    dependsOn: null,
                     changeActor,
                     changeReason ?? TaskSyncConstants.TaskCreatedFromDisk,
                     cancellationToken);
 
                 await depStore.UpdateTaskStatusAsync(created.Id, created.Status, cancellationToken);
                 await depStore.SetWaitingForHumanAsync(created.Id, created.IsWaitingForHuman, cancellationToken);
-                await depStore.SetTaskDependenciesAsync(workspace.Id, created.Id, finalDepIds, cancellationToken);
 
                 if (resolvedAttachmentIds.Count > 0)
                 {
@@ -1694,10 +2020,49 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 }
 
                 newTaskIdMap[newIdx] = created.Id;
+                dbTasks[created.Id] = created;
+
+                var createdWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, created, cancellationToken);
+                createdNewTasks.Add((newIdx, created, new List<int>(), resolvedAttachmentIds, createdWorkflowCode));
+            }
+
+            // Pass 2: Persist depends_on edges for all newly created tasks, then normalize markdown on disk
+            for (int cIdx = 0; cIdx < createdNewTasks.Count; cIdx++)
+            {
+                var entry = createdNewTasks[cIdx];
+                var nt = newTasks[entry.NewIndex];
+                var created = entry.Task;
+
+                var (existingDepIds, newDepIndices) = resolvedNewDeps[entry.NewIndex];
+                var finalDepIds = new List<int>(existingDepIds);
+                foreach (var prereqNewIdx in newDepIndices)
+                {
+                    finalDepIds.Add(newTaskIdMap[prereqNewIdx]);
+                }
+                finalDepIds = finalDepIds.Distinct().ToList();
+
+                if (finalDepIds.Count > 0)
+                {
+                    await taskRepo.UpdateWithHistoryAsync(
+                        created,
+                        finalDepIds,
+                        changeActor,
+                        changeReason ?? TaskSyncConstants.TaskCreatedFromDisk,
+                        cancellationToken);
+
+                    created.Dependencies = finalDepIds.Select(depId => new TaskDependency
+                    {
+                        TaskId = created.Id,
+                        DependsOnTaskId = depId
+                    }).ToList();
+                    await depStore.SetTaskDependenciesAsync(workspace.Id, created.Id, finalDepIds, cancellationToken);
+                }
 
                 nt.Item.Frontmatter.Id = created.Id;
                 nt.Item.Frontmatter.CreatedAt = created.CreatedAt;
                 nt.Item.Frontmatter.Status = created.Status.ToString();
+                nt.Item.Frontmatter.Kind = created.Kind == TaskKind.Epic ? TaskHierarchyValidator.EpicKindToken : null;
+                nt.Item.Frontmatter.Parent = created.ParentTaskId;
                 nt.Item.Frontmatter.Origin = FormatOrigin(created.Origin);
                 nt.Item.Frontmatter.MergeMode = FormatMergeMode(created.MergeMode);
                 nt.Item.Frontmatter.Difficulty = FormatDifficulty(created.Difficulty);
@@ -1708,11 +2073,10 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 nt.Item.Frontmatter.PullRequestNumber = created.PullRequestNumber;
                 nt.Item.Frontmatter.PullRequestUrl = created.PullRequestUrl;
                 nt.Item.Frontmatter.DependsOn = new TaskDependencyReferenceList(finalDepIds);
-                nt.Item.Frontmatter.AttachmentIds = resolvedAttachmentIds.Count > 0 ? resolvedAttachmentIds.ToList() : null;
+                nt.Item.Frontmatter.AttachmentIds = entry.AttachmentIds.Count > 0 ? entry.AttachmentIds.ToList() : null;
+                nt.Item.Frontmatter.Workflow = entry.WorkflowCode;
 
-                var createdWorkflowCode = await ResolveNonDefaultWorkflowCodeAsync(scope.ServiceProvider, created, cancellationToken);
-                nt.Item.Frontmatter.Workflow = createdWorkflowCode;
-                var rewrittenMarkdown = GenerateMarkdownWithFrontmatter(created, finalDepIds, nt.Item.Frontmatter.AgentProfile, resolvedAttachmentIds, createdWorkflowCode).Markdown;
+                var rewrittenMarkdown = GenerateMarkdownWithFrontmatter(created, finalDepIds, nt.Item.Frontmatter.AgentProfile, entry.AttachmentIds, entry.WorkflowCode).Markdown;
                 var rewrittenHash = ComputeContentHash(rewrittenMarkdown);
                 _suppressedHashes[rewrittenHash] = 1;
 
@@ -1776,9 +2140,17 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 refreshedTasks.Add(created);
             }
 
-            // 5. Update existing tasks
-            foreach (var item in existingFiles)
+            // 5. Stage updates for existing tasks so hierarchy invariants are validated against projected final state (order-independent!)
+            var stagedExistingUpdates = new List<(
+                int OriginalIndex,
+                (string FilePath, string TaskContentHash, string Content, string Hash, TaskFrontmatter Frontmatter, string Body, string Description) Item,
+                ForgeTask Task,
+                ResolvedFrontmatterFields ResolvedFields,
+                List<int>? FinalDepIds)>();
+
+            for (var exIdx = 0; exIdx < existingFiles.Count; exIdx++)
             {
+                var item = existingFiles[exIdx];
                 var taskId = item.Frontmatter.Id!.Value;
                 var task = dbTasks[taskId];
 
@@ -1857,6 +2229,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 int newPriority;
                 Domain.MergeMode newMergeMode;
                 TaskDifficulty newDifficulty;
+                TaskKind newKind = task.Kind;
+                int? newParentTaskId = task.ParentTaskId;
                 int? newWorkflowId = task.WorkflowId;
                 string newBaseBranch;
                 List<int>? finalDepIds = null;
@@ -1871,7 +2245,24 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     finalDepIds = finalDepIds.Distinct().ToList();
                 }
 
-                if (baselineSnapshot != null && baselineSnapshot.TryGetValue(taskId, out var baseline) && baseline != null)
+                int? ResolveExistingDiskParentId()
+                {
+                    if (item.Frontmatter.Parent == null || string.IsNullOrWhiteSpace(item.Frontmatter.Parent.ToString()))
+                    {
+                        return null;
+                    }
+                    var (pExistingId, pNewIdx) = ResolveBatchReference(
+                        item.Frontmatter.Parent,
+                        item.Frontmatter.Title ?? string.Empty,
+                        item.FilePath,
+                        relationLabel: "references parent");
+                    return pExistingId ?? (pNewIdx.HasValue ? newTaskIdMap[pNewIdx.Value] : null);
+                }
+
+                bool hasBaseline = baselineSnapshot != null && baselineSnapshot.TryGetValue(taskId, out var baselineEntryForMerge) && baselineEntryForMerge != null;
+                TaskBaselineEntry? baseline = hasBaseline ? baselineSnapshot![taskId] : null;
+
+                if (baseline != null)
                 {
                     // 3-way merge between Baseline, DB (authoritative maintainer fields), and Disk (agent modifications):
                     // 1. Title: disk modification takes effect only if disk altered it relative to baseline
@@ -1902,21 +2293,22 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     bool diskDifficultyChanged = diskDifficulty.HasValue && diskDifficulty.Value != baselineDifficulty;
                     newDifficulty = diskDifficultyChanged ? diskDifficulty!.Value : task.Difficulty;
 
-                    // 5b. Workflow: disk modification takes effect only if disk altered it relative to baseline
-                    bool diskWorkflowChanged = !string.Equals(
-                        item.Frontmatter.Workflow?.Trim(),
-                        baseline.Frontmatter.Workflow?.Trim(),
-                        StringComparison.OrdinalIgnoreCase);
-                    if (diskWorkflowChanged)
+                    // 5a. Kind & Parent: disk modification takes effect only if disk altered it relative to baseline
+                    var diskKind = ParseKindForSync(item.Frontmatter.Kind, item.FilePath, taskId) ?? TaskKind.Task;
+                    var baselineKind = ParseKindForSync(baseline.Frontmatter.Kind, item.FilePath, taskId) ?? TaskKind.Task;
+                    bool diskKindChanged = diskKind != baselineKind;
+                    newKind = diskKindChanged ? diskKind : task.Kind;
+
+                    var diskParentStr = item.Frontmatter.Parent?.ToString()?.Trim();
+                    var baselineParentStr = baseline.Frontmatter.Parent?.ToString()?.Trim();
+                    bool diskParentChanged = !string.Equals(diskParentStr, baselineParentStr, StringComparison.OrdinalIgnoreCase);
+                    if (diskParentChanged)
                     {
-                        newWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
-                            scope.ServiceProvider,
-                            workspace.Id,
-                            item.Frontmatter.Workflow,
-                            item.FilePath,
-                            taskId,
-                            cancellationToken);
+                        newParentTaskId = ResolveExistingDiskParentId();
                     }
+
+                    // 5b. Workflow: already pre-resolved and validated against projected Kind prior to Pass 1 writes
+                    newWorkflowId = preValidatedExistingWorkflowIds[taskId];
 
                     // 6. BaseBranch: DB takes precedence if DB modified base branch; otherwise disk modification takes effect if disk altered it relative to baseline
                     var fallbackBaseBranch = task.BaseBranch ?? workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch;
@@ -1948,7 +2340,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         item.Frontmatter.Version.HasValue && task.Version > item.Frontmatter.Version.Value)
                     {
                         // Maintainer updated DB while agent refined task on disk:
-                        // Keep authoritative DB values for maintainer fields (MergeMode, Priority, Difficulty, BaseBranch),
+                        // Keep authoritative DB values for maintainer fields (MergeMode, Priority, Difficulty, BaseBranch, Kind, ParentTaskId),
                         // but take the agent's refined description and title from disk!
                         bool diskDescChanged = !string.IsNullOrWhiteSpace(item.Description) &&
                             !string.Equals(NormalizeLineEndings(item.Description)?.Trim(), NormalizeLineEndings(task.Description)?.Trim(), StringComparison.Ordinal);
@@ -1970,16 +2362,20 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         newPriority = item.Frontmatter.Priority > 0 ? item.Frontmatter.Priority : task.Priority;
                         newMergeMode = ParseMergeMode(item.Frontmatter.MergeMode) ?? task.MergeMode;
                         newDifficulty = ParseDifficulty(item.Frontmatter.Difficulty, item.FilePath, taskId) ?? task.Difficulty;
-                        if (!string.IsNullOrWhiteSpace(item.Frontmatter.Workflow))
+
+                        var parsedDiskKind = ParseKindForSync(item.Frontmatter.Kind, item.FilePath, taskId);
+                        if (parsedDiskKind.HasValue)
                         {
-                            newWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
-                                scope.ServiceProvider,
-                                workspace.Id,
-                                item.Frontmatter.Workflow,
-                                item.FilePath,
-                                taskId,
-                                cancellationToken);
+                            newKind = parsedDiskKind.Value;
                         }
+                        if (item.Frontmatter.Parent != null)
+                        {
+                            newParentTaskId = ResolveExistingDiskParentId();
+                        }
+
+                        // Already pre-resolved and validated against projected Kind prior to Pass 1 writes
+                        newWorkflowId = preValidatedExistingWorkflowIds[taskId];
+
                         newBaseBranch = !string.IsNullOrWhiteSpace(item.Frontmatter.BaseBranch) ? item.Frontmatter.BaseBranch.Trim() : task.BaseBranch;
                     }
                 }
@@ -1996,6 +2392,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     newPriority,
                     newMergeMode,
                     newDifficulty,
+                    newKind,
+                    newParentTaskId,
                     newWorkflowId,
                     newBaseBranch,
                     newOrigin,
@@ -2003,6 +2401,85 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     newExternalRefId,
                     newPrNumber,
                     newPrUrl);
+
+                stagedExistingUpdates.Add((exIdx, item, task, resolvedFields, finalDepIds));
+            }
+
+            // Validate hierarchy invariants across the projected final state (order-independent across batch).
+            var projectedKinds = dbTasks.ToDictionary(kv => kv.Key, kv => kv.Value.Kind);
+            var projectedParents = dbTasks.ToDictionary(kv => kv.Key, kv => kv.Value.ParentTaskId);
+            foreach (var staged in stagedExistingUpdates)
+            {
+                projectedKinds[staged.Task.Id] = staged.ResolvedFields.Kind;
+                projectedParents[staged.Task.Id] = staged.ResolvedFields.ParentTaskId;
+            }
+
+            foreach (var staged in stagedExistingUpdates)
+            {
+                var task = staged.Task;
+                var taskId = task.Id;
+                var resolvedFields = staged.ResolvedFields;
+
+                if (resolvedFields.Kind != task.Kind)
+                {
+                    var projectedChildCount = projectedParents.Values.Count(pid => pid == taskId);
+                    try
+                    {
+                        TaskHierarchyValidator.ValidateKindTransition(
+                            taskId,
+                            task.Kind,
+                            resolvedFields.Kind,
+                            resolvedFields.ParentTaskId,
+                            projectedChildCount);
+                    }
+                    catch (TaskHierarchyValidationException ex)
+                    {
+                        throw new TaskMarkdownSyncException(ex.Message, ex, staged.Item.FilePath, taskId);
+                    }
+                }
+
+                if (resolvedFields.ParentTaskId != task.ParentTaskId || resolvedFields.Kind != task.Kind)
+                {
+                    ForgeTask? projectedParent = null;
+                    if (resolvedFields.ParentTaskId.HasValue && dbTasks.TryGetValue(resolvedFields.ParentTaskId.Value, out var rawParent))
+                    {
+                        projectedParent = new ForgeTask
+                        {
+                            Id = rawParent.Id,
+                            WorkspaceId = rawParent.WorkspaceId,
+                            Kind = projectedKinds.TryGetValue(rawParent.Id, out var pk) ? pk : rawParent.Kind
+                        };
+                    }
+
+                    ValidateParentForSync(taskId, workspace.Id, resolvedFields.Kind, resolvedFields.ParentTaskId, projectedParent, staged.Item.FilePath);
+                }
+            }
+
+            // Apply DB updates in dependency-safe order:
+            // 0 = promotions (Task -> Epic) & child detachments (clearing parent),
+            // 1 = general updates & reparenting onto Epics,
+            // 2 = demotions (Epic -> Task).
+            int GetApplyOrder(ForgeTask t, in ResolvedFrontmatterFields rf)
+            {
+                if (t.Kind == TaskKind.Epic && rf.Kind == TaskKind.Task) return 2;
+                if (t.Kind == TaskKind.Task && rf.Kind == TaskKind.Epic) return 0;
+                if (t.ParentTaskId.HasValue && !rf.ParentTaskId.HasValue) return 0;
+                return 1;
+            }
+
+            var orderedStagedUpdates = stagedExistingUpdates
+                .OrderBy(s => GetApplyOrder(s.Task, in s.ResolvedFields))
+                .ThenBy(s => s.OriginalIndex)
+                .ToList();
+
+            foreach (var staged in orderedStagedUpdates)
+            {
+                var item = staged.Item;
+                var task = staged.Task;
+                var taskId = task.Id;
+                var resolvedFields = staged.ResolvedFields;
+                var finalDepIds = staged.FinalDepIds;
+                var newDesc = resolvedFields.Description;
 
                 var currentDeps = task.Dependencies?.Select(d => d.DependsOnTaskId).OrderBy(x => x).ToList() ?? new List<int>();
                 bool depsChanged = finalDepIds != null && !finalDepIds.OrderBy(x => x).SequenceEqual(currentDeps);
@@ -2086,6 +2563,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 bool maintainerFieldsSynced = (baselineSnapshot != null || (currentTaskId.HasValue && taskId == currentTaskId.Value)) &&
                                               (task.MergeMode != effectiveDiskMergeMode ||
                                                task.Difficulty != effectiveDiskDifficulty ||
+                                               task.Kind != (ParseKindForSync(item.Frontmatter.Kind, item.FilePath, taskId) ?? TaskKind.Task) ||
+                                               !string.Equals(task.ParentTaskId?.ToString(), item.Frontmatter.Parent?.ToString()?.Trim(), StringComparison.OrdinalIgnoreCase) ||
                                                task.Priority != effectiveDiskPriority ||
                                                !string.Equals(task.BaseBranch, effectiveDiskBaseBranch, StringComparison.Ordinal) ||
                                                !string.Equals(task.Title?.Trim(), item.Frontmatter.Title?.Trim(), StringComparison.Ordinal) ||
@@ -2100,10 +2579,14 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     ? Path.Combine(archiveDir, Path.GetFileName(item.FilePath))
                     : item.FilePath;
 
-                if (anyFieldChanged || finalDepIds != null || statusTampered || maintainerFieldsSynced || isArchived)
+                bool parentWasNonNumeric = IsNonCanonicalParentReference(item.Frontmatter.Parent);
+
+                if (anyFieldChanged || finalDepIds != null || statusTampered || maintainerFieldsSynced || parentWasNonNumeric || isArchived)
                 {
                     Directory.CreateDirectory(effectiveTargetIndex.DirectoryPath);
                     var effectiveDeps = finalDepIds ?? task.Dependencies?.Select(d => d.DependsOnTaskId).ToList() ?? new List<int>();
+                    item.Frontmatter.Kind = task.Kind == TaskKind.Epic ? TaskHierarchyValidator.EpicKindToken : null;
+                    item.Frontmatter.Parent = task.ParentTaskId;
                     item.Frontmatter.AttachmentIds = attachmentUpdate.TargetAttachmentIds.Count > 0
                         ? attachmentUpdate.TargetAttachmentIds.ToList()
                         : null;
@@ -2545,10 +3028,86 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     var effectiveMergeMode = ParseMergeMode(frontmatter.MergeMode);
                     var newMergeMode = effectiveMergeMode ?? task.MergeMode;
                     var newDifficulty = ParseDifficulty(frontmatter.Difficulty, filePath, task.Id) ?? task.Difficulty;
+                    var parsedKind = ParseKindForSync(frontmatter.Kind, filePath, task.Id);
+                    var updatedKind = parsedKind ?? task.Kind;
+                    int? updatedParentTaskId = task.ParentTaskId;
+                    bool parentReferenceProvided = frontmatter.Parent != null;
+                    bool parentWasNonNumeric = IsNonCanonicalParentReference(frontmatter.Parent);
+                    if (parentReferenceProvided)
+                    {
+                        updatedParentTaskId = await ResolveSingleParentReferenceAsync(
+                            taskRepo,
+                            workspaceId,
+                            frontmatter.Parent,
+                            newTitle,
+                            filePath,
+                            currentTaskId: task.Id,
+                            cancellationToken);
+                    }
+
+                    if (updatedKind != task.Kind)
+                    {
+                        var wsTasksForChildCheck = await taskRepo.GetByWorkspaceIdAsync(workspaceId, cancellationToken) ?? Array.Empty<ForgeTask>();
+                        var existingChildCount = wsTasksForChildCheck.Count(t => t.ParentTaskId == task.Id);
+                        try
+                        {
+                            TaskHierarchyValidator.ValidateKindTransition(task.Id, task.Kind, updatedKind, updatedParentTaskId, existingChildCount);
+                        }
+                        catch (TaskHierarchyValidationException ex)
+                        {
+                            throw new TaskMarkdownSyncException(ex.Message, ex, filePath, task.Id);
+                        }
+                    }
+
+                    if (updatedParentTaskId != task.ParentTaskId || updatedKind != task.Kind)
+                    {
+                        var parentEntity = updatedParentTaskId.HasValue
+                            ? await taskRepo.GetByIdAsync(updatedParentTaskId.Value, cancellationToken)
+                            : null;
+                        ValidateParentForSync(task.Id, workspaceId, updatedKind, updatedParentTaskId, parentEntity, filePath);
+                    }
+
                     // Single-file sync has no baseline snapshot: preserve task.WorkflowId when workflow is omitted from frontmatter.
-                    var newWorkflowId = !string.IsNullOrWhiteSpace(frontmatter.Workflow)
-                        ? await ResolveWorkflowIdFromFrontmatterAsync(scope.ServiceProvider, workspaceId, frontmatter.Workflow, filePath, task.Id, cancellationToken)
-                        : task.WorkflowId;
+                    int? newWorkflowId;
+                    if (!string.IsNullOrWhiteSpace(frontmatter.Workflow))
+                    {
+                        newWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
+                            scope.ServiceProvider,
+                            workspaceId,
+                            updatedKind,
+                            frontmatter.Workflow,
+                            filePath,
+                            task.Id,
+                            requireEpicDefault: false,
+                            cancellationToken);
+                    }
+                    else if (updatedKind != task.Kind && task.WorkflowId.HasValue)
+                    {
+                        await ValidateExistingWorkflowCompatibilityForSyncAsync(
+                            scope.ServiceProvider,
+                            updatedKind,
+                            task.WorkflowId.Value,
+                            filePath,
+                            task.Id,
+                            cancellationToken);
+                        newWorkflowId = task.WorkflowId;
+                    }
+                    else if (updatedKind == TaskKind.Epic && !task.WorkflowId.HasValue)
+                    {
+                        newWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
+                            scope.ServiceProvider,
+                            workspaceId,
+                            updatedKind,
+                            workflowCode: null,
+                            filePath,
+                            task.Id,
+                            requireEpicDefault: true,
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        newWorkflowId = task.WorkflowId;
+                    }
                     var newBaseBranch = !string.IsNullOrWhiteSpace(frontmatter.BaseBranch) ? frontmatter.BaseBranch.Trim() : task.BaseBranch;
                     var newOrigin = ParseOrigin(frontmatter.Origin);
                     var newExternalSource = !string.IsNullOrWhiteSpace(frontmatter.ExternalSource) ? frontmatter.ExternalSource.Trim() : task.ExternalSource;
@@ -2562,6 +3121,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         newPriority,
                         newMergeMode,
                         newDifficulty,
+                        updatedKind,
+                        updatedParentTaskId,
                         newWorkflowId,
                         newBaseBranch,
                         newOrigin,
@@ -2627,10 +3188,12 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                         }
                     }
 
-                    // In-place normalization for existing files if fields changed (to update version and content_hash) or depends_on had references
-                    if ((anyFieldChanged || resolvedDeps != null) && File.Exists(filePath))
+                    // In-place normalization for existing files if fields changed (to update version and content_hash) or depends_on/parent had references
+                    if ((anyFieldChanged || resolvedDeps != null || parentWasNonNumeric) && File.Exists(filePath))
                     {
                         var effectiveDeps = resolvedDeps ?? task.Dependencies?.Select(d => d.DependsOnTaskId).ToList() ?? new List<int>();
+                        frontmatter.Kind = task.Kind == TaskKind.Epic ? TaskHierarchyValidator.EpicKindToken : null;
+                        frontmatter.Parent = task.ParentTaskId;
                         frontmatter.DependsOn = new TaskDependencyReferenceList(effectiveDeps);
                         frontmatter.AttachmentIds = attachmentUpdate.TargetAttachmentIds.Count > 0
                             ? attachmentUpdate.TargetAttachmentIds.ToList()
@@ -2682,12 +3245,30 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
 
             var mergeMode = ParseMergeMode(frontmatter.MergeMode) ?? Domain.MergeMode.ManualReviewRequired;
             var difficulty = ParseDifficulty(frontmatter.Difficulty, filePath) ?? TaskDifficulty.Standard;
-            var resolvedNewWorkflowId = await ResolveWorkflowIdFromFrontmatterAsync(
+            var newKind = ParseKindForSync(frontmatter.Kind, filePath, taskId: null) ?? TaskKind.Task;
+            int? newParentTaskId = await ResolveSingleParentReferenceAsync(
+                taskRepo,
+                workspaceId,
+                frontmatter.Parent,
+                frontmatter.Title,
+                filePath,
+                currentTaskId: null,
+                cancellationToken);
+            if (newParentTaskId.HasValue || newKind == TaskKind.Epic)
+            {
+                var parentEntity = newParentTaskId.HasValue
+                    ? await taskRepo.GetByIdAsync(newParentTaskId.Value, cancellationToken)
+                    : null;
+                ValidateParentForSync(taskId: null, workspaceId, newKind, newParentTaskId, parentEntity, filePath);
+            }
+            var resolvedNewWorkflowId = await ResolveAndValidateWorkflowIdForSyncAsync(
                 scope.ServiceProvider,
                 workspaceId,
+                newKind,
                 frontmatter.Workflow,
                 filePath,
                 taskId: null,
+                requireEpicDefault: newKind == TaskKind.Epic,
                 cancellationToken);
 
             string defaultBaseBranch = WorkflowDefaults.DefaultBaseBranch;
@@ -2720,6 +3301,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 Priority = frontmatter.Priority > 0 ? frontmatter.Priority : TaskSyncConstants.DefaultPriority,
                 MergeMode = mergeMode,
                 Difficulty = difficulty,
+                Kind = newKind,
+                ParentTaskId = newParentTaskId,
                 WorkflowId = resolvedNewWorkflowId,
                 IsWaitingForHuman = frontmatter.WaitingForHuman,
                 BaseBranch = string.IsNullOrWhiteSpace(frontmatter.BaseBranch) ? defaultBaseBranch : frontmatter.BaseBranch.Trim(),
@@ -2764,6 +3347,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             frontmatter.Id = created.Id;
             frontmatter.CreatedAt = created.CreatedAt;
             frontmatter.Status = created.Status.ToString();
+            frontmatter.Kind = created.Kind == TaskKind.Epic ? TaskHierarchyValidator.EpicKindToken : null;
+            frontmatter.Parent = created.ParentTaskId;
             frontmatter.Origin = FormatOrigin(created.Origin);
             frontmatter.MergeMode = FormatMergeMode(created.MergeMode);
             frontmatter.Difficulty = FormatDifficulty(created.Difficulty);
@@ -3665,6 +4250,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         int Priority,
         MergeMode MergeMode,
         TaskDifficulty Difficulty,
+        TaskKind Kind,
+        int? ParentTaskId,
         int? WorkflowId,
         string BaseBranch,
         TaskOrigin Origin,
@@ -3680,6 +4267,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                resolved.Priority != task.Priority ||
                resolved.MergeMode != task.MergeMode ||
                resolved.Difficulty != task.Difficulty ||
+               resolved.Kind != task.Kind ||
+               resolved.ParentTaskId != task.ParentTaskId ||
                resolved.WorkflowId != task.WorkflowId ||
                !string.Equals(resolved.BaseBranch, task.BaseBranch, StringComparison.Ordinal) ||
                resolved.Origin != task.Origin ||
@@ -3699,6 +4288,12 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         task.Priority = resolved.Priority;
         task.MergeMode = resolved.MergeMode;
         task.Difficulty = resolved.Difficulty;
+        task.Kind = resolved.Kind;
+        if (task.ParentTaskId != resolved.ParentTaskId)
+        {
+            task.ParentTask = null;
+        }
+        task.ParentTaskId = resolved.ParentTaskId;
         if (task.WorkflowId != resolved.WorkflowId)
         {
             task.Workflow = null;
@@ -3758,6 +4353,184 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         }
 
         return resolvedWorkflow.IsDefault ? null : resolvedWorkflow.Code;
+    }
+
+    private static bool IsNonCanonicalParentReference(object? rawParent)
+    {
+        if (rawParent == null)
+        {
+            return false;
+        }
+
+        var raw = rawParent.ToString();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        return !(int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var n) &&
+                 n > 0 &&
+                 string.Equals(raw, n.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    private static TaskKind? ParseKindForSync(string? rawKind, string filePath, int? taskId)
+    {
+        try
+        {
+            return TaskHierarchyValidator.ParseKind(rawKind, taskId);
+        }
+        catch (TaskHierarchyValidationException ex)
+        {
+            throw new TaskMarkdownSyncException(ex.Message, ex, filePath, taskId);
+        }
+    }
+
+    private static void ValidateParentForSync(
+        int? taskId,
+        int workspaceId,
+        TaskKind kind,
+        int? parentTaskId,
+        ForgeTask? parentTask,
+        string filePath)
+    {
+        try
+        {
+            TaskHierarchyValidator.ValidateParentAssignment(taskId, workspaceId, kind, parentTaskId, parentTask);
+        }
+        catch (TaskHierarchyValidationException ex)
+        {
+            throw new TaskMarkdownSyncException(ex.Message, ex, filePath, taskId);
+        }
+    }
+
+    private async Task<int?> ResolveSingleParentReferenceAsync(
+        ITaskRepository taskRepo,
+        int workspaceId,
+        object? rawParent,
+        string taskTitle,
+        string filePath,
+        int? currentTaskId,
+        CancellationToken cancellationToken)
+    {
+        if (rawParent == null)
+        {
+            return null;
+        }
+
+        var str = rawParent.ToString()?.Trim();
+        if (string.IsNullOrWhiteSpace(str))
+        {
+            return null;
+        }
+
+        try
+        {
+            var resolved = await ResolveDependencyReferencesAsync(
+                taskRepo,
+                workspaceId,
+                new TaskDependencyReferenceList(new[] { rawParent }),
+                taskTitle,
+                filePath,
+                currentTaskId,
+                cancellationToken);
+
+            return resolved.Count > 0 ? resolved[0] : null;
+        }
+        catch (TaskMarkdownSyncException ex)
+        {
+            var rewritten = ex.Message
+                .Replace("depends on", "references parent", StringComparison.OrdinalIgnoreCase)
+                .Replace("depend on itself", "reference itself as its parent", StringComparison.OrdinalIgnoreCase);
+            throw new TaskMarkdownSyncException(rewritten, ex, filePath, ex.TaskId ?? currentTaskId);
+        }
+    }
+
+    private static async Task<int?> ResolveAndValidateWorkflowIdForSyncAsync(
+        IServiceProvider serviceProvider,
+        int workspaceId,
+        TaskKind kind,
+        string? workflowCode,
+        string filePath,
+        int? taskId,
+        bool requireEpicDefault,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(workflowCode))
+        {
+            if (!requireEpicDefault)
+            {
+                return null;
+            }
+
+            var workflowRepo = serviceProvider.GetService<IWorkflowRepository>()
+                ?? throw new TaskMarkdownSyncException(
+                    $"Cannot resolve default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}': IWorkflowRepository is not registered.",
+                    filePath,
+                    taskId);
+
+            var epicWorkflow = await workflowRepo.FindByCodeAsync(
+                StandardWorkflowDefinitions.EpicVerificationCode,
+                workspaceId,
+                cancellationToken).ConfigureAwait(false);
+            if (epicWorkflow == null)
+            {
+                throw new TaskMarkdownSyncException(
+                    $"Default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}' is not seeded for workspace #{workspaceId}.",
+                    new WorkflowNotFoundException(
+                        $"Default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}' is not seeded for workspace #{workspaceId}."),
+                    filePath,
+                    taskId);
+            }
+
+            try
+            {
+                TaskHierarchyValidator.ValidateWorkflowCompatibility(kind, epicWorkflow, taskId);
+            }
+            catch (TaskHierarchyValidationException ex)
+            {
+                throw new TaskMarkdownSyncException(ex.Message, ex, filePath, taskId);
+            }
+
+            return epicWorkflow.Id;
+        }
+
+        var resolvedId = await ResolveWorkflowIdFromFrontmatterAsync(serviceProvider, workspaceId, workflowCode, filePath, taskId, cancellationToken);
+        if (resolvedId.HasValue)
+        {
+            await ValidateExistingWorkflowCompatibilityForSyncAsync(serviceProvider, kind, resolvedId.Value, filePath, taskId, cancellationToken);
+        }
+
+        return resolvedId;
+    }
+
+    private static async Task ValidateExistingWorkflowCompatibilityForSyncAsync(
+        IServiceProvider serviceProvider,
+        TaskKind kind,
+        int workflowId,
+        string filePath,
+        int? taskId,
+        CancellationToken cancellationToken)
+    {
+        var workflowRepo = serviceProvider.GetService<IWorkflowRepository>()
+            ?? throw new TaskMarkdownSyncException(
+                $"Cannot validate workflow #{workflowId}: IWorkflowRepository is not registered.",
+                filePath,
+                taskId);
+
+        var workflow = await workflowRepo.GetByIdWithStagesAsync(workflowId, cancellationToken).ConfigureAwait(false);
+        if (workflow == null)
+        {
+            throw new TaskMarkdownSyncException($"Workflow #{workflowId} was not found.", new WorkflowNotFoundException(workflowId), filePath, taskId);
+        }
+
+        try
+        {
+            TaskHierarchyValidator.ValidateWorkflowCompatibility(kind, workflow, taskId);
+        }
+        catch (TaskHierarchyValidationException ex)
+        {
+            throw new TaskMarkdownSyncException(ex.Message, ex, filePath, taskId);
+        }
     }
 
     private static async Task<int?> ResolveWorkflowIdFromFrontmatterAsync(

@@ -32,6 +32,21 @@ public class DatabaseWorkflowPipelineProvider : IWorkflowPipelineProvider
                 throw new WorkflowNotFoundException(task.WorkflowId.Value);
             }
         }
+        else if (task.Kind == TaskKind.Epic)
+        {
+            workflow = await _workflowRepo.FindByCodeAsync(
+                StandardWorkflowDefinitions.EpicVerificationCode,
+                task.WorkspaceId,
+                cancellationToken);
+            if (workflow == null)
+            {
+                throw new WorkflowNotFoundException(
+                    $"Default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}' is not seeded for workspace {task.WorkspaceId}.");
+            }
+            workflow = await _workflowRepo.GetByIdWithStagesAsync(workflow.Id, cancellationToken)
+                ?? throw new WorkflowNotFoundException(
+                    $"Default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}' (#{workflow.Id}) was not found when loading stages.");
+        }
         else
         {
             workflow = await _workflowRepo.GetDefaultWorkflowWithStagesAsync(cancellationToken);
@@ -39,8 +54,13 @@ public class DatabaseWorkflowPipelineProvider : IWorkflowPipelineProvider
 
         if (workflow == null || workflow.Stages.Count == 0)
         {
-            throw new WorkflowNotFoundException("Default workflow is not seeded or contains no stages.");
+            throw new WorkflowNotFoundException(
+                task.Kind == TaskKind.Epic
+                    ? $"Default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}' contains no stages."
+                    : "Default workflow is not seeded or contains no stages.");
         }
+
+        TaskHierarchyValidator.ValidateWorkflowCompatibility(task.Kind, workflow, task.Id > 0 ? task.Id : null);
 
         if (!task.WorkflowId.HasValue || task.WorkflowId.Value <= 0)
         {

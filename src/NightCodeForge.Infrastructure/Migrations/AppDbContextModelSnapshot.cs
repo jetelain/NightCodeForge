@@ -336,6 +336,11 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(false);
 
+                    b.Property<int>("Kind")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("LastHangfireJobId")
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");
@@ -352,6 +357,9 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")
                         .HasDefaultValue(0);
+
+                    b.Property<int?>("ParentTaskId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("PipelineDataJson")
                         .HasColumnType("TEXT");
@@ -394,11 +402,15 @@ namespace NightCodeForge.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ParentTaskId");
+
                     b.HasIndex("WorkflowId");
 
                     b.HasIndex("WorkspaceId");
 
                     b.HasIndex("WorkspaceId", "HasExecutionRun");
+
+                    b.HasIndex("WorkspaceId", "ParentTaskId");
 
                     b.HasIndex("WorkspaceId", "Origin", "Status");
 
@@ -1323,6 +1335,11 @@ namespace NightCodeForge.Infrastructure.Migrations
 
             modelBuilder.Entity("NightCodeForge.Core.Domain.ForgeTask", b =>
                 {
+                    b.HasOne("NightCodeForge.Core.Domain.ForgeTask", "ParentTask")
+                        .WithMany("ChildTasks")
+                        .HasForeignKey("ParentTaskId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("NightCodeForge.Core.Domain.WorkflowDefinition", "Workflow")
                         .WithMany("Tasks")
                         .HasForeignKey("WorkflowId")
@@ -1333,6 +1350,8 @@ namespace NightCodeForge.Infrastructure.Migrations
                         .HasForeignKey("WorkspaceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("ParentTask");
 
                     b.Navigation("Workflow");
 
@@ -1521,6 +1540,8 @@ namespace NightCodeForge.Infrastructure.Migrations
                     b.Navigation("AttachmentLinks");
 
                     b.Navigation("Checkpoints");
+
+                    b.Navigation("ChildTasks");
 
                     b.Navigation("Conversations");
 

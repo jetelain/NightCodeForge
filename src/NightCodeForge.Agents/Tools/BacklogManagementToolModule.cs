@@ -90,17 +90,19 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
     public static IReadOnlyList<AIFunction> CreateFunctions(BacklogManagementToolModule? module) =>
     [
         AIFunctionFactory.Create(
-            ([Description("List of structured backlog task proposals (each item may specify title, description, priority, difficulty, workflow, depends_on_ids, attachment_ids), or omit for a single task")] object? tasks = null,
+            ([Description("List of structured backlog task proposals (each item may specify title, description, kind ('task'|'epic'), parent (ID, slug, or title), priority, difficulty, workflow, depends_on_ids, attachment_ids), or omit for a single task")] object? tasks = null,
              [Description("Task title if single proposal")] string? title = null,
              [Description("Task description with functional scope, acceptance criteria, and testing plan if single proposal")] string? description = null,
              [Description("Task priority (1 Highest - 5 Lowest) if single proposal")] int? priority = null,
              [Description("Prerequisite task IDs")] IReadOnlyList<int>? depends_on_ids = null,
              [Description("Task difficulty (single proposal, or fallback for batch items omitting per-item difficulty): " + DifficultyTierGuidance)] string? difficulty = null,
              [Description("Linked workspace attachment IDs")] IReadOnlyList<int>? attachment_ids = null,
-             [Description("Optional workflow code (e.g. 'standard-3-agent', 'docs-and-skills')")] string? workflow = null,
+             [Description("Optional workflow code (e.g. 'standard-3-agent', 'docs-and-skills', 'epic-verification')")] string? workflow = null,
+             [Description("Optional task kind: 'task' (default) or 'epic'")] string? kind = null,
+             [Description("Optional parent Epic reference (numeric ID, slug, or title) for a child task")] string? parent = null,
              CancellationToken ct = default) =>
                 module != null
-                    ? module.ProposeTasksAsync(tasks, title, description, priority, depends_on_ids, difficulty, attachment_ids, workflow, ct)
+                    ? module.ProposeTasksAsync(tasks, title, description, priority, depends_on_ids, difficulty, attachment_ids, workflow, kind, parent, ct)
                     : throw new InvalidOperationException(MissingModuleInstanceMessage),
             CanonicalToolNames.ProposeTasks,
             "Proposes structured backlog tasks for ideation (Draft) or triage (Suggested). Returns the created task(s) with assigned numeric ID(s). Each task represents a full Pull Request / Merge Request unit of work with build, test, and code review gates (or lightweight path-scope guardrails when workflow is 'docs-and-skills'). Subsequent calls to edit_task, remove_task, or propose_tasks (depends_on_ids) can reference the returned numeric IDs."),
@@ -124,10 +126,13 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
              [Description("New base branch")] string? base_branch = null,
              [Description("New task difficulty: " + DifficultyTierGuidance)] string? difficulty = null,
              [Description("Complete new list of linked workspace attachment IDs")] int[]? attachment_ids = null,
-             [Description("New workflow code (e.g. 'standard-3-agent', 'docs-and-skills')")] string? workflow = null,
+             [Description("New workflow code (e.g. 'standard-3-agent', 'docs-and-skills', 'epic-verification')")] string? workflow = null,
+             [Description("New task kind: 'task' or 'epic'")] string? kind = null,
+             [Description("New parent Epic numeric task ID")] int? parent_id = null,
+             [Description("Set true to detach the task from its current parent Epic")] bool clear_parent = false,
              CancellationToken ct = default) =>
                 module != null
-                    ? module.EditTaskAsync(task_id, title, description, priority, depends_on_ids, merge_mode, base_branch, difficulty, attachment_ids, workflow, ct)
+                    ? module.EditTaskAsync(task_id, title, description, priority, depends_on_ids, merge_mode, base_branch, difficulty, attachment_ids, workflow, kind, parent_id, clear_parent, ct)
                     : throw new InvalidOperationException(MissingModuleInstanceMessage),
             CanonicalToolNames.EditTask,
             "Edits an unstarted (Suggested or Open, never executed) backlog task. Omitted arguments are left unchanged. Only functionally resolved changes agreed with the maintainer should be applied."),
@@ -233,7 +238,7 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             return await action();
         }
         catch (Exception ex) when (ex is not AttachmentNotFoundException &&
-            ex is TaskCannotBeModifiedException or TaskNotFoundException or CircularDependencyException or InvalidOperationException or ArgumentException or KeyNotFoundException)
+            ex is TaskCannotBeModifiedException or TaskNotFoundException or TaskHierarchyValidationException or WorkflowNotFoundException or CircularDependencyException or InvalidOperationException or ArgumentException or KeyNotFoundException)
         {
             return $"Error: {ex.Message}";
         }
@@ -295,10 +300,27 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         string? difficulty,
         IReadOnlyList<int>? attachmentIds,
         string? workflow,
+        CancellationToken cancellationToken = default) =>
+        EditTaskAsync(taskId, title, description, priority, dependsOnIds, mergeMode, baseBranch, difficulty, attachmentIds, workflow, kind: null, parentTaskId: null, clearParent: false, cancellationToken);
+
+    public Task<string> EditTaskAsync(
+        int taskId,
+        string? title,
+        string? description,
+        int? priority,
+        IReadOnlyList<int>? dependsOnIds,
+        string? mergeMode,
+        string? baseBranch,
+        string? difficulty,
+        IReadOnlyList<int>? attachmentIds,
+        string? workflow,
+        string? kind,
+        int? parentTaskId,
+        bool clearParent,
         CancellationToken cancellationToken = default)
     {
         var scope = RequireBacklogScope(CanonicalToolNames.EditTask);
-        var request = new TaskEditRequest(taskId, title, description, priority, dependsOnIds, mergeMode, baseBranch, difficulty, attachmentIds, workflow);
+        var request = new TaskEditRequest(taskId, title, description, priority, dependsOnIds, mergeMode, baseBranch, difficulty, attachmentIds, workflow, kind, parentTaskId, clearParent);
         return ExecuteWithBacklogServiceAsync(
             CanonicalToolNames.EditTask,
             scope,
@@ -392,6 +414,18 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         CancellationToken cancellationToken = default) =>
         ProposeTasksAsync(tasks, title, description, priority, dependsOnIds, difficulty, attachmentIds, workflow: null, cancellationToken);
 
+    public Task<string> ProposeTasksAsync(
+        object? tasks,
+        string? title,
+        string? description,
+        int? priority,
+        IReadOnlyList<int>? dependsOnIds,
+        string? difficulty,
+        IReadOnlyList<int>? attachmentIds,
+        string? workflow,
+        CancellationToken cancellationToken = default) =>
+        ProposeTasksAsync(tasks, title, description, priority, dependsOnIds, difficulty, attachmentIds, workflow, kind: null, parent: null, cancellationToken);
+
     public async Task<string> ProposeTasksAsync(
         object? tasks,
         string? title,
@@ -401,6 +435,8 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         string? difficulty,
         IReadOnlyList<int>? attachmentIds,
         string? workflow,
+        string? kind,
+        string? parent,
         CancellationToken cancellationToken = default)
     {
         var isTriageMode = _backlogMutationPolicy?.Mode == BacklogMutationMode.Triage;
@@ -413,6 +449,8 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             difficulty,
             attachmentIds,
             workflow,
+            kind,
+            parent,
             extractDescriptionCitations: !isTriageMode);
         if (discovered.Count == 0)
         {
@@ -535,12 +573,16 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
         string? difficulty,
         IReadOnlyList<int>? attachmentIds,
         string? workflow,
+        string? kind,
+        string? parent,
         bool extractDescriptionCitations)
     {
         var discovered = new List<TaskProposal>();
 
         var normalizedDifficulty = string.IsNullOrWhiteSpace(difficulty) ? null : difficulty.Trim();
         var normalizedWorkflow = string.IsNullOrWhiteSpace(workflow) ? null : workflow.Trim();
+        var normalizedKind = string.IsNullOrWhiteSpace(kind) ? null : kind.Trim();
+        var (singleParentRef, singleParentId) = ParseParentReference(parent);
 
         if (!string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(description))
         {
@@ -555,7 +597,10 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
                 dependsOnIds: dependsOnIds,
                 difficulty: normalizedDifficulty,
                 attachmentIds: resolvedAttachments,
-                workflow: normalizedWorkflow));
+                workflow: normalizedWorkflow,
+                kind: normalizedKind,
+                parentRef: singleParentRef,
+                parentTaskId: singleParentId));
         }
 
         if (tasks != null)
@@ -824,6 +869,63 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             }
         }
 
+        string? kind = null;
+        if (item.TryGetProperty("kind", out var kindProp) && kindProp.ValueKind != JsonValueKind.Null && kindProp.ValueKind != JsonValueKind.Undefined)
+        {
+            if (kindProp.ValueKind != JsonValueKind.String)
+            {
+                throw new ArgumentException($"Invalid 'kind' value type '{kindProp.ValueKind}' in task proposal '{title}'. Expected a string ('task' or 'epic').");
+            }
+            var rawKind = kindProp.GetString();
+            if (!string.IsNullOrWhiteSpace(rawKind))
+            {
+                kind = rawKind.Trim();
+            }
+        }
+
+        string? parentRef = null;
+        int? parentTaskId = null;
+        bool hasParentId = (item.TryGetProperty("parent_id", out var pidProp) || item.TryGetProperty("parentTaskId", out pidProp))
+                           && pidProp.ValueKind != JsonValueKind.Null
+                           && pidProp.ValueKind != JsonValueKind.Undefined;
+        if (hasParentId)
+        {
+            var (_, parsedId) = ParseParentJsonElement(pidProp, "parent_id", title);
+            parentTaskId = parsedId;
+            if (!parentTaskId.HasValue)
+            {
+                (parentRef, _) = ParseParentJsonElement(pidProp, "parent_id", title);
+            }
+        }
+
+        if ((item.TryGetProperty("parent", out var parentProp) ||
+             item.TryGetProperty("parent_ref", out parentProp) ||
+             item.TryGetProperty("parentRef", out parentProp)) &&
+            parentProp.ValueKind != JsonValueKind.Null &&
+            parentProp.ValueKind != JsonValueKind.Undefined)
+        {
+            var (parsedParentRef, parsedParentId) = ParseParentJsonElement(parentProp, "parent", title);
+            if (parsedParentId.HasValue)
+            {
+                if (parentTaskId.HasValue && parentTaskId.Value != parsedParentId.Value)
+                {
+                    throw new ArgumentException(
+                        $"Task proposal '{title}' specifies conflicting parent_id ({parentTaskId.Value}) and parent ({parsedParentId.Value}).");
+                }
+                parentTaskId ??= parsedParentId;
+            }
+            else if (!string.IsNullOrWhiteSpace(parsedParentRef))
+            {
+                if (!string.IsNullOrWhiteSpace(parentRef) &&
+                    !string.Equals(parentRef, parsedParentRef, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException(
+                        $"Task proposal '{title}' specifies conflicting parent_id ('{parentRef}') and parent ('{parsedParentRef}').");
+                }
+                parentRef = parsedParentRef;
+            }
+        }
+
         var resolvedAttachmentIds = ResolveProposalAttachmentIds(explicitAttachmentIds, desc, extractDescriptionCitations);
         return new TaskProposal(
             title,
@@ -837,7 +939,50 @@ public sealed class BacklogManagementToolModule : IAgentToolModule
             null,
             difficulty,
             resolvedAttachmentIds,
-            workflow);
+            workflow,
+            kind,
+            parentRef,
+            parentTaskId);
+    }
+
+    private static (string? ParentRef, int? ParentTaskId) ParseParentJsonElement(
+        JsonElement element,
+        string propertyName,
+        string taskTitle)
+    {
+        if (element.ValueKind == JsonValueKind.Number)
+        {
+            if (element.TryGetInt32(out var parsedId))
+            {
+                return (null, parsedId);
+            }
+            throw new ArgumentException(
+                $"Invalid '{propertyName}' numeric value '{element.GetRawText()}' in task proposal '{taskTitle}'. Expected a 32-bit positive integer task ID.");
+        }
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            return ParseParentReference(element.GetString());
+        }
+
+        throw new ArgumentException(
+            $"Invalid '{propertyName}' value type '{element.ValueKind}' in task proposal '{taskTitle}'. Expected an integer ID or string reference.");
+    }
+
+    private static (string? ParentRef, int? ParentTaskId) ParseParentReference(string? rawParent)
+    {
+        if (string.IsNullOrWhiteSpace(rawParent))
+        {
+            return (null, null);
+        }
+
+        var trimmed = rawParent.Trim();
+        if (TaskHierarchyValidator.TryParseNumericTaskId(trimmed, out var numericId))
+        {
+            return (null, numericId);
+        }
+
+        return (trimmed, null);
     }
 
     private static IReadOnlyList<int>? ResolveProposalAttachmentIds(

@@ -89,6 +89,8 @@ Every task markdown file must start with a YAML frontmatter fence (`---` ... `--
 ---
 id: 101
 title: "Implement Model Latency Tracking in Router"
+kind: "task"
+parent: 100
 priority: 2
 merge_mode: "manual_review_required"
 workflow: "docs-and-skills"
@@ -114,7 +116,9 @@ updated_at: 2026-10-20T08:30:00Z
 | `id` | `integer` | **FORBIDDEN on creation** (Do NOT provide) | Allocated by DB | Unique database primary key. **MUST be omitted when creating new tasks.** Providing a manual `id` causes database collisions, overwrites existing tasks, or triggers duplicate intake errors. NightCodeForge automatically allocates the next unique ID upon sync and writes it back to disk. |
 | `priority` | `integer` | No | `3` (Normal) | Priority level from `1` (highest) to `5` (lowest):<br/>• `1`: **Critical / Urgent** (Blockers, hotfixes)<br/>• `2`: **High** (Architectural milestones)<br/>• `3`: **Normal** (Standard feature development)<br/>• `4`: **Low** (Minor polish)<br/>• `5`: **Lowest / Trivial** (Cosmetic, typos) |
 | `merge_mode` | `string` | No | `"manual_review_required"` | Git merge policy once all quality gates pass:<br/>• `"manual_review_required"`: Requires human maintainer sign-off in Review Room.<br/>• `"automatic"`: Automatically merges to base branch once all pipeline stages, tests, and SAST checks succeed. |
-| `workflow` | `string` | No | Default workflow (`"standard-3-agent"`) | Optional `WorkflowDefinition.Code` selecting the execution pipeline preset (for example, `"standard-3-agent"` for full code changes or `"docs-and-skills"` for documentation/skills/instruction updates enforced by deterministic path-scope guardrails). Unknown workflow codes fail fast with `TaskMarkdownSyncException` (no silent fallback or synthetic workflow creation). Exported on disk when non-default. |
+| `kind` | `string` | No | `"task"` *(omitted on export)* | Task kind:<br/>• `"task"`: Standard PR-sized deliverable executed on a feature branch (`BranchAndMerge`).<br/>• `"epic"`: Business-objective parent container grouping child tasks (`VerifyOnBaseBranch`). Invalid tokens fail fast with `TaskMarkdownSyncException`. |
+| `parent` | `integer` or `string` | No | `null` *(omitted when null)* | Optional parent Epic reference (1-level hierarchy only). Accepts the same flexible reference grammar as `depends_on` (numeric ID, exact filename, filename without date prefix, slug, or full title) and is normalized in-place on disk to the canonical numeric Epic ID (`parent: 100`). Never stored as a `TaskDependency` row. Must target an existing or pending `kind: "epic"` task in the same workspace; an `epic` cannot specify a `parent`. |
+| `workflow` | `string` | No | `"standard-3-agent"` (for `task`) / `"epic-verification"` (for `epic`) | Optional `WorkflowDefinition.Code` selecting the execution pipeline preset (for example, `"standard-3-agent"` for full code changes, `"docs-and-skills"` for documentation/skills/instruction updates enforced by deterministic path-scope guardrails, or `"epic-verification"` for Epics). Unknown workflow codes or `kind` ↔ `WorkflowExecutionMode` mismatches (`epic` requires `VerifyOnBaseBranch`, `task` requires `BranchAndMerge`) fail fast with `TaskMarkdownSyncException` (no silent fallback or synthetic workflow creation). Exported on disk when non-default. |
 | `base_branch` | `string` | No | Workspace default (e.g. `"main"`) | Target Git branch from which the feature branch is created and into which it will be merged. |
 | `feature_branch` | `string` | No | Generated on launch | Dedicated Git branch for the task's execution worktree. |
 | `status` | `string` | **Do not modify** | `"Suggested"` | **Protected workflow status:** `Suggested`, `Open`, `InProgress`, `Review`, `Closed`, `Failed`. Modifying status directly via markdown is **strictly forbidden** and rejected by the sync service. Status transitions must occur through workflow gates. |
@@ -190,7 +194,39 @@ When an external harness (Antigravity IDE, Claude Code, Cursor) or human develop
      ---
      ```
 
-### 4.3 Validation & Cycle Detection
+### 4.3 Multi-File Epic & Child Tasks Batch Authoring
+`parent` expresses business-objective grouping independently of `depends_on` execution order. You can author a new Epic and its child tasks in a single batch using slug/filename/title references:
+
+```yaml
+# docs/tasks/2026-10-20-oauth-login-epic.md
+---
+title: OAuth Login Initiative
+kind: epic
+---
+```
+```yaml
+# docs/tasks/2026-10-20-oauth-token-store.md
+---
+title: OAuth Token Store
+parent: oauth-login-epic
+---
+```
+```yaml
+# docs/tasks/2026-10-20-oauth-callback-endpoint.md
+---
+title: OAuth Callback Endpoint
+parent: oauth-login-epic
+depends_on:
+  - "oauth-token-store"
+---
+```
+
+During batch synchronization:
+1. **Pass 1** persists `Epic` files before child tasks so every child resolves its numeric `ParentTaskId` immediately (without inserting `TaskDependency` rows for `parent`).
+2. **Pass 2** persists all `depends_on` edges across the batch (preventing deadlocks even if an Epic references a child in `depends_on`).
+3. All files are normalized in-place on disk with canonical numeric IDs (e.g., `parent: 100`, `depends_on: [101]`), while `kind: task` is omitted on export.
+
+### 4.4 Validation & Cycle Detection
 - **Cycle Prevention:** A Depth-First Search (`HasCycleDfs`) verifies the unified graph across both existing database tasks and newly proposed tasks. If a cycle is detected (e.g. `A -> B -> A`), synchronization fails fast with a `TaskMarkdownSyncException` displaying the exact cycle path.
 - **Self-Dependencies:** Any task that directly or indirectly references itself (by ID, filename, slug, or title) fails fast.
 - **Missing References:** Any reference that cannot be resolved against existing database tasks or pending files in the current batch throws a `TaskMarkdownSyncException`.

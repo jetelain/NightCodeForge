@@ -91,6 +91,7 @@ public class TaskOrchestrator : ITaskOrchestrator
         var cohortSw = System.Diagnostics.Stopwatch.StartNew();
         CohortExitReason cohortExitReason = CohortExitReason.Aborted;
         var lockAcquired = false;
+        int? parentEpicIdToReevaluate = null;
 
         try
         {
@@ -1142,66 +1143,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                     : null;
                 if (pendingProposals != null && pendingProposals.Count > 0)
                 {
-                    var proposalAttachments = new List<IReadOnlyList<int>>(pendingProposals.Count);
-                    var proposalWorkflowIds = new List<int?>(pendingProposals.Count);
-                    foreach (var p in pendingProposals)
-                    {
-                        int? resolvedWorkflowId = null;
-                        if (!string.IsNullOrWhiteSpace(p.Workflow))
-                        {
-                            resolvedWorkflowId = await _lifecycleMutationCoordinator.ResolveWorkflowIdByCodeAsync(
-                                p.Workflow,
-                                workspace.Id,
-                                cancellationToken);
-                        }
-                        proposalWorkflowIds.Add(resolvedWorkflowId);
-
-                        var resolvedAttachmentIds = await ResolveExistingWorkspaceAttachmentIdsAsync(
-                            workspace.Id,
-                            p.AttachmentIds,
-                            p.Description,
-                            cancellationToken);
-                        proposalAttachments.Add(resolvedAttachmentIds);
-                    }
-
-                    for (var proposalIndex = 0; proposalIndex < pendingProposals.Count; proposalIndex++)
-                    {
-                        var p = pendingProposals[proposalIndex];
-                        var attachmentIds = proposalAttachments[proposalIndex];
-                        var suggestedTask = new ForgeTask
-                        {
-                            WorkspaceId = workspace.Id,
-                            Title = p.Title,
-                            Description = p.Description,
-                            Status = TaskOverallStatus.Suggested,
-                            MergeMode = MergeMode.ManualReviewRequired,
-                            Difficulty = Services.TaskMarkdownSyncService.ParseDifficultyOrDefault(p.Difficulty),
-                            BaseBranch = workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch,
-                            Priority = p.Priority > 0 ? p.Priority : TaskPriority.Normal,
-                            WorkflowId = proposalWorkflowIds[proposalIndex],
-                            CreatedAt = DateTime.UtcNow,
-                            UpdatedAt = DateTime.UtcNow
-                        };
-                        await _taskRepository.CreateWithBaselineAsync(
-                            suggestedTask,
-                            dependsOn: null,
-                            createdBy: AuditActors.GetActorForStage(stage.StageId),
-                            reason: $"Proposed by stage '{stage.StageId}' during execution of task #{task.Id}",
-                            cancellationToken: cancellationToken);
-                        await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(suggestedTask.Id, suggestedTask.Status, cancellationToken);
-                        if (attachmentIds.Count > 0)
-                        {
-                            await AttachmentCitationParser.SetExistingTaskAttachmentLinksAsync(
-                                _attachmentRepository,
-                                workspace.Id,
-                                suggestedTask.Id,
-                                attachmentIds,
-                                _logger,
-                                cancellationToken);
-                        }
-                        _logger.LogInformation("Triage/Discovery created suggested task #{NewTaskId}: {Title}", suggestedTask.Id, suggestedTask.Title);
-                        await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, suggestedTask, cancellationToken);
-                    }
+                    await PersistPendingProposalsAsync(pendingProposals, workspace, task, stage, cancellationToken);
                     pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingProposals);
                 }
 
@@ -1610,6 +1552,10 @@ public class TaskOrchestrator : ITaskOrchestrator
                                 cancellationToken: ct);
                             await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, ct);
                             await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, ct);
+                            if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+                            {
+                                parentEpicIdToReevaluate = task.ParentTaskId;
+                            }
                         }
 
                         await _taskRepository.AddExecutionLogAsync(new ExecutionLog
@@ -1766,6 +1712,10 @@ public class TaskOrchestrator : ITaskOrchestrator
                                 cancellationToken: CancellationToken.None);
                             await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Cancelled, CancellationToken.None);
                             await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, CancellationToken.None);
+                            if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+                            {
+                                parentEpicIdToReevaluate = task.ParentTaskId;
+                            }
                         }
                         cohortExitReason = CohortExitReason.Cancelled;
                         return;
@@ -2117,6 +2067,12 @@ public class TaskOrchestrator : ITaskOrchestrator
                                 cohortExitReason = task.IsWaitingForHuman ? CohortExitReason.WaitingForHuman : CohortExitReason.Failed;
                                 return;
                             }
+
+                            // Defer parent Epic re-evaluation until finally (after WorkspaceLock, BareHost execution lock, and TaskLock(child) are all released).
+                            if (mergeResult.Status == CompleteTaskStatus.Completed && task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+                            {
+                                parentEpicIdToReevaluate = task.ParentTaskId;
+                            }
                         }
                         else
                         {
@@ -2261,6 +2217,10 @@ public class TaskOrchestrator : ITaskOrchestrator
                             cancellationToken: ct);
                         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(taskId, TaskOverallStatus.Cancelled, ct);
                         await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, ct);
+                        if (currentTask.ParentTaskId.HasValue && currentTask.ParentTaskId.Value > 0)
+                        {
+                            parentEpicIdToReevaluate = currentTask.ParentTaskId;
+                        }
                     }
                     return;
                 }
@@ -2464,6 +2424,19 @@ public class TaskOrchestrator : ITaskOrchestrator
                 catch (Exception cleanupEx)
                 {
                     _logger.LogDebug(cleanupEx, "Failed to clean up container for non-executing task #{TaskId}", taskId);
+                }
+            }
+
+            // Re-evaluate parent Epic strictly AFTER TaskLock(child), BareHost sentinel lock, and WorkspaceLock are all released.
+            if (parentEpicIdToReevaluate.HasValue && parentEpicIdToReevaluate.Value > 0)
+            {
+                try
+                {
+                    await _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(parentEpicIdToReevaluate.Value, CancellationToken.None);
+                }
+                catch (Exception epicEx)
+                {
+                    _logger.LogWarning(epicEx, "Failed re-evaluating parent Epic #{EpicId} after task #{TaskId} exited.", parentEpicIdToReevaluate.Value, taskId);
                 }
             }
         }
@@ -4098,6 +4071,279 @@ public class TaskOrchestrator : ITaskOrchestrator
         finally
         {
             pipelineContext.CurrentConversation = null;
+        }
+    }
+
+    private async Task PersistPendingProposalsAsync(
+        IReadOnlyList<TaskProposal> pendingProposals,
+        Workspace workspace,
+        ForgeTask parentStageTask,
+        IWorkflowStage stage,
+        CancellationToken cancellationToken)
+    {
+        var prepared = new List<(
+            int OriginalIndex,
+            TaskProposal Proposal,
+            TaskKind Kind,
+            int? WorkflowId,
+            IReadOnlyList<int> AttachmentIds)>(pendingProposals.Count);
+
+        for (var i = 0; i < pendingProposals.Count; i++)
+        {
+            var p = pendingProposals[i];
+            var kind = TaskHierarchyValidator.ParseKind(p.Kind) ?? TaskKind.Task;
+
+            if (kind == TaskKind.Epic && (p.ParentTaskId.HasValue || !string.IsNullOrWhiteSpace(p.ParentRef)))
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Proposed Epic '{p.Title}' cannot declare a parent task. Only 1-level Epic hierarchies are supported.");
+            }
+
+            int? resolvedWorkflowId = null;
+            if (!string.IsNullOrWhiteSpace(p.Workflow))
+            {
+                resolvedWorkflowId = await _lifecycleMutationCoordinator.ResolveWorkflowIdByCodeAsync(
+                    p.Workflow,
+                    workspace.Id,
+                    cancellationToken);
+            }
+
+            // Validate workflow existence and TaskKind <-> WorkflowExecutionMode compatibility fail-fast.
+            var probeTask = new ForgeTask
+            {
+                WorkspaceId = workspace.Id,
+                Kind = kind,
+                WorkflowId = resolvedWorkflowId
+            };
+            await _mergeAndCascadeCoordinator.GetPipelineAsync(probeTask, cancellationToken);
+            resolvedWorkflowId = probeTask.WorkflowId;
+
+            var resolvedAttachmentIds = await ResolveExistingWorkspaceAttachmentIdsAsync(
+                workspace.Id,
+                p.AttachmentIds,
+                p.Description,
+                cancellationToken);
+
+            prepared.Add((i, p, kind, resolvedWorkflowId, resolvedAttachmentIds));
+        }
+
+        // Load existing workspace tasks for external parent reference resolution only if needed.
+        var needsParentLookup = prepared.Any(x => x.Proposal.ParentTaskId.HasValue || !string.IsNullOrWhiteSpace(x.Proposal.ParentRef));
+        IReadOnlyList<ForgeTask> existingTasks = needsParentLookup
+            ? await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken) ?? Array.Empty<ForgeTask>()
+            : Array.Empty<ForgeTask>();
+
+        var createdById = new Dictionary<int, ForgeTask>();
+        var createdBySlug = new Dictionary<string, ForgeTask>(StringComparer.OrdinalIgnoreCase);
+        var createdByTitle = new Dictionary<string, ForgeTask>(StringComparer.OrdinalIgnoreCase);
+        var existingById = existingTasks.ToDictionary(t => t.Id);
+
+        // Pre-validate EVERY parent reference against existing workspace tasks and pending batch entries
+        // BEFORE inserting any task so invalid child references produce zero partial writes.
+        foreach (var entry in prepared)
+        {
+            var p = entry.Proposal;
+            if (!p.ParentTaskId.HasValue && string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                continue;
+            }
+
+            if (p.ParentTaskId.HasValue && !string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                if (TaskHierarchyValidator.TryParseNumericTaskId(p.ParentRef, out var refId) && refId == p.ParentTaskId.Value)
+                {
+                    // Consistent duplicate specification — validate below via ParentTaskId.
+                }
+                else
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Proposed task '{p.Title}' specifies conflicting parentTaskId ({p.ParentTaskId.Value}) and parentRef ('{p.ParentRef.Trim()}').",
+                        parentTaskId: p.ParentTaskId.Value);
+                }
+            }
+
+            if (p.ParentTaskId.HasValue)
+            {
+                existingById.TryGetValue(p.ParentTaskId.Value, out var existingByIdParent);
+                TaskHierarchyValidator.ValidateParentAssignment(
+                    taskId: null,
+                    workspace.Id,
+                    entry.Kind,
+                    p.ParentTaskId.Value,
+                    existingByIdParent);
+                continue;
+            }
+
+            var rawRef = p.ParentRef!.Trim();
+            if (TaskHierarchyValidator.TryParseNumericTaskId(rawRef, out var numericId))
+            {
+                existingById.TryGetValue(numericId, out var existingByNumParent);
+                TaskHierarchyValidator.ValidateParentAssignment(
+                    taskId: null,
+                    workspace.Id,
+                    entry.Kind,
+                    numericId,
+                    existingByNumParent);
+                continue;
+            }
+
+            var normalizedKey = Services.TaskMarkdownSyncService.NormalizeDependencyKey(rawRef);
+            var matchedBatch = prepared.FirstOrDefault(x =>
+                x.OriginalIndex != entry.OriginalIndex &&
+                (string.Equals(x.Proposal.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+                 (!string.IsNullOrEmpty(normalizedKey) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(x.Proposal.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase))));
+            if (matchedBatch.Proposal != null)
+            {
+                if (matchedBatch.Kind != TaskKind.Epic)
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Parent reference '{rawRef}' for proposed task '{p.Title}' targets proposed task '{matchedBatch.Proposal.Title}', which has kind '{matchedBatch.Kind}'. Only tasks with kind 'Epic' may be parents.");
+                }
+                continue;
+            }
+
+            var matchedExisting = existingTasks.FirstOrDefault(t =>
+                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(normalizedKey) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase)));
+            if (matchedExisting == null)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Parent reference '{rawRef}' for proposed task '{p.Title}' does not match any task in the proposal batch or workspace #{workspace.Id}.");
+            }
+
+            TaskHierarchyValidator.ValidateParentAssignment(
+                taskId: null,
+                workspace.Id,
+                entry.Kind,
+                matchedExisting.Id,
+                matchedExisting);
+        }
+
+        ForgeTask? ResolveParentTask(TaskProposal p)
+        {
+            if (p.ParentTaskId.HasValue)
+            {
+                if (createdById.TryGetValue(p.ParentTaskId.Value, out var batchParent))
+                {
+                    return batchParent;
+                }
+                if (existingById.TryGetValue(p.ParentTaskId.Value, out var existingParent))
+                {
+                    return existingParent;
+                }
+                throw new TaskHierarchyValidationException(
+                    $"Parent task #{p.ParentTaskId.Value} for proposed task '{p.Title}' does not exist in workspace #{workspace.Id}.",
+                    parentTaskId: p.ParentTaskId.Value);
+            }
+
+            if (string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                return null;
+            }
+
+            var rawRef = p.ParentRef.Trim();
+            if (TaskHierarchyValidator.TryParseNumericTaskId(rawRef, out var numericId))
+            {
+                if (createdById.TryGetValue(numericId, out var numBatchParent))
+                {
+                    return numBatchParent;
+                }
+                if (existingById.TryGetValue(numericId, out var numExistingParent))
+                {
+                    return numExistingParent;
+                }
+                throw new TaskHierarchyValidationException(
+                    $"Parent reference '{rawRef}' for proposed task '{p.Title}' does not match any task in workspace #{workspace.Id}.",
+                    parentTaskId: numericId);
+            }
+
+            var normalizedKey = Services.TaskMarkdownSyncService.NormalizeDependencyKey(rawRef);
+            if (createdByTitle.TryGetValue(rawRef, out var batchByTitle))
+            {
+                return batchByTitle;
+            }
+            if (!string.IsNullOrEmpty(normalizedKey) && createdBySlug.TryGetValue(normalizedKey, out var batchBySlug))
+            {
+                return batchBySlug;
+            }
+
+            var existingMatch = existingTasks.FirstOrDefault(t =>
+                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(normalizedKey) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase)));
+
+            if (existingMatch != null)
+            {
+                return existingMatch;
+            }
+
+            throw new TaskHierarchyValidationException(
+                $"Parent reference '{rawRef}' for proposed task '{p.Title}' does not match any task in the proposal batch or workspace #{workspace.Id}.");
+        }
+
+        // 2-pass creation: Epics first so intra-batch children can resolve their parent database IDs.
+        var ordered = prepared
+            .OrderBy(x => x.Kind == TaskKind.Epic ? 0 : 1)
+            .ThenBy(x => x.OriginalIndex)
+            .ToList();
+
+        foreach (var entry in ordered)
+        {
+            var p = entry.Proposal;
+            var parentTask = ResolveParentTask(p);
+            int? resolvedParentId = parentTask?.Id;
+
+            TaskHierarchyValidator.ValidateParentAssignment(
+                taskId: null,
+                workspaceId: workspace.Id,
+                kind: entry.Kind,
+                parentTaskId: resolvedParentId,
+                parentTask: parentTask);
+
+            var suggestedTask = new ForgeTask
+            {
+                WorkspaceId = workspace.Id,
+                Title = p.Title,
+                Description = p.Description,
+                Status = TaskOverallStatus.Suggested,
+                Kind = entry.Kind,
+                ParentTaskId = resolvedParentId,
+                MergeMode = MergeMode.ManualReviewRequired,
+                Difficulty = Services.TaskMarkdownSyncService.ParseDifficultyOrDefault(p.Difficulty),
+                BaseBranch = workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch,
+                Priority = p.Priority > 0 ? p.Priority : TaskPriority.Normal,
+                WorkflowId = entry.WorkflowId,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+
+            await _taskRepository.CreateWithBaselineAsync(
+                suggestedTask,
+                dependsOn: null,
+                createdBy: AuditActors.GetActorForStage(stage.StageId),
+                reason: $"Proposed by stage '{stage.StageId}' during execution of task #{parentStageTask.Id}",
+                cancellationToken: cancellationToken);
+            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(suggestedTask.Id, suggestedTask.Status, cancellationToken);
+
+            createdById[suggestedTask.Id] = suggestedTask;
+            if (!string.IsNullOrWhiteSpace(suggestedTask.Title))
+            {
+                createdByTitle.TryAdd(suggestedTask.Title.Trim(), suggestedTask);
+                createdBySlug.TryAdd(Services.TaskMarkdownSyncService.GenerateSlug(suggestedTask.Title), suggestedTask);
+            }
+
+            if (entry.AttachmentIds.Count > 0)
+            {
+                await AttachmentCitationParser.SetExistingTaskAttachmentLinksAsync(
+                    _attachmentRepository,
+                    workspace.Id,
+                    suggestedTask.Id,
+                    entry.AttachmentIds,
+                    _logger,
+                    cancellationToken);
+            }
+
+            _logger.LogInformation("Triage/Discovery created suggested {Kind} #{NewTaskId}: {Title}", suggestedTask.Kind, suggestedTask.Id, suggestedTask.Title);
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, suggestedTask, cancellationToken);
         }
     }
 }

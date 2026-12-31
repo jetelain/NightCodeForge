@@ -635,6 +635,12 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             return false;
         }
 
+        if (task.Kind == TaskKind.Epic &&
+            !await _mergeAndCascadeCoordinator.IsReadyForExecutionAsync(task.Id, cancellationToken))
+        {
+            return false;
+        }
+
         var pipeline = await _pipelineProvider.GetPipelineAsync(task, cancellationToken);
         var targetStage = (!string.IsNullOrWhiteSpace(task.CurrentStageId) ? pipeline.GetStage(task.CurrentStageId) : null)
             ?? pipeline.InitialStage
@@ -767,6 +773,11 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             Message = $"ForgeTask #{task.Id} was rejected by maintainer. Reason: {rejectionReason}",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
+
+        if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+        {
+            await _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(task.ParentTaskId.Value, cancellationToken);
+        }
     }
 
     public async Task<bool> RestartTaskPipelineAsync(
@@ -991,6 +1002,9 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         return true;
     }
+
+    public Task<bool> TryReevaluateParentEpicAsync(int parentEpicTaskId, CancellationToken cancellationToken = default) =>
+        _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(parentEpicTaskId, cancellationToken);
 
     public Task<int> ResolveWorkflowIdByCodeAsync(string workflowCode, int? workspaceId, CancellationToken cancellationToken = default) =>
         _pipelineProvider.ResolveWorkflowIdByCodeAsync(workflowCode, workspaceId, cancellationToken);

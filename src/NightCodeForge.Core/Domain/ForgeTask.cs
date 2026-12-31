@@ -10,6 +10,8 @@ public class ForgeTask
     public string Title { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public TaskOverallStatus Status { get; set; } = TaskOverallStatus.Suggested;
+    public TaskKind Kind { get; set; } = TaskKind.Task;
+    public int? ParentTaskId { get; set; }
     public TaskOrigin Origin { get; set; } = TaskOrigin.Manual;
     public bool HasExecutionRun { get; set; } = false;
     public int MaxExecutedStageOrder { get; set; } = 0;
@@ -37,6 +39,8 @@ public class ForgeTask
 
     public Workspace? Workspace { get; set; }
     public WorkflowDefinition? Workflow { get; set; }
+    public ForgeTask? ParentTask { get; set; }
+    public ICollection<ForgeTask> ChildTasks { get; set; } = new List<ForgeTask>();
     public ICollection<TaskDependency> Dependencies { get; set; } = new List<TaskDependency>();
     public ICollection<TaskDependency> DependentTasks { get; set; } = new List<TaskDependency>();
     public ICollection<Question> Questions { get; set; } = new List<Question>();
@@ -74,7 +78,10 @@ public record TaskProposal
         int? taskId = null,
         string? difficulty = null,
         IReadOnlyList<int>? attachmentIds = null,
-        string? workflow = null)
+        string? workflow = null,
+        string? kind = null,
+        string? parentRef = null,
+        int? parentTaskId = null)
     {
         Title = title;
         Description = description;
@@ -88,10 +95,13 @@ public record TaskProposal
         Difficulty = difficulty;
         AttachmentIds = attachmentIds;
         Workflow = workflow;
+        Kind = kind;
+        ParentRef = parentRef;
+        ParentTaskId = parentTaskId;
     }
 
     public TaskProposal(string title, string description, int priority, IReadOnlyList<string>? dependsOnTitles = null)
-        : this(title, description, "feature", null, null, priority, dependsOnTitles, null, null, null, null, null)
+        : this(title, description, "feature", null, null, priority, dependsOnTitles, null, null, null, null, null, null, null, null)
     {
     }
 
@@ -107,5 +117,8 @@ public record TaskProposal
     public string? Difficulty { get; init; }
     public IReadOnlyList<int>? AttachmentIds { get; init; }
     public string? Workflow { get; init; }
+    public string? Kind { get; init; }
+    public string? ParentRef { get; init; }
+    public int? ParentTaskId { get; init; }
 }
 

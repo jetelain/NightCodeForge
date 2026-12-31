@@ -11,6 +11,8 @@ public interface ITaskDependencyStore
     Task<IReadOnlyList<int>> GetPrerequisiteTaskIdsAsync(int taskId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<int>> GetDependentTaskIdsAsync(int prerequisiteTaskId, CancellationToken cancellationToken = default);
     Task<TaskOverallStatus?> GetTaskStatusAsync(int taskId, CancellationToken cancellationToken = default);
+    Task<TaskKind> GetTaskKindAsync(int taskId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<(int TaskId, TaskOverallStatus Status)>> GetChildTaskStatusesAsync(int epicTaskId, CancellationToken cancellationToken = default);
     Task UpdateTaskStatusAsync(int taskId, TaskOverallStatus newStatus, CancellationToken cancellationToken = default);
     Task<bool> IsTaskWaitingForHumanAsync(int taskId, CancellationToken cancellationToken = default);
     Task SetWaitingForHumanAsync(int taskId, bool isWaiting, CancellationToken cancellationToken = default);
@@ -24,17 +26,43 @@ public class InMemoryTaskDependencyStore : ITaskDependencyStore
 {
     private readonly object _lock = new();
     private readonly Dictionary<int, TaskOverallStatus> _taskStatuses = new();
+    private readonly Dictionary<int, TaskKind> _taskKinds = new();
+    private readonly Dictionary<int, int?> _taskParents = new();
     private readonly Dictionary<int, int> _taskWorkspaces = new();
     private readonly Dictionary<int, bool> _waitingForHuman = new();
     private readonly List<(int WorkspaceId, int TaskId, int DependsOnTaskId)> _dependencies = new();
 
-    public void AddTask(int taskId, int workspaceId, TaskOverallStatus status = TaskOverallStatus.Open, bool isWaitingForHuman = false)
+    public void AddTask(
+        int taskId,
+        int workspaceId,
+        TaskOverallStatus status = TaskOverallStatus.Open,
+        bool isWaitingForHuman = false,
+        TaskKind kind = TaskKind.Task,
+        int? parentTaskId = null)
     {
         lock (_lock)
         {
             _taskStatuses[taskId] = status;
+            _taskKinds[taskId] = kind;
+            _taskParents[taskId] = parentTaskId;
             _taskWorkspaces[taskId] = workspaceId;
             _waitingForHuman[taskId] = isWaitingForHuman;
+        }
+    }
+
+    public void SetTaskKind(int taskId, TaskKind kind)
+    {
+        lock (_lock)
+        {
+            _taskKinds[taskId] = kind;
+        }
+    }
+
+    public void SetTaskParent(int taskId, int? parentTaskId)
+    {
+        lock (_lock)
+        {
+            _taskParents[taskId] = parentTaskId;
         }
     }
 
@@ -118,6 +146,27 @@ public class InMemoryTaskDependencyStore : ITaskDependencyStore
                 return Task.FromResult<TaskOverallStatus?>(status);
             }
             return Task.FromResult<TaskOverallStatus?>(null);
+        }
+    }
+
+    public Task<TaskKind> GetTaskKindAsync(int taskId, CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            return Task.FromResult(_taskKinds.TryGetValue(taskId, out var kind) ? kind : TaskKind.Task);
+        }
+    }
+
+    public Task<IReadOnlyList<(int TaskId, TaskOverallStatus Status)>> GetChildTaskStatusesAsync(int epicTaskId, CancellationToken cancellationToken = default)
+    {
+        lock (_lock)
+        {
+            IReadOnlyList<(int TaskId, TaskOverallStatus Status)> result = _taskParents
+                .Where(kvp => kvp.Value == epicTaskId && _taskStatuses.ContainsKey(kvp.Key))
+                .Select(kvp => (kvp.Key, _taskStatuses[kvp.Key]))
+                .OrderBy(x => x.Key)
+                .ToList();
+            return Task.FromResult(result);
         }
     }
 

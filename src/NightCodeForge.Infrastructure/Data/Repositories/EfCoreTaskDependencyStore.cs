@@ -61,6 +61,31 @@ public class EfCoreTaskDependencyStore : ITaskDependencyStore
         return task?.Status;
     }
 
+    public async Task<TaskKind> GetTaskKindAsync(int taskId, CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var task = await context.Tasks
+            .AsNoTracking()
+            .Where(i => i.Id == taskId)
+            .Select(i => new { i.Kind })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return task?.Kind ?? TaskKind.Task;
+    }
+
+    public async Task<IReadOnlyList<(int TaskId, TaskOverallStatus Status)>> GetChildTaskStatusesAsync(int epicTaskId, CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var items = await context.Tasks
+            .AsNoTracking()
+            .Where(i => i.ParentTaskId == epicTaskId)
+            .OrderBy(i => i.Id)
+            .Select(i => new { i.Id, i.Status })
+            .ToListAsync(cancellationToken);
+
+        return items.Select(x => (x.Id, x.Status)).ToList();
+    }
+
     public async Task UpdateTaskStatusAsync(int taskId, TaskOverallStatus newStatus, CancellationToken cancellationToken = default)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);

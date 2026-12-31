@@ -113,6 +113,7 @@ public class InMemoryWorkflowRepository : IWorkflowRepository
             Description = wf.Description,
             IsDefault = wf.IsDefault,
             WorkspaceId = wf.WorkspaceId,
+            ExecutionMode = wf.ExecutionMode,
             CreatedAt = wf.CreatedAt,
             UpdatedAt = wf.UpdatedAt,
             Stages = wf.Stages
@@ -128,6 +129,8 @@ public class InMemoryWorkflowRepository : IWorkflowRepository
                     QueueTier = s.QueueTier,
                     Kind = s.Kind,
                     CsharpImplementationType = s.CsharpImplementationType,
+                    IsConflictResolutionTarget = s.IsConflictResolutionTarget,
+                    RequiresNonEmptyDiff = s.RequiresNonEmptyDiff,
                     ConfigurationJson = s.ConfigurationJson,
                     CreatedAt = s.CreatedAt
                 })

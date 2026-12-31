@@ -54,7 +54,10 @@ public sealed record TaskEditRequest(
     string? BaseBranch = null,
     string? Difficulty = null,
     IReadOnlyList<int>? AttachmentIds = null,
-    string? Workflow = null);
+    string? Workflow = null,
+    string? Kind = null,
+    int? ParentTaskId = null,
+    bool ClearParent = false);
 
 /// <summary>Single entry of a batched priority rework.</summary>
 public sealed record TaskPriorityUpdate(int TaskId, int Priority);
@@ -177,6 +180,8 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             title = task.Title,
             description = task.Description,
             status = task.Status,
+            kind = TaskHierarchyValidator.FormatKind(task.Kind),
+            parentTaskId = task.ParentTaskId,
             origin = task.Origin,
             hasExecutionRun = task.HasExecutionRun,
             priority = task.Priority,
@@ -202,6 +207,7 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         ForgeTask task;
         List<string> changes;
         bool dependenciesUpdated;
+        int? previousParentIdToReevaluate = null;
         using (AcquireTaskLockOrThrow(scope.WorkspaceId, request.TaskId))
         {
             task = await LoadEditableTaskAsync(scope, request.TaskId, cancellationToken);
@@ -232,10 +238,55 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 difficulty = ParseDifficulty(request.Difficulty, nameof(request));
             }
 
+            if (request.ClearParent && request.ParentTaskId.HasValue)
+            {
+                throw new ArgumentException("Cannot specify both parentTaskId and clearParent = true.", nameof(request));
+            }
+
+            var effectiveKind = task.Kind;
+            if (request.Kind != null)
+            {
+                effectiveKind = TaskHierarchyValidator.ParseKind(request.Kind, task.Id)
+                    ?? throw new TaskHierarchyValidationException($"Invalid task kind '{request.Kind}'.", task.Id);
+            }
+
+            int? effectiveParentTaskId = request.ClearParent
+                ? null
+                : (request.ParentTaskId.HasValue ? request.ParentTaskId.Value : task.ParentTaskId);
+
+            if (effectiveKind != task.Kind)
+            {
+                var workspaceTasksForGuard = await _taskRepository.GetByWorkspaceIdAsync(scope.WorkspaceId, cancellationToken) ?? Array.Empty<ForgeTask>();
+                var childCount = workspaceTasksForGuard.Count(t => t.ParentTaskId == task.Id);
+                TaskHierarchyValidator.ValidateKindTransition(task.Id, task.Kind, effectiveKind, effectiveParentTaskId, childCount);
+            }
+
+            if (effectiveParentTaskId != task.ParentTaskId || effectiveKind != task.Kind)
+            {
+                ForgeTask? parentEntity = effectiveParentTaskId.HasValue
+                    ? await _taskRepository.GetByIdAsync(effectiveParentTaskId.Value, cancellationToken)
+                    : null;
+                TaskHierarchyValidator.ValidateParentAssignment(task.Id, scope.WorkspaceId, effectiveKind, effectiveParentTaskId, parentEntity);
+            }
+
             WorkflowDefinition? resolvedWorkflow = null;
             if (request.Workflow != null)
             {
                 resolvedWorkflow = await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, request.Workflow, nameof(request), cancellationToken);
+                TaskHierarchyValidator.ValidateWorkflowCompatibility(effectiveKind, resolvedWorkflow, task.Id);
+            }
+            else if (effectiveKind != task.Kind)
+            {
+                if (task.WorkflowId.HasValue && task.WorkflowId.Value > 0)
+                {
+                    var currentWorkflow = await _workflowRepository.GetByIdWithStagesAsync(task.WorkflowId.Value, cancellationToken)
+                        ?? throw new WorkflowNotFoundException(task.WorkflowId.Value);
+                    TaskHierarchyValidator.ValidateWorkflowCompatibility(effectiveKind, currentWorkflow, task.Id);
+                }
+                else if (effectiveKind == TaskKind.Epic)
+                {
+                    resolvedWorkflow = await ResolveDefaultEpicWorkflowOrThrowAsync(scope.WorkspaceId, task.Id, cancellationToken);
+                }
             }
 
             var baseBranch = request.BaseBranch?.Trim();
@@ -346,6 +397,23 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 task.Difficulty = difficulty.Value;
             }
 
+            if (effectiveKind != task.Kind)
+            {
+                changes.Add($"kind {TaskHierarchyValidator.FormatKind(task.Kind)} -> {TaskHierarchyValidator.FormatKind(effectiveKind)}");
+                task.Kind = effectiveKind;
+            }
+
+            if (effectiveParentTaskId != task.ParentTaskId)
+            {
+                if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+                {
+                    previousParentIdToReevaluate = task.ParentTaskId.Value;
+                }
+                changes.Add($"parentTaskId {task.ParentTaskId?.ToString() ?? "none"} -> {effectiveParentTaskId?.ToString() ?? "none"}");
+                task.ParentTaskId = effectiveParentTaskId;
+                task.ParentTask = null;
+            }
+
             if (resolvedWorkflow != null && task.WorkflowId != resolvedWorkflow.Id)
             {
                 changes.Add($"workflow {task.WorkflowId?.ToString() ?? "default"} -> {resolvedWorkflow.Code} (#{resolvedWorkflow.Id})");
@@ -385,6 +453,11 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         if (dependenciesUpdated)
         {
             await _lifecycleMutationCoordinator.TryScheduleOpenTaskIfReadyAsync(task.Id, cancellationToken);
+        }
+
+        if (previousParentIdToReevaluate.HasValue)
+        {
+            await _lifecycleMutationCoordinator.TryReevaluateParentEpicAsync(previousParentIdToReevaluate.Value, cancellationToken);
         }
 
         await BroadcastAsync(scope, task, $"{scope.EffectiveActorDisplayName} edited task #{task.Id}: {string.Join("; ", changes)}", CanonicalToolNames.EditTask, cancellationToken);
@@ -464,39 +537,54 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
     public async Task<string> RemoveTaskAsync(BacklogToolScope scope, int taskId, string? reason, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(scope);
-        using var taskLock = AcquireTaskLockOrThrow(scope.WorkspaceId, taskId);
-        var task = await LoadEditableTaskAsync(scope, taskId, cancellationToken);
-
-        var graph = await _taskRepository.GetWorkspaceDependenciesAsync(scope.WorkspaceId, cancellationToken);
-        var dependentIds = graph.Where(kv => kv.Value.Contains(taskId)).Select(kv => kv.Key).ToList();
-        if (dependentIds.Count > 0)
+        ForgeTask task;
+        string? trimmedReason;
+        int? parentEpicIdToReevaluate = null;
+        using (AcquireTaskLockOrThrow(scope.WorkspaceId, taskId))
         {
-            var dependents = await _taskRepository.GetByIdsAsync(dependentIds, cancellationToken);
-            var active = dependents
-                .Where(t => t.Status is not (TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected or TaskOverallStatus.Triage))
-                .Select(t => t.Id)
-                .OrderBy(id => id)
-                .ToList();
-            if (active.Count > 0)
+            task = await LoadEditableTaskAsync(scope, taskId, cancellationToken);
+
+            var graph = await _taskRepository.GetWorkspaceDependenciesAsync(scope.WorkspaceId, cancellationToken);
+            var dependentIds = graph.Where(kv => kv.Value.Contains(taskId)).Select(kv => kv.Key).ToList();
+            if (dependentIds.Count > 0)
             {
-                throw new InvalidOperationException(
-                    $"Task #{taskId} cannot be removed because active task(s) depend on it: {string.Join(", ", active.Select(id => $"#{id}"))}. " +
-                    "Remove or re-link those dependents first.");
+                var dependents = await _taskRepository.GetByIdsAsync(dependentIds, cancellationToken);
+                var active = dependents
+                    .Where(t => t.Status is not (TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected or TaskOverallStatus.Triage))
+                    .Select(t => t.Id)
+                    .OrderBy(id => id)
+                    .ToList();
+                if (active.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Task #{taskId} cannot be removed because active task(s) depend on it: {string.Join(", ", active.Select(id => $"#{id}"))}. " +
+                        "Remove or re-link those dependents first.");
+                }
             }
+
+            trimmedReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+            task.Status = TaskOverallStatus.Cancelled;
+            task.IsWaitingForHuman = false;
+            task.UpdatedAt = DateTime.UtcNow;
+            if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+            {
+                parentEpicIdToReevaluate = task.ParentTaskId.Value;
+            }
+
+            var changeReason = trimmedReason == null
+                ? $"{scope.EffectiveActorDisplayName} removed (cancelled) task"
+                : $"{scope.EffectiveActorDisplayName} removed (cancelled) task: {trimmedReason}";
+            await _taskRepository.UpdateWithHistoryAsync(task, Array.Empty<int>(), scope.EffectiveActor, changeReason, cancellationToken);
+
+            await SyncMarkdownAsync(scope, task, cancellationToken);
+            await ArchiveMarkdownAsync(scope, task, cancellationToken);
         }
 
-        var trimmedReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
-        task.Status = TaskOverallStatus.Cancelled;
-        task.IsWaitingForHuman = false;
-        task.UpdatedAt = DateTime.UtcNow;
+        if (parentEpicIdToReevaluate.HasValue)
+        {
+            await _lifecycleMutationCoordinator.TryReevaluateParentEpicAsync(parentEpicIdToReevaluate.Value, cancellationToken);
+        }
 
-        var changeReason = trimmedReason == null
-            ? $"{scope.EffectiveActorDisplayName} removed (cancelled) task"
-            : $"{scope.EffectiveActorDisplayName} removed (cancelled) task: {trimmedReason}";
-        await _taskRepository.UpdateWithHistoryAsync(task, Array.Empty<int>(), scope.EffectiveActor, changeReason, cancellationToken);
-
-        await SyncMarkdownAsync(scope, task, cancellationToken);
-        await ArchiveMarkdownAsync(scope, task, cancellationToken);
         await BroadcastAsync(scope, task, $"{scope.EffectiveActorDisplayName} removed task #{task.Id}" + (trimmedReason == null ? string.Empty : $": {trimmedReason}"), CanonicalToolNames.RemoveTask, cancellationToken);
 
         return $"Task #{task.Id} removed (status Cancelled).";
@@ -514,8 +602,15 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         }
 
         // Pre-validate every entry before mutating anything so a batch fails fast without partial writes.
-        foreach (var proposal in proposals)
+        var prepared = new List<(
+            int OriginalIndex,
+            TaskProposal Proposal,
+            TaskKind Kind,
+            int? WorkflowId)>(proposals.Count);
+
+        for (var i = 0; i < proposals.Count; i++)
         {
+            var proposal = proposals[i];
             if (proposal == null || string.IsNullOrWhiteSpace(proposal.Title))
             {
                 throw new ArgumentException("Task title cannot be empty.", nameof(proposals));
@@ -528,9 +623,24 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 ParseDifficulty(proposal.Difficulty, nameof(proposals));
             }
 
+            var kind = TaskHierarchyValidator.ParseKind(proposal.Kind) ?? TaskKind.Task;
+            if (kind == TaskKind.Epic && (proposal.ParentTaskId.HasValue || !string.IsNullOrWhiteSpace(proposal.ParentRef)))
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Proposed Epic '{proposal.Title}' cannot declare a parent task. Only 1-level Epic hierarchies are supported.");
+            }
+
+            int? resolvedWorkflowId = null;
             if (!string.IsNullOrWhiteSpace(proposal.Workflow))
             {
-                await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, proposal.Workflow, nameof(proposals), cancellationToken);
+                var wf = await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, proposal.Workflow, nameof(proposals), cancellationToken);
+                TaskHierarchyValidator.ValidateWorkflowCompatibility(kind, wf);
+                resolvedWorkflowId = wf.Id;
+            }
+            else if (kind == TaskKind.Epic)
+            {
+                var epicWf = await ResolveDefaultEpicWorkflowOrThrowAsync(scope.WorkspaceId, taskId: null, cancellationToken);
+                resolvedWorkflowId = epicWf.Id;
             }
 
             if (proposal.DependsOnIds is { Count: > 0 })
@@ -554,34 +664,119 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                     proposal.Description,
                     cancellationToken);
             }
+
+            prepared.Add((i, proposal, kind, resolvedWorkflowId));
         }
 
-        IReadOnlyList<ForgeTask>? workspaceTasks = proposals.Any(p => p.DependsOnTitles is { Count: > 0 })
-            ? await _taskRepository.GetByWorkspaceIdAsync(scope.WorkspaceId, cancellationToken)
-            : null;
+        bool needsWorkspaceTasks = proposals.Any(p =>
+            p.DependsOnTitles is { Count: > 0 } ||
+            p.ParentTaskId.HasValue ||
+            !string.IsNullOrWhiteSpace(p.ParentRef));
+        IReadOnlyList<ForgeTask> workspaceTasks = needsWorkspaceTasks
+            ? await _taskRepository.GetByWorkspaceIdAsync(scope.WorkspaceId, cancellationToken) ?? Array.Empty<ForgeTask>()
+            : Array.Empty<ForgeTask>();
 
-        if (proposals.Count == 1)
+        // Pre-validate EVERY parent reference against existing workspace tasks and pending batch entries
+        // BEFORE inserting any task so invalid child references produce zero partial writes.
+        foreach (var entry in prepared)
         {
-            var single = proposals[0];
-            var singleDeps = ResolveProposalDependencies(single, workspaceTasks, Array.Empty<ForgeTask>());
-            var (_, singleJson) = await ProposeSingleTaskAsync(
-                scope,
-                single.Title,
-                single.Description,
-                single.Priority,
-                singleDeps,
-                single.Difficulty,
-                single.AttachmentIds,
-                single.Workflow,
-                cancellationToken);
-            return singleJson;
+            var p = entry.Proposal;
+            if (!p.ParentTaskId.HasValue && string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                continue;
+            }
+
+            if (p.ParentTaskId.HasValue && !string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                if (TaskHierarchyValidator.TryParseNumericTaskId(p.ParentRef, out var refId) && refId == p.ParentTaskId.Value)
+                {
+                    // Consistent duplicate specification — validate below via ParentTaskId.
+                }
+                else
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Proposed task '{p.Title}' specifies conflicting parentTaskId ({p.ParentTaskId.Value}) and parentRef ('{p.ParentRef.Trim()}').",
+                        parentTaskId: p.ParentTaskId.Value);
+                }
+            }
+
+            if (p.ParentTaskId.HasValue)
+            {
+                var existingById = workspaceTasks.FirstOrDefault(t => t.Id == p.ParentTaskId.Value);
+                TaskHierarchyValidator.ValidateParentAssignment(
+                    taskId: null,
+                    scope.WorkspaceId,
+                    entry.Kind,
+                    p.ParentTaskId.Value,
+                    existingById);
+                continue;
+            }
+
+            var rawRef = p.ParentRef!.Trim();
+            if (TaskHierarchyValidator.TryParseNumericTaskId(rawRef, out var numericId))
+            {
+                var existingByNum = workspaceTasks.FirstOrDefault(t => t.Id == numericId);
+                TaskHierarchyValidator.ValidateParentAssignment(
+                    taskId: null,
+                    scope.WorkspaceId,
+                    entry.Kind,
+                    numericId,
+                    existingByNum);
+                continue;
+            }
+
+            var normalizedKey = TaskMarkdownSyncService.NormalizeDependencyKey(rawRef);
+            var matchedBatch = prepared.FirstOrDefault(x =>
+                x.OriginalIndex != entry.OriginalIndex &&
+                (string.Equals(x.Proposal.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+                 (!string.IsNullOrEmpty(normalizedKey) && string.Equals(TaskMarkdownSyncService.GenerateSlug(x.Proposal.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase))));
+            if (matchedBatch.Proposal != null)
+            {
+                if (matchedBatch.Kind != TaskKind.Epic)
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Parent reference '{rawRef}' for proposed task '{p.Title}' targets proposed task '{matchedBatch.Proposal.Title}', which has kind '{matchedBatch.Kind}'. Only tasks with kind 'Epic' may be parents.");
+                }
+                continue;
+            }
+
+            var matchedExisting = workspaceTasks.FirstOrDefault(t =>
+                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(normalizedKey) && string.Equals(TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase)));
+            if (matchedExisting == null)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Parent reference '{rawRef}' for proposed task '{p.Title}' could not be resolved to any existing or pending task in workspace #{scope.WorkspaceId}.");
+            }
+
+            TaskHierarchyValidator.ValidateParentAssignment(
+                taskId: null,
+                scope.WorkspaceId,
+                entry.Kind,
+                matchedExisting.Id,
+                matchedExisting);
         }
 
-        var createdTasks = new List<JsonElement>(proposals.Count);
+        // 2-pass creation: Epics first so children in the same batch can reference them by slug, title, or ID.
+        var ordered = prepared
+            .OrderBy(x => x.Kind == TaskKind.Epic ? 0 : 1)
+            .ThenBy(x => x.OriginalIndex)
+            .ToList();
+
+        var createdByIndex = new Dictionary<int, (ForgeTask Entity, string Json)>(proposals.Count);
         var createdEntities = new List<ForgeTask>(proposals.Count);
 
-        foreach (var p in proposals)
+        foreach (var entry in ordered)
         {
+            var p = entry.Proposal;
+            var parentTask = ResolveProposalParentTask(scope.WorkspaceId, p, workspaceTasks, createdEntities);
+            TaskHierarchyValidator.ValidateParentAssignment(
+                taskId: null,
+                scope.WorkspaceId,
+                entry.Kind,
+                parentTask?.Id,
+                parentTask);
+
             var deps = ResolveProposalDependencies(p, workspaceTasks, createdEntities);
 
             var (created, singleResultJson) = await ProposeSingleTaskAsync(
@@ -593,13 +788,77 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 p.Difficulty,
                 p.AttachmentIds,
                 p.Workflow,
+                entry.Kind,
+                parentTask?.Id,
+                entry.WorkflowId,
                 cancellationToken);
 
             createdEntities.Add(created);
-            createdTasks.Add(JsonSerializer.Deserialize<JsonElement>(singleResultJson));
+            createdByIndex[entry.OriginalIndex] = (created, singleResultJson);
         }
 
+        if (proposals.Count == 1)
+        {
+            return createdByIndex[0].Json;
+        }
+
+        var createdTasks = Enumerable.Range(0, proposals.Count)
+            .Select(idx => JsonSerializer.Deserialize<JsonElement>(createdByIndex[idx].Json))
+            .ToList();
+
         return JsonSerializer.Serialize(createdTasks, JsonOptions);
+    }
+
+    private static ForgeTask? ResolveProposalParentTask(
+        int workspaceId,
+        TaskProposal proposal,
+        IReadOnlyList<ForgeTask> workspaceTasks,
+        IReadOnlyList<ForgeTask> createdBatchTasks)
+    {
+        var allCandidates = createdBatchTasks.Concat(workspaceTasks).ToList();
+
+        if (proposal.ParentTaskId.HasValue)
+        {
+            var matchById = allCandidates.FirstOrDefault(t => t.Id == proposal.ParentTaskId.Value);
+            if (matchById == null)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Parent task #{proposal.ParentTaskId.Value} for proposed task '{proposal.Title}' does not exist in workspace #{workspaceId}.",
+                    parentTaskId: proposal.ParentTaskId.Value);
+            }
+            return matchById;
+        }
+
+        if (string.IsNullOrWhiteSpace(proposal.ParentRef))
+        {
+            return null;
+        }
+
+        var rawRef = proposal.ParentRef.Trim();
+        if (TaskHierarchyValidator.TryParseNumericTaskId(rawRef, out var numericId))
+        {
+            var matchByNum = allCandidates.FirstOrDefault(t => t.Id == numericId);
+            if (matchByNum == null)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Parent task #{numericId} for proposed task '{proposal.Title}' does not exist in workspace #{workspaceId}.",
+                    parentTaskId: numericId);
+            }
+            return matchByNum;
+        }
+
+        var normalizedKey = TaskMarkdownSyncService.NormalizeDependencyKey(rawRef);
+        var matchByTitleOrSlug = allCandidates.FirstOrDefault(t =>
+            string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrEmpty(normalizedKey) && string.Equals(TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase)));
+
+        if (matchByTitleOrSlug == null)
+        {
+            throw new TaskHierarchyValidationException(
+                $"Parent reference '{rawRef}' for proposed task '{proposal.Title}' could not be resolved to any existing or pending task in workspace #{workspaceId}.");
+        }
+
+        return matchByTitleOrSlug;
     }
 
     private static IReadOnlyList<int>? ResolveProposalDependencies(
@@ -658,11 +917,14 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
         BacklogToolScope scope,
         string title,
         string description,
-        int? priority = null,
-        IReadOnlyList<int>? dependsOnIds = null,
-        string? difficulty = null,
-        IReadOnlyList<int>? attachmentIds = null,
-        string? workflow = null,
+        int? priority,
+        IReadOnlyList<int>? dependsOnIds,
+        string? difficulty,
+        IReadOnlyList<int>? attachmentIds,
+        string? workflow,
+        TaskKind kind,
+        int? parentTaskId,
+        int? preResolvedWorkflowId,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scope);
@@ -680,10 +942,11 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             ? ParseDifficulty(difficulty, nameof(difficulty))
             : TaskDifficulty.Standard;
 
-        int? effWorkflowId = null;
-        if (!string.IsNullOrWhiteSpace(workflow))
+        int? effWorkflowId = preResolvedWorkflowId;
+        if (!effWorkflowId.HasValue && !string.IsNullOrWhiteSpace(workflow))
         {
             var resolvedWorkflow = await ResolveWorkflowOrThrowAsync(scope.WorkspaceId, workflow, nameof(workflow), cancellationToken);
+            TaskHierarchyValidator.ValidateWorkflowCompatibility(kind, resolvedWorkflow);
             effWorkflowId = resolvedWorkflow.Id;
         }
 
@@ -720,6 +983,8 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             Title = trimmedTitle,
             Description = trimmedDescription,
             Status = scope.IsTriage ? TaskOverallStatus.Suggested : TaskOverallStatus.Draft,
+            Kind = kind,
+            ParentTaskId = parentTaskId,
             Priority = effPriority,
             Difficulty = effDifficulty,
             WorkflowId = effWorkflowId,
@@ -825,6 +1090,25 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
                 paramName);
         }
 
+        return workflow;
+    }
+
+    private async Task<WorkflowDefinition> ResolveDefaultEpicWorkflowOrThrowAsync(
+        int workspaceId,
+        int? taskId,
+        CancellationToken cancellationToken)
+    {
+        var workflow = await _workflowRepository.FindByCodeAsync(
+            StandardWorkflowDefinitions.EpicVerificationCode,
+            workspaceId,
+            cancellationToken);
+        if (workflow == null)
+        {
+            throw new WorkflowNotFoundException(
+                $"Default Epic workflow '{StandardWorkflowDefinitions.EpicVerificationCode}' is not seeded for workspace #{workspaceId}.");
+        }
+
+        TaskHierarchyValidator.ValidateWorkflowCompatibility(TaskKind.Epic, workflow, taskId);
         return workflow;
     }
 

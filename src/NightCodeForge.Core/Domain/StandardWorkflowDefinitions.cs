@@ -9,6 +9,7 @@ public static class StandardWorkflowDefinitions
 {
     public const string Standard3AgentCode = "standard-3-agent";
     public const string DocsAndSkillsCode = "docs-and-skills";
+    public const string EpicVerificationCode = "epic-verification";
 
     public const string ScopeGuardStageId = "deterministic-scope-guard";
     public const string PostReviewGuardStageId = "deterministic-post-review-guard";

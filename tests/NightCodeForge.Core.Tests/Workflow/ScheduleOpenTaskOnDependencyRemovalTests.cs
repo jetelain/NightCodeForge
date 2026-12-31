@@ -676,6 +676,12 @@ public class ScheduleOpenTaskOnDependencyRemovalTests
         public Task<TaskOverallStatus?> GetTaskStatusAsync(int taskId, CancellationToken cancellationToken = default) =>
             _inner.GetTaskStatusAsync(taskId, cancellationToken);
 
+        public Task<TaskKind> GetTaskKindAsync(int taskId, CancellationToken cancellationToken = default) =>
+            _inner.GetTaskKindAsync(taskId, cancellationToken);
+
+        public Task<IReadOnlyList<(int TaskId, TaskOverallStatus Status)>> GetChildTaskStatusesAsync(int epicTaskId, CancellationToken cancellationToken = default) =>
+            _inner.GetChildTaskStatusesAsync(epicTaskId, cancellationToken);
+
         public Task UpdateTaskStatusAsync(int taskId, TaskOverallStatus newStatus, CancellationToken cancellationToken = default) =>
             _inner.UpdateTaskStatusAsync(taskId, newStatus, cancellationToken);
 

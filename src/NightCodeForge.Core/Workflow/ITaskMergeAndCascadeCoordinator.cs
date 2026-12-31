@@ -1,3 +1,4 @@
+using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 
@@ -29,6 +30,7 @@ public interface ITaskMergeAndCascadeCoordinator
     Task<IWorkflowPipeline> GetPipelineAsync(ForgeTask task, CancellationToken cancellationToken = default);
     Task<bool> EnsureReadyForExecutionAsync(ForgeTask task, CancellationToken cancellationToken = default);
     Task<bool> IsReadyForExecutionAsync(int taskId, CancellationToken cancellationToken = default);
+    Task<TaskReadinessEvaluation> EvaluateReadinessAsync(int taskId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<int>> GetUnclosedPrerequisiteIdsAsync(int taskId, IEnumerable<int>? candidatePrerequisiteIds = null, CancellationToken cancellationToken = default);
     Task SetTaskDependenciesAsync(int workspaceId, int taskId, IEnumerable<int> prerequisiteTaskIds, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<int>> GetPrerequisiteTaskIdsFromStoreAsync(int taskId, CancellationToken cancellationToken = default);
@@ -81,6 +83,10 @@ public interface ITaskMergeAndCascadeCoordinator
     Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(
         int workspaceId,
         Action<int>? cancelActiveExecution,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> TryReevaluateParentEpicAsync(
+        int parentEpicTaskId,
         CancellationToken cancellationToken = default);
 
     Task InitiateConflictResolutionAsync(

@@ -260,6 +260,8 @@ public class AppDbContext : DbContext
             b.HasKey(i => i.Id);
             b.Property(i => i.Title).IsRequired().HasMaxLength(512);
             b.Property(i => i.Status).HasConversion<int>();
+            b.Property(i => i.Kind).HasConversion<int>().HasDefaultValue(TaskKind.Task);
+            b.Property(i => i.ParentTaskId);
             b.Property(i => i.Origin).HasConversion<int>().HasDefaultValue(TaskOrigin.Manual);
             b.Property(i => i.HasExecutionRun).HasDefaultValue(false);
             b.Property(i => i.MaxExecutedStageOrder).HasDefaultValue(0);
@@ -282,8 +284,14 @@ public class AppDbContext : DbContext
             b.Property(i => i.Version).HasDefaultValue(1);
 
             b.HasIndex(i => i.WorkspaceId);
+            b.HasIndex(i => new { i.WorkspaceId, i.ParentTaskId });
             b.HasIndex(i => new { i.WorkspaceId, i.Origin, i.Status });
             b.HasIndex(i => new { i.WorkspaceId, i.HasExecutionRun });
+
+            b.HasOne(i => i.ParentTask)
+                .WithMany(p => p.ChildTasks)
+                .HasForeignKey(i => i.ParentTaskId)
+                .OnDelete(DeleteBehavior.Restrict);
 
             b.HasOne(i => i.Workflow)
                 .WithMany(w => w.Tasks)
@@ -852,6 +860,11 @@ public class AppDbContext : DbContext
     public const string AddWorkflowCapabilitiesAndExecutionModeMigrationId = "20261231064936_AddWorkflowCapabilitiesAndExecutionMode";
 
     /// <summary>
+    /// Migration ID for adding ForgeTask.Kind and 1-level ParentTaskId hierarchy (Step 12.54B).
+    /// </summary>
+    public const string AddTaskKindAndParentHierarchyMigrationId = "20261231071900_AddTaskKindAndParentHierarchy";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>
@@ -1146,6 +1159,17 @@ VALUES ('" + AddSandboxCustomizationMigrationId + @"', '10.0.12');";
                 {
                     cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
 VALUES ('" + AddWorkflowCapabilitiesAndExecutionModeMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Tasks') WHERE name IN ('Kind', 'ParentTaskId');";
+                var taskHierarchyColumnsCount = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken));
+
+                if (taskHierarchyColumnsCount == 2)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddTaskKindAndParentHierarchyMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
             }

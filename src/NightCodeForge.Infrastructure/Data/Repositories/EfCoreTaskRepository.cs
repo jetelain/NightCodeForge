@@ -201,6 +201,8 @@ public class EfCoreTaskRepository : ITaskRepository
             var authoritativeVersion = existing.Version;
             var authoritativeMergeMode = existing.MergeMode;
             var authoritativeDifficulty = existing.Difficulty;
+            var authoritativeKind = existing.Kind;
+            var authoritativeParentTaskId = existing.ParentTaskId;
             var authoritativePriority = existing.Priority;
             var authoritativeTitle = existing.Title;
             var authoritativeDescription = existing.Description;
@@ -242,6 +244,12 @@ public class EfCoreTaskRepository : ITaskRepository
                     target.Version = authoritativeVersion;
                     target.MergeMode = authoritativeMergeMode;
                     target.Difficulty = authoritativeDifficulty;
+                    target.Kind = authoritativeKind;
+                    if (target.ParentTaskId != authoritativeParentTaskId)
+                    {
+                        target.ParentTaskId = authoritativeParentTaskId;
+                        target.ParentTask = null;
+                    }
                     target.Priority = authoritativePriority;
                     target.Title = authoritativeTitle;
                     target.Description = authoritativeDescription;

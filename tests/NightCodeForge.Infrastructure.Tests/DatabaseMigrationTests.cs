@@ -84,7 +84,7 @@ public class DatabaseMigrationTests : IDisposable
             historyRows.Add((reader.GetString(0), reader.GetString(1)));
         }
 
-        Assert.Equal(21, historyRows.Count);
+        Assert.Equal(22, historyRows.Count);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.InitialCreateMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddAgentProfileContextWindowTokensMigrationId);
@@ -106,6 +106,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.RemapThinkingEffortAndDropThinkingTokenBudgetMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddSandboxCustomizationMigrationId);
         Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddWorkflowCapabilitiesAndExecutionModeMigrationId);
+        Assert.Contains(historyRows, h => h.MigrationId == AppDbContext.AddTaskKindAndParentHierarchyMigrationId);
 
         using var colCmd = _inMemoryConnection.CreateCommand();
         colCmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('AgentProfiles') WHERE name = 'MaxOutputTokens';";
@@ -279,7 +280,7 @@ public class DatabaseMigrationTests : IDisposable
         Assert.Null(ex);
 
         var appliedMigrations = (await context.Database.GetAppliedMigrationsAsync()).ToList();
-        Assert.Equal(21, appliedMigrations.Count);
+        Assert.Equal(22, appliedMigrations.Count);
         Assert.Contains(AppDbContext.InitialCreateMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddPortalScopingAndExecutionFlagsMigrationId, appliedMigrations);
         Assert.Contains(AppDbContext.AddAgentProfileContextWindowTokensMigrationId, appliedMigrations);
@@ -640,5 +641,73 @@ ORDER BY Id;";
             Assert.Equal(System.Text.Json.JsonValueKind.Null, downDoc.RootElement.GetProperty("Difficult").GetProperty("ThinkingEffort").ValueKind);
             Assert.Equal(System.Text.Json.JsonValueKind.Null, downDoc.RootElement.GetProperty("Expert").ValueKind);
         }
+    }
+
+    [Fact]
+    public async Task AddTaskKindAndParentHierarchy_AddsDefaults_AndRestrictsParentDelete()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseSqlite(_inMemoryConnection)
+            .Options;
+
+        await using var context = new AppDbContext(options);
+        await context.EnsureDatabaseCreatedAndWalAsync();
+
+        var ws = new Workspace
+        {
+            Name = "HierarchyTestWs",
+            RepositoryPath = "/tmp/hierarchy-ws",
+            DefaultBaseBranch = "main"
+        };
+        context.Workspaces.Add(ws);
+        await context.SaveChangesAsync();
+
+        var epic = new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Parent Epic",
+            Description = "Epic objective",
+            Kind = TaskKind.Epic,
+            Status = TaskOverallStatus.Open,
+            BaseBranch = "main"
+        };
+        var defaultTask = new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Default Task",
+            Description = "Standard task",
+            Status = TaskOverallStatus.Open,
+            BaseBranch = "main"
+        };
+        context.Tasks.AddRange(epic, defaultTask);
+        await context.SaveChangesAsync();
+
+        var child = new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Child Task",
+            Description = "Child deliverable",
+            ParentTaskId = epic.Id,
+            Status = TaskOverallStatus.Open,
+            BaseBranch = "main"
+        };
+        context.Tasks.Add(child);
+        await context.SaveChangesAsync();
+
+        using (var cmd = _inMemoryConnection.CreateCommand())
+        {
+            cmd.CommandText = "SELECT Kind, ParentTaskId FROM Tasks WHERE Id = $id;";
+            cmd.Parameters.AddWithValue("$id", defaultTask.Id);
+            using var reader = await cmd.ExecuteReaderAsync();
+            Assert.True(await reader.ReadAsync());
+            Assert.Equal(0, reader.GetInt32(0));
+            Assert.True(reader.IsDBNull(1));
+        }
+
+        // Delete on a fresh DbContext so SQLite's ON DELETE RESTRICT foreign key constraint fires directly
+        await using var deleteContext = new AppDbContext(options);
+        var epicToDelete = await deleteContext.Tasks.SingleAsync(t => t.Id == epic.Id);
+        deleteContext.Tasks.Remove(epicToDelete);
+        await Assert.ThrowsAsync<DbUpdateException>(() => deleteContext.SaveChangesAsync());
     }
 }

@@ -11,7 +11,14 @@ public class TaskFrontmatter
     public int? Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public string? Workspace { get; set; }
+    [YamlMember(Alias = "status")]
     public string? Status { get; set; }
+
+    [YamlMember(Alias = "kind")]
+    public string? Kind { get; set; }
+
+    [YamlMember(Alias = "parent")]
+    public object? Parent { get; set; }
     
     [YamlMember(Alias = "origin")]
     public string? Origin { get; set; }

@@ -55,6 +55,9 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
     public Task<bool> IsReadyForExecutionAsync(int taskId, CancellationToken cancellationToken = default) =>
         _dependencyEngine.IsReadyForExecutionAsync(taskId, cancellationToken);
 
+    public Task<TaskReadinessEvaluation> EvaluateReadinessAsync(int taskId, CancellationToken cancellationToken = default) =>
+        _dependencyEngine.EvaluateReadinessAsync(taskId, cancellationToken);
+
     public async Task<IReadOnlyList<int>> GetUnclosedPrerequisiteIdsAsync(
         int taskId,
         IEnumerable<int>? candidatePrerequisiteIds = null,
@@ -136,19 +139,13 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
     {
         ArgumentNullException.ThrowIfNull(task);
 
-        var isReady = await _dependencyEngine.IsReadyForExecutionAsync(task.Id, cancellationToken);
-        if (isReady)
+        var evaluation = await _dependencyEngine.EvaluateReadinessAsync(task.Id, cancellationToken);
+        if (evaluation.IsReady)
         {
             return true;
         }
 
-        var isWaiting = await _dependencyStore.IsTaskWaitingForHumanAsync(task.Id, cancellationToken);
-        var status = await _dependencyStore.GetTaskStatusAsync(task.Id, cancellationToken);
-        string reason = isWaiting
-            ? "waiting for human clarification input"
-            : (status != TaskOverallStatus.Open && status != TaskOverallStatus.Reviewed && status != TaskOverallStatus.Implemented)
-                ? $"not in an executable status (Status: {status})"
-                : "waiting on prerequisite tasks before execution";
+        string reason = evaluation.DescribeBlockReason();
 
         _logger.LogInformation("ForgeTask #{TaskId} is not ready for execution ({Reason}); waiting.", task.Id, reason);
         await _taskRepository.AddExecutionLogAsync(new ExecutionLog
@@ -360,14 +357,25 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             throw new KeyNotFoundException($"ForgeTask #{taskId} not found.");
         }
 
-        using var lockReleaser = await _workspacePreparer.AcquireWorkspaceLockAsync(task.WorkspaceId, cancellationToken);
-        var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
-        if (workspace == null)
+        CompleteTaskResult result;
+        using (await _workspacePreparer.AcquireWorkspaceLockAsync(task.WorkspaceId, cancellationToken))
         {
-            throw new InvalidOperationException($"Workspace #{task.WorkspaceId} not found.");
+            var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
+            if (workspace == null)
+            {
+                throw new InvalidOperationException($"Workspace #{task.WorkspaceId} not found.");
+            }
+
+            result = await CompleteTaskAndCascadeInternalAsync(task, workspace, finalCommitMessage, cancellationToken);
         }
 
-        return await CompleteTaskAndCascadeInternalAsync(task, workspace, finalCommitMessage, cancellationToken);
+        // Re-evaluate parent Epic strictly AFTER releasing WorkspaceLock to avoid AB-BA deadlock with TaskLock(epic) -> WorkspaceLock.
+        if (result.Status == CompleteTaskStatus.Completed && task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+        {
+            await TryReevaluateParentEpicAsync(task.ParentTaskId.Value, cancellationToken);
+        }
+
+        return result;
     }
 
     public async Task<CompleteTaskResult> CompleteTaskAndCascadeInternalAsync(
@@ -547,109 +555,122 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
 
         cancelActiveExecution?.Invoke(taskId);
 
-        using var lockReleaser = await _workspacePreparer.AcquireWorkspaceLockAsync(initialTask.WorkspaceId, cancellationToken);
-        var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
-            ?? throw new KeyNotFoundException($"ForgeTask #{taskId} not found.");
-
-        if (task.Status == TaskOverallStatus.Closed)
+        int? parentEpicIdToReevaluate = null;
+        CompleteTaskResult closeResult;
+        using (await _workspacePreparer.AcquireWorkspaceLockAsync(initialTask.WorkspaceId, cancellationToken))
         {
-            return new CompleteTaskResult(CompleteTaskStatus.Completed);
-        }
+            var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+                ?? throw new KeyNotFoundException($"ForgeTask #{taskId} not found.");
 
-        if (task.Status is TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled)
-        {
-            throw new TaskCannotBeModifiedException(
-                task.Id,
-                $"ForgeTask #{task.Id} cannot be closed because it is already in terminal status {task.Status}.");
-        }
+            if (task.Status == TaskOverallStatus.Closed)
+            {
+                return new CompleteTaskResult(CompleteTaskStatus.Completed);
+            }
 
-        var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
-        if (workspace == null)
-        {
-            throw new InvalidOperationException($"Workspace #{task.WorkspaceId} not found.");
-        }
+            if (task.Status is TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled)
+            {
+                throw new TaskCannotBeModifiedException(
+                    task.Id,
+                    $"ForgeTask #{task.Id} cannot be closed because it is already in terminal status {task.Status}.");
+            }
 
-        var pr = await _workspacePreparer.VerifyAndSyncExternallyMergedPullRequestAsync(task, workspace, cancellationToken);
+            var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
+            if (workspace == null)
+            {
+                throw new InvalidOperationException($"Workspace #{task.WorkspaceId} not found.");
+            }
 
-        if (!string.IsNullOrWhiteSpace(pr.MergeCommitSha))
-        {
-            task.SquashCommitSha = pr.MergeCommitSha;
-        }
+            var pr = await _workspacePreparer.VerifyAndSyncExternallyMergedPullRequestAsync(task, workspace, cancellationToken);
 
-        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
-        {
+            if (!string.IsNullOrWhiteSpace(pr.MergeCommitSha))
+            {
+                task.SquashCommitSha = pr.MergeCommitSha;
+            }
+
+            if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
+            {
+                try
+                {
+                    _jobQueue.Delete(task.LastHangfireJobId);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex, "Failed to delete Hangfire job {JobId} while closing externally merged Task #{TaskId}", task.LastHangfireJobId, task.Id);
+                }
+                task.LastHangfireJobId = null;
+            }
+
+            TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Closed, clearCurrentStageId: true);
+
+            var reason = $"ForgeTask #{task.Id} closed after GitHub Pull Request #{task.PullRequestNumber} was merged.";
+
+            var conversations = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken)
+                ?? Array.Empty<Conversation>();
+            foreach (var conversation in conversations.Where(c =>
+                c.Status is StageExecutionStatus.Running or StageExecutionStatus.WaitingForHuman or StageExecutionStatus.Interrupted or StageExecutionStatus.Pending))
+            {
+                await _taskRepository.CompleteConversationAsync(
+                    conversation.Id,
+                    StageExecutionStatus.Cancelled,
+                    summary: reason,
+                    cancellationToken: cancellationToken);
+            }
+
+            await _taskRepository.UpdateWithHistoryAsync(
+                task,
+                dependsOn: null,
+                changedBy: changedBy,
+                reason: reason,
+                cancellationToken: cancellationToken);
+            await _dependencyStore.UpdateTaskStatusAsync(task.Id, TaskOverallStatus.Closed, cancellationToken);
+            await _dependencyStore.SetWaitingForHumanAsync(task.Id, false, cancellationToken);
+            await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+            await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, "completed", CancellationToken.None);
+            await _workspacePreparer.DeleteTaskBranchSafeAsync(workspace, task.Id, "completed", CancellationToken.None);
+            await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, "completed", cancellationToken);
+
             try
             {
-                _jobQueue.Delete(task.LastHangfireJobId);
+                await _streamer.BroadcastAsync(new AgentActivityEvent(
+                    Guid.NewGuid().ToString("N"),
+                    task.Id,
+                    StandardStageIds.Merge,
+                    AgentActivityKind.StageCompleted,
+                    reason,
+                    DateTime.UtcNow,
+                    new Dictionary<string, object?> { ["StageKind"] = "Deterministic" }), cancellationToken);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to delete Hangfire job {JobId} while closing externally merged Task #{TaskId}", task.LastHangfireJobId, task.Id);
+                _logger.LogDebug(ex, "Failed to publish external merge closure event for task #{TaskId}", task.Id);
             }
-            task.LastHangfireJobId = null;
+
+            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+            {
+                TaskId = task.Id,
+                Level = LogLevel.Information,
+                Message = reason,
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
+            await CascadeUnblockDependentTasksAsync(task, cancellationToken);
+
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+            await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, task, cancellationToken);
+            await _workspacePreparer.MirrorTaskClosedAsync(task, workspace, cancellationToken);
+
+            parentEpicIdToReevaluate = task.ParentTaskId;
+            closeResult = new CompleteTaskResult(CompleteTaskStatus.Completed);
         }
 
-        TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Closed, clearCurrentStageId: true);
-
-        var reason = $"ForgeTask #{task.Id} closed after GitHub Pull Request #{task.PullRequestNumber} was merged.";
-
-        var conversations = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken)
-            ?? Array.Empty<Conversation>();
-        foreach (var conversation in conversations.Where(c =>
-            c.Status is StageExecutionStatus.Running or StageExecutionStatus.WaitingForHuman or StageExecutionStatus.Interrupted or StageExecutionStatus.Pending))
+        // Re-evaluate parent Epic strictly AFTER releasing WorkspaceLock to avoid AB-BA deadlock with TaskLock(epic) -> WorkspaceLock.
+        if (parentEpicIdToReevaluate.HasValue && parentEpicIdToReevaluate.Value > 0)
         {
-            await _taskRepository.CompleteConversationAsync(
-                conversation.Id,
-                StageExecutionStatus.Cancelled,
-                summary: reason,
-                cancellationToken: cancellationToken);
+            await TryReevaluateParentEpicAsync(parentEpicIdToReevaluate.Value, cancellationToken);
         }
 
-        await _taskRepository.UpdateWithHistoryAsync(
-            task,
-            dependsOn: null,
-            changedBy: changedBy,
-            reason: reason,
-            cancellationToken: cancellationToken);
-        await _dependencyStore.UpdateTaskStatusAsync(task.Id, TaskOverallStatus.Closed, cancellationToken);
-        await _dependencyStore.SetWaitingForHumanAsync(task.Id, false, cancellationToken);
-        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
-
-        await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, "completed", CancellationToken.None);
-        await _workspacePreparer.DeleteTaskBranchSafeAsync(workspace, task.Id, "completed", CancellationToken.None);
-        await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, "completed", cancellationToken);
-
-        try
-        {
-            await _streamer.BroadcastAsync(new AgentActivityEvent(
-                Guid.NewGuid().ToString("N"),
-                task.Id,
-                StandardStageIds.Merge,
-                AgentActivityKind.StageCompleted,
-                reason,
-                DateTime.UtcNow,
-                new Dictionary<string, object?> { ["StageKind"] = "Deterministic" }), cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Failed to publish external merge closure event for task #{TaskId}", task.Id);
-        }
-
-        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
-        {
-            TaskId = task.Id,
-            Level = LogLevel.Information,
-            Message = reason,
-            Timestamp = DateTime.UtcNow
-        }, cancellationToken);
-
-        await CascadeUnblockDependentTasksAsync(task, cancellationToken);
-
-        await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
-        await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, task, cancellationToken);
-        await _workspacePreparer.MirrorTaskClosedAsync(task, workspace, cancellationToken);
-
-        return new CompleteTaskResult(CompleteTaskStatus.Completed);
+        return closeResult;
     }
 
     public Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(
@@ -730,6 +751,103 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                 await _taskRepository.UpdateSchedulingStateAsync(unblockedTask.Id, jobId, isDeferredByPause: false, cancellationToken);
             }
         }
+    }
+
+    public async Task<bool> TryReevaluateParentEpicAsync(
+        int parentEpicTaskId,
+        CancellationToken cancellationToken = default)
+    {
+        if (parentEpicTaskId <= 0)
+        {
+            return false;
+        }
+
+        var initialEpic = await _taskRepository.GetByIdAsync(parentEpicTaskId, cancellationToken);
+        if (initialEpic == null)
+        {
+            throw new TaskNotFoundException(parentEpicTaskId, $"Parent Epic task #{parentEpicTaskId} was not found in task repository.");
+        }
+
+        if (initialEpic.Kind != TaskKind.Epic)
+        {
+            _logger.LogWarning("Skipping parent Epic re-evaluation for task #{TaskId} because its kind is {Kind}.", initialEpic.Id, initialEpic.Kind);
+            return false;
+        }
+
+        using var lockReleaser = await _workspacePreparer.AcquireTaskLockAsync(initialEpic.WorkspaceId, initialEpic.Id, cancellationToken);
+
+        var epicTask = await _taskRepository.GetByIdAsync(parentEpicTaskId, cancellationToken);
+        if (epicTask == null)
+        {
+            throw new TaskNotFoundException(parentEpicTaskId, $"Parent Epic task #{parentEpicTaskId} was not found in task repository.");
+        }
+
+        if (epicTask.Kind != TaskKind.Epic)
+        {
+            _logger.LogWarning("Skipping parent Epic re-evaluation for task #{TaskId} because its kind is {Kind}.", epicTask.Id, epicTask.Kind);
+            return false;
+        }
+
+        if (epicTask.Status != TaskOverallStatus.Open || epicTask.IsWaitingForHuman)
+        {
+            _logger.LogDebug(
+                "Skipping auto-enqueue for parent Epic #{EpicId} because status is {Status} (WaitingForHuman: {IsWaitingForHuman}).",
+                epicTask.Id, epicTask.Status, epicTask.IsWaitingForHuman);
+            return false;
+        }
+
+        if (epicTask.HasExecutionRun)
+        {
+            _logger.LogInformation(
+                "Skipping auto-enqueue for parent Epic #{EpicId} because it is already in-flight.",
+                epicTask.Id);
+            return false;
+        }
+
+        if (_jobQueue.IsJobActive(epicTask.LastHangfireJobId))
+        {
+            _logger.LogInformation(
+                "Skipping auto-enqueue for parent Epic #{EpicId} because job '{JobId}' is already active.",
+                epicTask.Id, epicTask.LastHangfireJobId);
+            return false;
+        }
+
+        var isReady = await _dependencyEngine.IsReadyForExecutionAsync(epicTask.Id, cancellationToken);
+        if (!isReady)
+        {
+            return false;
+        }
+
+        _logger.LogInformation(
+            "All gating conditions satisfied for parent Epic #{EpicId} (Priority: {Priority}); auto-enqueueing initial verification stage.",
+            epicTask.Id, epicTask.Priority);
+
+        var epicPipeline = await _pipelineProvider.GetPipelineAsync(epicTask, cancellationToken);
+        var initialStage = epicPipeline.InitialStage
+            ?? throw new WorkflowValidationException($"Workflow does not contain an initial stage for Epic #{epicTask.Id}.");
+
+        if (!string.IsNullOrWhiteSpace(epicTask.LastHangfireJobId))
+        {
+            await _taskRepository.UpdateLastHangfireJobIdAsync(epicTask.Id, null, cancellationToken);
+            epicTask.LastHangfireJobId = null;
+        }
+
+        var jobId = _jobQueue.EnqueueStage(epicTask.Id, initialStage.QueueTier, epicTask.Priority);
+        epicTask.IsDeferredByPause = false;
+        epicTask.LastHangfireJobId = jobId;
+        await _taskRepository.UpdateSchedulingStateAsync(epicTask.Id, jobId, isDeferredByPause: false, cancellationToken);
+
+        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+        {
+            TaskId = epicTask.Id,
+            StageId = initialStage.StageId,
+            Level = LogLevel.Information,
+            Source = AuditActors.TaskOrchestrator,
+            Message = $"Epic #{epicTask.Id} unblocked after all active child tasks closed; auto-enqueued to stage '{initialStage.StageId}' ({initialStage.QueueTier}, JobId: {jobId}).",
+            Timestamp = DateTime.UtcNow
+        }, cancellationToken);
+
+        return true;
     }
 
     public async Task InitiateConflictResolutionAsync(

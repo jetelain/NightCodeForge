@@ -130,6 +130,15 @@ public enum WorkflowStageKind
 }
 
 /// <summary>
+/// Categorizes a ForgeTask as a standard deliverable task or a business-objective Epic container.
+/// </summary>
+public enum TaskKind
+{
+    Task = 0,
+    Epic = 1
+}
+
+/// <summary>
 /// Determines how a workflow executes relative to repository branches.
 /// </summary>
 public enum WorkflowExecutionMode
