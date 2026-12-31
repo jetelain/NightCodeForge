@@ -442,17 +442,17 @@ public class OperationsTelemetryUiService : IDisposable
 
     public static string FormatRetryBadgeLabel(LlmCallRecord? call)
     {
-        if (call == null || call.RetryAttempt <= 0) return string.Empty;
-        return call.MaxRetries > 0
+        if (!HasRetryAttempt(call)) return string.Empty;
+        return call!.MaxRetries > 0
             ? string.Create(CultureInfo.InvariantCulture, $"Retry {call.RetryAttempt}/{call.MaxRetries}")
             : string.Create(CultureInfo.InvariantCulture, $"Retry {call.RetryAttempt}");
     }
 
     public static string FormatRetryNotice(LlmCallRecord? call)
     {
-        if (call == null || call.RetryAttempt <= 0) return string.Empty;
+        if (!HasRetryAttempt(call)) return string.Empty;
         var badge = FormatRetryBadgeLabel(call);
-        return !string.IsNullOrWhiteSpace(call.LastRetryReason)
+        return !string.IsNullOrWhiteSpace(call!.LastRetryReason)
             ? $"{badge} — {call.LastRetryReason}"
             : badge;
     }

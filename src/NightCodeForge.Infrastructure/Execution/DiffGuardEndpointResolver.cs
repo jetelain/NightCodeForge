@@ -305,10 +305,7 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
 
         // Match registry-prefixed model IDs (e.g., "hf.co/org/security-judge:latest" matching "org/security-judge")
         var registryMatches = trimmedIds
-            .Where(id => id.EndsWith("/" + candidate, StringComparison.OrdinalIgnoreCase) ||
-                         id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase) ||
-                         (!candidate.Contains(':', StringComparison.Ordinal) &&
-                          id.Contains("/" + baseCandidate + ":", StringComparison.OrdinalIgnoreCase)))
+            .Where(id => ModelFamilyNormalizer.MatchesRegistryPrefixedModelId(id, candidate, baseCandidate))
             .ToList();
 
         if (registryMatches.Count > 0)

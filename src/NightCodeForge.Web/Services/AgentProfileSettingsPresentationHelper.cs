@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using NightCodeForge.Agents.Acp;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Web.Services;
 
@@ -194,8 +195,7 @@ public static class AgentProfileSettingsPresentationHelper
 
         if (Uri.TryCreate(trimmedUri, UriKind.Absolute, out var absoluteUri))
         {
-            if (string.Equals(absoluteUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(absoluteUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            if (ApiKeyEndpointNormalizer.IsHttpOrHttps(absoluteUri))
             {
                 return $"{absoluteUri.PathAndQuery}#{trimmedAnchor}";
             }

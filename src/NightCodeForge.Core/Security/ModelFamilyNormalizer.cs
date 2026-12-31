@@ -82,4 +82,23 @@ public static class ModelFamilyNormalizer
                !string.IsNullOrEmpty(familyB) &&
                string.Equals(familyA, familyB, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="id"/> matches a registry-prefixed form of
+    /// <paramref name="candidate"/> or its untagged <paramref name="baseCandidate"/>.
+    /// </summary>
+    public static bool MatchesRegistryPrefixedModelId(string id, string candidate, string baseCandidate)
+    {
+        if (string.IsNullOrWhiteSpace(id) ||
+            string.IsNullOrWhiteSpace(candidate) ||
+            string.IsNullOrWhiteSpace(baseCandidate))
+        {
+            return false;
+        }
+
+        return id.EndsWith("/" + candidate, StringComparison.OrdinalIgnoreCase) ||
+               id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase) ||
+               (!candidate.Contains(':', StringComparison.Ordinal) &&
+                id.Contains("/" + baseCandidate + ":", StringComparison.OrdinalIgnoreCase));
+    }
 }

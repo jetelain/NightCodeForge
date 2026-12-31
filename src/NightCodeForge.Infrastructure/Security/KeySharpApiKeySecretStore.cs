@@ -14,6 +14,9 @@ namespace NightCodeForge.Infrastructure.Security;
 /// </summary>
 public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
 {
+    internal const string KeyringOperationFailedLogTemplate =
+        "Failed to {Operation} {CredentialDescription} {Preposition} OS keyring ({ErrorType}): {BackendMessage}";
+
     private readonly ILogger<KeySharpApiKeySecretStore> _logger;
     private readonly string _package;
     private readonly string _openAiService;
@@ -404,7 +407,7 @@ public sealed class KeySharpApiKeySecretStore : IApiKeySecretStore
         var details = string.IsNullOrWhiteSpace(errorMessage) ? "Unknown keyring error." : errorMessage;
         _logger.LogError(
             exception,
-            "Failed to {Operation} {CredentialDescription} {Preposition} OS keyring ({ErrorType}): {BackendMessage}",
+            KeyringOperationFailedLogTemplate,
             operation,
             credentialDescription,
             preposition,

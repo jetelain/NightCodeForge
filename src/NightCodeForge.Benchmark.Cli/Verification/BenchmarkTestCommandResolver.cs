@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Core.Domain;
 
@@ -23,6 +24,11 @@ internal static partial class BenchmarkTestCommandResolver
     internal const string NpmGlobalPrefix = "/tmp/ncf-npm-global";
     internal const string NpmCacheDir = "/tmp/ncf-npm-cache";
     internal const string PnpmStoreDir = "/tmp/ncf-pnpm-store";
+    internal const string PythonRequirementsInstallLoop =
+        "(for req in requirements/tests.txt requirements/test.txt requirements-test.txt test-requirements.txt requirements/dev.txt requirements-dev.txt requirements.txt; do ";
+    internal const string NodePackageLockInstallBranch =
+        "elif [ -f package-lock.json ]; then (npm ci || npm ci --ignore-scripts || npm install --ignore-scripts); ";
+
     internal const string NodeDepsReadyMarker = "node_modules/.ncf-bench-deps-ok";
     private const string JestJUnitPrefix = "/tmp/ncf-jest-junit";
     private const string MochaJUnitPrefix = "/tmp/ncf-mocha-junit";
@@ -150,9 +156,7 @@ internal static partial class BenchmarkTestCommandResolver
                 {
                     normalized = normalized[2..];
                 }
-                if (string.IsNullOrWhiteSpace(normalized) ||
-                    Path.IsPathRooted(normalized) ||
-                    normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(seg => seg == ".."))
+                if (BenchmarkWorkspaceManager.IsInvalidRelativePath(normalized))
                 {
                     continue;
                 }
@@ -752,9 +756,7 @@ internal static partial class BenchmarkTestCommandResolver
             }
 
             var relPath = rawTest[..separatorIdx].Trim().Replace('\\', '/').TrimStart('/');
-            if (string.IsNullOrWhiteSpace(relPath) ||
-                Path.IsPathRooted(relPath) ||
-                relPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(seg => seg == ".."))
+            if (BenchmarkWorkspaceManager.IsInvalidRelativePath(relPath))
             {
                 return command;
             }
@@ -1006,7 +1008,7 @@ internal static partial class BenchmarkTestCommandResolver
 
         string BuildVenvInstallBody(string targetVenvDir) =>
             $"if [ ! -d {targetVenvDir}/bin ]; then python3 -m venv {targetVenvDir}; fi && " +
-            "(for req in requirements/tests.txt requirements/test.txt requirements-test.txt test-requirements.txt requirements/dev.txt requirements-dev.txt requirements.txt; do " +
+            PythonRequirementsInstallLoop +
             $"[ -f \"$req\" ] && {targetVenvDir}/bin/pip install -q {constraintArg}-r \"$req\" || true; done) && " +
             "(if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ]; then " +
             $"{targetVenvDir}/bin/pip install -q {constraintArg}-e . || {targetVenvDir}/bin/pip install -q {constraintArg}--no-build-isolation -e . || true; fi) && " +
@@ -1081,7 +1083,7 @@ internal static partial class BenchmarkTestCommandResolver
             "elif [ -f yarn.lock ]; then " +
             $"{BuildEnsureNodePackageManagerGuard("yarn")} && " +
             "(yarn install --frozen-lockfile || yarn install --frozen-lockfile --ignore-scripts || yarn install --ignore-scripts); " +
-            "elif [ -f package-lock.json ]; then (npm ci || npm ci --ignore-scripts || npm install --ignore-scripts); " +
+            NodePackageLockInstallBranch +
             "else (npm install || npm install --ignore-scripts); fi && " +
             $"if [ -d node_modules ]; then touch {NodeDepsReadyMarker}; fi; " +
             "fi";

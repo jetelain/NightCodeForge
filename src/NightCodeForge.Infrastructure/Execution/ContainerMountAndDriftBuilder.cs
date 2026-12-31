@@ -10,6 +10,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Infrastructure.Execution;
@@ -118,7 +119,7 @@ public partial class ContainerMountAndDriftBuilder
     private const string DockerTargetWslPrefix = "wsl";
     private const string DefaultDockerExecutable = "docker";
     private const string DefaultWslExecutable = "wsl.exe";
-    private const string ManagedAlternateBaseImagePrefix = "nightcodeforge-agent";
+    private const string ManagedAlternateBaseImagePrefix = WorkspaceContainerConfigStore.ManagedAlternateBaseImagePrefix;
     private static readonly TimeSpan ImageClockSkewTolerance = TimeSpan.FromMinutes(5);
     private static readonly string[] BaseImageRegistryFailureMarkers =
     [
@@ -2921,7 +2922,7 @@ public partial class ContainerMountAndDriftBuilder
         return image.StartsWith("ncf-agent-base", StringComparison.OrdinalIgnoreCase) ||
                image.StartsWith("ncf-agent-", StringComparison.OrdinalIgnoreCase) ||
                image.StartsWith("ncf-stack-", StringComparison.OrdinalIgnoreCase) ||
-               image.StartsWith("nightcodeforge-agent", StringComparison.OrdinalIgnoreCase);
+               image.StartsWith(ManagedAlternateBaseImagePrefix, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -68,6 +68,8 @@ public static partial class WorkspaceContainerConfigStore
         PropertyNameCaseInsensitive = true
     };
 
+    public const string ManagedAlternateBaseImagePrefix = "nightcodeforge-agent";
+
     private static readonly HashSet<string> LegacyManagedAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         "ncf-agent-base",
@@ -78,7 +80,7 @@ public static partial class WorkspaceContainerConfigStore
         "ncf-agent-base:v4",
         "ncf-agent-base:v5",
         "ncf-agent-base:v6",
-        "nightcodeforge-agent",
+        ManagedAlternateBaseImagePrefix,
         "nightcodeforge-agent:latest",
         "nightcodeforge-agent:v1",
         "nightcodeforge-agent:v2",

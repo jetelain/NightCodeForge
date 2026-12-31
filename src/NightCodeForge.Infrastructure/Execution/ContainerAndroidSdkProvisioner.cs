@@ -476,7 +476,7 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
             TargetArchitecture: nativeArch,
             CustomDockerfilePath: null,
             IsBaseImage: false,
-            ExtraPathDirectories: ["/opt/java/openjdk/bin"],
+            ExtraPathDirectories: [ContainerStackImageBuilder.JavaBinPath],
             StackEnvironmentVariables: new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 [ContainerExecutorOptions.JavaHomeEnvVarName] = "/opt/java/openjdk"

@@ -134,29 +134,11 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
         NotifyAfterSave(saved.Snapshot, saved.ChangedOverride);
     }
 
-    public void RemoveWorkspaceBinding(Guid workspaceUid)
-    {
-        if (workspaceUid == Guid.Empty)
-        {
-            return;
-        }
-
-        (MachineBindingsDocument Snapshot, MachineRoutingTargetOverride? ChangedOverride) saved;
-        lock (_gate)
-        {
-            RefreshCacheIfChangedOnDisk();
-            if (!_cachedDocument.Workspaces.ContainsKey(workspaceUid))
-            {
-                return;
-            }
-
-            var updated = CloneDocument(_cachedDocument);
-            updated.Workspaces.Remove(workspaceUid);
-            saved = SaveLocked(updated);
-        }
-
-        NotifyAfterSave(saved.Snapshot, saved.ChangedOverride);
-    }
+    public void RemoveWorkspaceBinding(Guid workspaceUid) =>
+        RemoveDocumentEntry(
+            workspaceUid,
+            doc => doc.Workspaces.ContainsKey(workspaceUid),
+            doc => doc.Workspaces.Remove(workspaceUid));
 
     public string? GetSandboxReferencePath(Guid refMountUid)
     {
@@ -197,9 +179,18 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
         NotifyAfterSave(saved.Snapshot, saved.ChangedOverride);
     }
 
-    public void RemoveSandboxReferencePath(Guid refMountUid)
+    public void RemoveSandboxReferencePath(Guid refMountUid) =>
+        RemoveDocumentEntry(
+            refMountUid,
+            doc => doc.SandboxReferencePaths.ContainsKey(refMountUid),
+            doc => doc.SandboxReferencePaths.Remove(refMountUid));
+
+    private void RemoveDocumentEntry(
+        Guid entryUid,
+        Func<MachineBindingsDocument, bool> containsEntry,
+        Action<MachineBindingsDocument> removeEntry)
     {
-        if (refMountUid == Guid.Empty)
+        if (entryUid == Guid.Empty)
         {
             return;
         }
@@ -208,13 +199,13 @@ public sealed class FileMachineBindingsStore : IMachineBindingsStore
         lock (_gate)
         {
             RefreshCacheIfChangedOnDisk();
-            if (!_cachedDocument.SandboxReferencePaths.ContainsKey(refMountUid))
+            if (!containsEntry(_cachedDocument))
             {
                 return;
             }
 
             var updated = CloneDocument(_cachedDocument);
-            updated.SandboxReferencePaths.Remove(refMountUid);
+            removeEntry(updated);
             saved = SaveLocked(updated);
         }
 

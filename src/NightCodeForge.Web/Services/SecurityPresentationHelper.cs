@@ -914,10 +914,7 @@ public static class SecurityPresentationHelper
             return true;
         }
 
-        return id.EndsWith("/" + candidate, StringComparison.OrdinalIgnoreCase) ||
-               id.EndsWith("/" + baseCandidate, StringComparison.OrdinalIgnoreCase) ||
-               (!candidate.Contains(':', StringComparison.Ordinal) &&
-                id.Contains("/" + baseCandidate + ":", StringComparison.OrdinalIgnoreCase));
+        return ModelFamilyNormalizer.MatchesRegistryPrefixedModelId(id, candidate, baseCandidate);
     }
 
     private static string GetSastScannerShortName(SecurityScannerReport? report) =>

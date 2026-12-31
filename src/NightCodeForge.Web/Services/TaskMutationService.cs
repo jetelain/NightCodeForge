@@ -237,24 +237,7 @@ public class TaskMutationService : ITaskMutationService
             AuditActors.User,
             cancellationToken);
 
-        task.Status = TaskOverallStatus.Suggested;
-        task.CurrentStageId = string.Empty;
-        task.HasExecutionRun = false;
-        task.MaxExecutedStageOrder = 0;
-        task.PipelineDataJson = "{}";
-        task.IsWaitingForHuman = false;
-        task.InterruptedStageId = null;
-        task.InterruptedAgentProfileId = null;
-        task.IsDeferredByPause = false;
-        task.LastHangfireJobId = null;
-        task.SquashCommitSha = null;
-        task.PullRequestNumber = null;
-        task.PullRequestUrl = null;
-        if (result.HadExecutionRun)
-        {
-            task.FeatureBranch = string.Empty;
-        }
-        task.UpdatedAt = DateTime.UtcNow;
+        task.ResetToSuggested(clearFeatureBranch: result.HadExecutionRun, updatedAt: DateTime.UtcNow);
 
         _ideationCoordinator.MarkWorkspaceContextDirty(task.WorkspaceId);
         await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);

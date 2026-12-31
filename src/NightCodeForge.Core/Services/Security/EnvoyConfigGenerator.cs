@@ -29,6 +29,15 @@ public sealed partial class EnvoyConfigGenerator : IEnvoyConfigGenerator
     private const string BlackholeConnectTimeout = "1s";
     private const string BlockedResponseDetailsCel = "response.code_details == 'direct_response' || response.code_details == 'route_not_found'";
     private const string AllowedResponseDetailsCel = "response.code_details != 'direct_response' && response.code_details != 'route_not_found'";
+    private const string OriginalDstFilterTypeUrl = "type.googleapis.com/envoy.extensions.filters.listener.original_dst.v3.OriginalDst";
+    private const string HttpInspectorFilterTypeUrl = "type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector";
+    private const string TlsInspectorFilterTypeUrl = "type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector";
+    private const string HttpConnectionManagerTypeUrl = "type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager";
+    private const string TcpProxyFilterTypeUrl = "type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy";
+    private const string RouterHttpFilterTypeUrl = "type.googleapis.com/envoy.extensions.filters.http.router.v3.Router";
+    private const string DynamicForwardProxyFilterTypeUrl = "type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig";
+    private const string StdoutAccessLogTypeUrl = "type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog";
+    private const string CelExpressionFilterTypeUrl = "type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter";
 
     [GeneratedRegex(@"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")]
     private static partial Regex DnsLabelRegex();
@@ -294,73 +303,35 @@ public sealed partial class EnvoyConfigGenerator : IEnvoyConfigGenerator
 
     private static void AppendTransparentHttpListener(StringBuilder sb, IReadOnlyList<string> allowedDomains)
     {
-        sb.AppendLine($"    - name: {TransparentHttpListenerName}");
-        sb.AppendLine("      address:");
-        sb.AppendLine("        socket_address:");
-        sb.AppendLine($"          address: {EnvoyAnyAddress}");
-        sb.AppendLine($"          port_value: {ContainerEgressConstants.TransparentHttpPort}");
+        AppendListenerHeader(sb, TransparentHttpListenerName, ContainerEgressConstants.TransparentHttpPort);
         sb.AppendLine("      listener_filters:");
-        sb.AppendLine("        - name: envoy.filters.listener.original_dst");
-        sb.AppendLine("          typed_config:");
-        sb.AppendLine("            \"@type\": type.googleapis.com/envoy.extensions.filters.listener.original_dst.v3.OriginalDst");
-        sb.AppendLine("        - name: envoy.filters.listener.http_inspector");
-        sb.AppendLine("          typed_config:");
-        sb.AppendLine("            \"@type\": type.googleapis.com/envoy.extensions.filters.listener.http_inspector.v3.HttpInspector");
-        sb.AppendLine("      filter_chains:");
-        sb.AppendLine("        - filters:");
-        sb.AppendLine("            - name: envoy.filters.network.http_connection_manager");
-        sb.AppendLine("              typed_config:");
-        sb.AppendLine("                \"@type\": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager");
-        sb.AppendLine("                stat_prefix: transparent_http");
+        AppendListenerFilter(sb, "envoy.filters.listener.original_dst", OriginalDstFilterTypeUrl);
+        AppendListenerFilter(sb, "envoy.filters.listener.http_inspector", HttpInspectorFilterTypeUrl);
+        AppendHttpConnectionManagerPrefix(sb, "transparent_http");
         AppendHttpAccessLogs(sb, indent: "                ");
-        sb.AppendLine("                route_config:");
-        sb.AppendLine("                  name: transparent_http_routes");
-        sb.AppendLine("                  ignore_port_in_host_matching: true");
-        sb.AppendLine("                  virtual_hosts:");
+        AppendRouteConfigHeader(sb, "transparent_http_routes");
         if (allowedDomains.Count > 0)
         {
-            sb.AppendLine("                    - name: allowed_http_domains");
-            sb.AppendLine("                      domains:");
-            foreach (var domain in allowedDomains)
-            {
-                sb.AppendLine($"                        - {FormatYamlSingleQuoted(domain)}");
-            }
+            AppendVirtualHostDomains(sb, "allowed_http_domains", allowedDomains);
             sb.AppendLine("                      routes:");
             sb.AppendLine("                        - match:");
             sb.AppendLine("                            prefix: \"/\"");
             sb.AppendLine("                          route:");
             sb.AppendLine($"                            cluster: {OriginalDstClusterName}");
         }
-        sb.AppendLine("                    - name: blocked_http_domains");
-        sb.AppendLine("                      domains:");
-        sb.AppendLine("                        - \"*\"");
+        AppendVirtualHostDomains(sb, "blocked_http_domains", null);
         sb.AppendLine("                      routes:");
-        sb.AppendLine("                        - match:");
-        sb.AppendLine("                            prefix: \"/\"");
-        sb.AppendLine("                          direct_response:");
-        sb.AppendLine($"                            status: {HttpBlockedStatusCode}");
-        sb.AppendLine("                            body:");
-        sb.AppendLine($"                              inline_string: {FormatYamlSingleQuoted(ContainerEgressConstants.BlockedResponseBody)}");
+        AppendBlockedDirectResponseRoute(sb, isConnectMatcher: false);
         sb.AppendLine("                http_filters:");
-        sb.AppendLine("                  - name: envoy.filters.http.router");
-        sb.AppendLine("                    typed_config:");
-        sb.AppendLine("                      \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router");
+        AppendRouterHttpFilter(sb);
     }
 
     private static void AppendTransparentHttpsListener(StringBuilder sb, IReadOnlyList<string> allowedDomains)
     {
-        sb.AppendLine($"    - name: {TransparentHttpsListenerName}");
-        sb.AppendLine("      address:");
-        sb.AppendLine("        socket_address:");
-        sb.AppendLine($"          address: {EnvoyAnyAddress}");
-        sb.AppendLine($"          port_value: {ContainerEgressConstants.TransparentHttpsPort}");
+        AppendListenerHeader(sb, TransparentHttpsListenerName, ContainerEgressConstants.TransparentHttpsPort);
         sb.AppendLine("      listener_filters:");
-        sb.AppendLine("        - name: envoy.filters.listener.original_dst");
-        sb.AppendLine("          typed_config:");
-        sb.AppendLine("            \"@type\": type.googleapis.com/envoy.extensions.filters.listener.original_dst.v3.OriginalDst");
-        sb.AppendLine("        - name: envoy.filters.listener.tls_inspector");
-        sb.AppendLine("          typed_config:");
-        sb.AppendLine("            \"@type\": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector");
+        AppendListenerFilter(sb, "envoy.filters.listener.original_dst", OriginalDstFilterTypeUrl);
+        AppendListenerFilter(sb, "envoy.filters.listener.tls_inspector", TlsInspectorFilterTypeUrl);
         sb.AppendLine("      filter_chains:");
         if (allowedDomains.Count > 0)
         {
@@ -371,52 +342,25 @@ public sealed partial class EnvoyConfigGenerator : IEnvoyConfigGenerator
                 sb.AppendLine($"              - {FormatYamlSingleQuoted(domain)}");
             }
             sb.AppendLine("          filters:");
-            sb.AppendLine("            - name: envoy.filters.network.tcp_proxy");
-            sb.AppendLine("              typed_config:");
-            sb.AppendLine("                \"@type\": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy");
-            sb.AppendLine("                stat_prefix: allowed_tls");
-            sb.AppendLine($"                cluster: {OriginalDstClusterName}");
-            AppendTlsAccessLog(sb, ContainerEgressConstants.ActionAllowed, "%UPSTREAM_HOST%", indent: "                ");
+            AppendTcpProxyFilter(sb, "allowed_tls", OriginalDstClusterName, ContainerEgressConstants.ActionAllowed, "%UPSTREAM_HOST%");
         }
         sb.AppendLine("        - filters:");
-        sb.AppendLine("            - name: envoy.filters.network.tcp_proxy");
-        sb.AppendLine("              typed_config:");
-        sb.AppendLine("                \"@type\": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy");
-        sb.AppendLine("                stat_prefix: blocked_tls");
-        sb.AppendLine($"                cluster: {BlackholeClusterName}");
-        AppendTlsAccessLog(sb, ContainerEgressConstants.ActionBlocked, "%DOWNSTREAM_LOCAL_ADDRESS%", indent: "                ");
+        AppendTcpProxyFilter(sb, "blocked_tls", BlackholeClusterName, ContainerEgressConstants.ActionBlocked, "%DOWNSTREAM_LOCAL_ADDRESS%");
     }
 
     private static void AppendExplicitProxyListener(StringBuilder sb, IReadOnlyList<string> allowedDomains)
     {
-        sb.AppendLine($"    - name: {ExplicitProxyListenerName}");
-        sb.AppendLine("      address:");
-        sb.AppendLine("        socket_address:");
-        sb.AppendLine($"          address: {EnvoyAnyAddress}");
-        sb.AppendLine($"          port_value: {ContainerEgressConstants.ExplicitProxyPort}");
-        sb.AppendLine("      filter_chains:");
-        sb.AppendLine("        - filters:");
-        sb.AppendLine("            - name: envoy.filters.network.http_connection_manager");
-        sb.AppendLine("              typed_config:");
-        sb.AppendLine("                \"@type\": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager");
-        sb.AppendLine("                stat_prefix: explicit_proxy");
+        AppendListenerHeader(sb, ExplicitProxyListenerName, ContainerEgressConstants.ExplicitProxyPort);
+        AppendHttpConnectionManagerPrefix(sb, "explicit_proxy");
         sb.AppendLine("                http_protocol_options:");
         sb.AppendLine("                  allow_connect: true");
         sb.AppendLine("                upgrade_configs:");
         sb.AppendLine("                  - upgrade_type: CONNECT");
         AppendHttpAccessLogs(sb, indent: "                ");
-        sb.AppendLine("                route_config:");
-        sb.AppendLine("                  name: explicit_proxy_routes");
-        sb.AppendLine("                  ignore_port_in_host_matching: true");
-        sb.AppendLine("                  virtual_hosts:");
+        AppendRouteConfigHeader(sb, "explicit_proxy_routes");
         if (allowedDomains.Count > 0)
         {
-            sb.AppendLine("                    - name: allowed_explicit_domains");
-            sb.AppendLine("                      domains:");
-            foreach (var domain in allowedDomains)
-            {
-                sb.AppendLine($"                        - {FormatYamlSingleQuoted(domain)}");
-            }
+            AppendVirtualHostDomains(sb, "allowed_explicit_domains", allowedDomains);
             sb.AppendLine("                      routes:");
             sb.AppendLine("                        - match:");
             sb.AppendLine("                            connect_matcher: {}");
@@ -431,32 +375,102 @@ public sealed partial class EnvoyConfigGenerator : IEnvoyConfigGenerator
             sb.AppendLine("                          route:");
             sb.AppendLine($"                            cluster: {DynamicForwardProxyClusterName}");
         }
-        sb.AppendLine("                    - name: blocked_explicit_domains");
-        sb.AppendLine("                      domains:");
-        sb.AppendLine("                        - \"*\"");
+        AppendVirtualHostDomains(sb, "blocked_explicit_domains", null);
         sb.AppendLine("                      routes:");
-        sb.AppendLine("                        - match:");
-        sb.AppendLine("                            connect_matcher: {}");
-        sb.AppendLine("                          direct_response:");
-        sb.AppendLine($"                            status: {HttpBlockedStatusCode}");
-        sb.AppendLine("                            body:");
-        sb.AppendLine($"                              inline_string: {FormatYamlSingleQuoted(ContainerEgressConstants.BlockedResponseBody)}");
-        sb.AppendLine("                        - match:");
-        sb.AppendLine("                            prefix: \"/\"");
-        sb.AppendLine("                          direct_response:");
-        sb.AppendLine($"                            status: {HttpBlockedStatusCode}");
-        sb.AppendLine("                            body:");
-        sb.AppendLine($"                              inline_string: {FormatYamlSingleQuoted(ContainerEgressConstants.BlockedResponseBody)}");
+        AppendBlockedDirectResponseRoute(sb, isConnectMatcher: true);
+        AppendBlockedDirectResponseRoute(sb, isConnectMatcher: false);
         sb.AppendLine("                http_filters:");
         sb.AppendLine("                  - name: envoy.filters.http.dynamic_forward_proxy");
         sb.AppendLine("                    typed_config:");
-        sb.AppendLine("                      \"@type\": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig");
+        sb.AppendLine($"                      \"@type\": {DynamicForwardProxyFilterTypeUrl}");
         sb.AppendLine("                      dns_cache_config:");
         sb.AppendLine($"                        name: {DynamicForwardProxyDnsCacheName}");
         sb.AppendLine($"                        dns_lookup_family: {DynamicForwardProxyDnsLookupFamily}");
+        AppendRouterHttpFilter(sb);
+    }
+
+    private static void AppendListenerHeader(StringBuilder sb, string listenerName, int port)
+    {
+        sb.AppendLine($"    - name: {listenerName}");
+        sb.AppendLine("      address:");
+        sb.AppendLine("        socket_address:");
+        sb.AppendLine($"          address: {EnvoyAnyAddress}");
+        sb.AppendLine($"          port_value: {port}");
+    }
+
+    private static void AppendListenerFilter(StringBuilder sb, string filterName, string typeUrl)
+    {
+        sb.AppendLine($"        - name: {filterName}");
+        sb.AppendLine("          typed_config:");
+        sb.AppendLine($"            \"@type\": {typeUrl}");
+    }
+
+    private static void AppendHttpConnectionManagerPrefix(StringBuilder sb, string statPrefix)
+    {
+        sb.AppendLine("      filter_chains:");
+        sb.AppendLine("        - filters:");
+        sb.AppendLine("            - name: envoy.filters.network.http_connection_manager");
+        sb.AppendLine("              typed_config:");
+        sb.AppendLine($"                \"@type\": {HttpConnectionManagerTypeUrl}");
+        sb.AppendLine($"                stat_prefix: {statPrefix}");
+    }
+
+    private static void AppendRouteConfigHeader(StringBuilder sb, string routeConfigName)
+    {
+        sb.AppendLine("                route_config:");
+        sb.AppendLine($"                  name: {routeConfigName}");
+        sb.AppendLine("                  ignore_port_in_host_matching: true");
+        sb.AppendLine("                  virtual_hosts:");
+    }
+
+    private static void AppendVirtualHostDomains(StringBuilder sb, string name, IReadOnlyList<string>? domains)
+    {
+        sb.AppendLine($"                    - name: {name}");
+        sb.AppendLine("                      domains:");
+        if (domains == null)
+        {
+            sb.AppendLine("                        - \"*\"");
+            return;
+        }
+
+        foreach (var domain in domains)
+        {
+            sb.AppendLine($"                        - {FormatYamlSingleQuoted(domain)}");
+        }
+    }
+
+    private static void AppendBlockedDirectResponseRoute(StringBuilder sb, bool isConnectMatcher)
+    {
+        sb.AppendLine("                        - match:");
+        sb.AppendLine(isConnectMatcher
+            ? "                            connect_matcher: {}"
+            : "                            prefix: \"/\"");
+        sb.AppendLine("                          direct_response:");
+        sb.AppendLine($"                            status: {HttpBlockedStatusCode}");
+        sb.AppendLine("                            body:");
+        sb.AppendLine($"                              inline_string: {FormatYamlSingleQuoted(ContainerEgressConstants.BlockedResponseBody)}");
+    }
+
+    private static void AppendTcpProxyFilter(
+        StringBuilder sb,
+        string statPrefix,
+        string clusterName,
+        string action,
+        string destinationToken)
+    {
+        sb.AppendLine("            - name: envoy.filters.network.tcp_proxy");
+        sb.AppendLine("              typed_config:");
+        sb.AppendLine($"                \"@type\": {TcpProxyFilterTypeUrl}");
+        sb.AppendLine($"                stat_prefix: {statPrefix}");
+        sb.AppendLine($"                cluster: {clusterName}");
+        AppendTlsAccessLog(sb, action, destinationToken, indent: "                ");
+    }
+
+    private static void AppendRouterHttpFilter(StringBuilder sb)
+    {
         sb.AppendLine("                  - name: envoy.filters.http.router");
         sb.AppendLine("                    typed_config:");
-        sb.AppendLine("                      \"@type\": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router");
+        sb.AppendLine($"                      \"@type\": {RouterHttpFilterTypeUrl}");
     }
 
     private static void AppendTlsAccessLog(StringBuilder sb, string action, string destinationToken, string indent)
@@ -464,7 +478,7 @@ public sealed partial class EnvoyConfigGenerator : IEnvoyConfigGenerator
         sb.AppendLine($"{indent}access_log:");
         sb.AppendLine($"{indent}  - name: envoy.access_loggers.stdout");
         sb.AppendLine($"{indent}    typed_config:");
-        sb.AppendLine($"{indent}      \"@type\": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog");
+        sb.AppendLine($"{indent}      \"@type\": {StdoutAccessLogTypeUrl}");
         sb.AppendLine($"{indent}      log_format:");
         sb.AppendLine($"{indent}        json_format:");
         sb.AppendLine($"{indent}          timestamp: \"%START_TIME%\"");
@@ -493,10 +507,10 @@ public sealed partial class EnvoyConfigGenerator : IEnvoyConfigGenerator
         sb.AppendLine($"{indent}    extension_filter:");
         sb.AppendLine($"{indent}      name: envoy.access_loggers.extension_filters.cel");
         sb.AppendLine($"{indent}      typed_config:");
-        sb.AppendLine($"{indent}        \"@type\": type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter");
+        sb.AppendLine($"{indent}        \"@type\": {CelExpressionFilterTypeUrl}");
         sb.AppendLine($"{indent}        expression: \"{celExpression}\"");
         sb.AppendLine($"{indent}  typed_config:");
-        sb.AppendLine($"{indent}    \"@type\": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog");
+        sb.AppendLine($"{indent}    \"@type\": {StdoutAccessLogTypeUrl}");
         sb.AppendLine($"{indent}    log_format:");
         sb.AppendLine($"{indent}      json_format:");
         sb.AppendLine($"{indent}        timestamp: \"%START_TIME%\"");

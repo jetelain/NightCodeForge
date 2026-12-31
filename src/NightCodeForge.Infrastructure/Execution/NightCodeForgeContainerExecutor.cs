@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Infrastructure.Execution;
@@ -72,7 +73,7 @@ public class ContainerExecutorOptions
     public const string DotNetRollForwardEnvVar = "DOTNET_ROLL_FORWARD";
     public const string DotNetRollForwardLatestMajor = "LatestMajor";
     public const string NpmCacheEnvVarName = "npm_config_cache";
-    public const string PnpmStoreEnvVarName = "npm_config_store_dir";
+    public const string PnpmStoreEnvVarName = SandboxCustomizationConstants.PnpmStoreEnvVarName;
     public const string ContainerNpmCachePath = "/cache/npm";
     public const string ContainerPnpmStorePath = "/cache/pnpm";
     public const string FallbackNpmCachePath = "/tmp/ncf-npm-cache";
@@ -114,7 +115,7 @@ public class ContainerExecutorOptions
     public const string UvCacheVolumePrefix = "ncf-cache-uv-";
     public const string MavenCacheVolumePrefix = "ncf-cache-m2-";
     public const string CargoCacheVolumePrefix = "ncf-cache-cargo-";
-    public const string VsTestArtifactsBaseDirectoryEnvVar = "VSTEST_ARTIFACTS_BASE_DIRECTORY";
+    public const string VsTestArtifactsBaseDirectoryEnvVar = SandboxCustomizationConstants.VsTestArtifactsBaseDirectoryEnvVar;
     public const string VsTestArtifactsSubDirectoryName = ".vstest-artifacts";
     public const string ContainerVsTestArtifactsBaseDirectory = $"{ContainerHomePath}/{VsTestArtifactsSubDirectoryName}";
     public const string NuGetDirectoryRelativePath = ".nuget/NuGet";
@@ -319,7 +320,7 @@ ENV CARGO_HOME=/cache/cargo
         new(PnpmStoreEnvVarName, ContainerPnpmStorePath),
         new("UV_CACHE_DIR", "/cache/uv"),
         new("MAVEN_OPTS", "-Dmaven.repo.local=/cache/m2"),
-        new("PLAYWRIGHT_BROWSERS_PATH", "/cache/ms-playwright"),
+        new("PLAYWRIGHT_BROWSERS_PATH", ContainerPlaywrightCachePath),
         new(CargoHomeEnvVarName, ContainerCargoCachePath),
     ];
 

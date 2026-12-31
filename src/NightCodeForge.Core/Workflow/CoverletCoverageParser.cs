@@ -113,10 +113,7 @@ public static partial class CoverletCoverageParser
             {
                 var numSeq = rootSummary.Attribute("numSequencePoints");
                 var visitedSeq = rootSummary.Attribute("visitedSequencePoints");
-                if (numSeq != null && visitedSeq != null &&
-                    long.TryParse(numSeq.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var valid) &&
-                    long.TryParse(visitedSeq.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var covered) &&
-                    valid > 0)
+                if (TryParsePositiveSequenceCounts(numSeq, visitedSeq, out var valid, out var covered))
                 {
                     return new CoverageMetric(covered, valid, (double)covered / valid);
                 }
@@ -141,10 +138,7 @@ public static partial class CoverletCoverageParser
             {
                 var numSeq = summary!.Attribute("numSequencePoints");
                 var visitedSeq = summary.Attribute("visitedSequencePoints");
-                if (numSeq != null && visitedSeq != null &&
-                    long.TryParse(numSeq.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var valid) &&
-                    long.TryParse(visitedSeq.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var covered) &&
-                    valid > 0)
+                if (TryParsePositiveSequenceCounts(numSeq, visitedSeq, out var valid, out var covered))
                 {
                     totalValid += valid;
                     totalCovered += covered;
@@ -162,6 +156,21 @@ public static partial class CoverletCoverageParser
         }
 
         return null;
+    }
+
+    private static bool TryParsePositiveSequenceCounts(
+        System.Xml.Linq.XAttribute? numSeq,
+        System.Xml.Linq.XAttribute? visitedSeq,
+        out long valid,
+        out long covered)
+    {
+        valid = 0;
+        covered = 0;
+        return numSeq != null &&
+               visitedSeq != null &&
+               long.TryParse(numSeq.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out valid) &&
+               long.TryParse(visitedSeq.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out covered) &&
+               valid > 0;
     }
 
     /// <summary>

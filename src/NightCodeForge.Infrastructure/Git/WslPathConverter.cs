@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using NightCodeForge.Core.Execution;
 
@@ -185,5 +186,21 @@ public static partial class WslPathConverter
         }
         return $@"\\wsl.localhost\{distro}\{trimmed.Replace('/', '\\')}";
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when running on Windows and <paramref name="path"/> looks like a POSIX or home-relative path.
+    /// </summary>
+    internal static bool IsWindowsHostPosixPath(string path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+        (path.StartsWith('/') || path.StartsWith('~'));
+
+    /// <summary>
+    /// Returns <see langword="true"/> when running on Windows and <paramref name="path"/> is a POSIX, home-relative, or WSL UNC path.
+    /// </summary>
+    public static bool IsWindowsHostPosixOrWslUncPath(string path) =>
+        !string.IsNullOrWhiteSpace(path) &&
+        (IsWindowsHostPosixPath(path) ||
+         (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && IsWslUncPath(path)));
 }
 

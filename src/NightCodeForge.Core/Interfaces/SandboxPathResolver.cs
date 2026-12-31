@@ -1464,9 +1464,12 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
         }
 
         var normCommand = command.Replace('\\', '/');
-        return ContainsPathPrefix(normCommand, attachEntry.HostDirectoryPath) ||
-               ContainsPathPrefix(normCommand, attachEntry.WslTargetDirectoryPath);
+        return ContainsBackingDirPrefix(normCommand, attachEntry);
     }
+
+    private static bool ContainsBackingDirPrefix(string normalizedPath, VirtualMountEntry entry) =>
+        ContainsPathPrefix(normalizedPath, entry.HostDirectoryPath) ||
+        ContainsPathPrefix(normalizedPath, entry.WslTargetDirectoryPath);
 
     private static bool ContainsPathPrefix(string normalizedCommand, string? dir)
     {
@@ -1688,8 +1691,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                 continue;
             }
 
-            if (ContainsPathPrefix(normCommand, entry.HostDirectoryPath) ||
-                ContainsPathPrefix(normCommand, entry.WslTargetDirectoryPath))
+            if (ContainsBackingDirPrefix(normCommand, entry))
             {
                 return true;
             }
@@ -1746,8 +1748,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
                 continue;
             }
 
-            if (ContainsPathPrefix(normToken, entry.HostDirectoryPath) ||
-                ContainsPathPrefix(normToken, entry.WslTargetDirectoryPath))
+            if (ContainsBackingDirPrefix(normToken, entry))
             {
                 return true;
             }
@@ -2273,8 +2274,7 @@ public sealed partial class SandboxPathResolver : ISandboxPathResolver
             return false;
         }
 
-        if (ContainsPathPrefix(normToken, attachEntry.HostDirectoryPath) ||
-            ContainsPathPrefix(normToken, attachEntry.WslTargetDirectoryPath))
+        if (ContainsBackingDirPrefix(normToken, attachEntry))
         {
             return true;
         }

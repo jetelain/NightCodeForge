@@ -25,13 +25,21 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
         _capabilityCache = capabilityCache ?? throw new ArgumentNullException(nameof(capabilityCache));
     }
 
+    private bool TryGetDynamicThinkingCapability(
+        string? effectiveModel,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out ModelThinkingCapability? capability)
+    {
+        capability = null;
+        return !string.IsNullOrWhiteSpace(effectiveModel)
+            && _capabilityCache.TryGetThinkingCapability(effectiveModel, out capability)
+            && ShouldUseDynamicCapability(effectiveModel, capability);
+    }
+
     public string ResolveReasoningEffort(string? modelId, string? requestedEffort = null)
     {
         var effectiveModel = ResolveEffectiveModel(modelId);
 
-        if (!string.IsNullOrWhiteSpace(effectiveModel)
-            && _capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
-            && ShouldUseDynamicCapability(effectiveModel, capability))
+        if (TryGetDynamicThinkingCapability(effectiveModel, out var capability))
         {
             if (capability.StringLevels.Count > 0)
             {
@@ -100,9 +108,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             ? requestedEffort
             : _options.CurrentValue.ReasoningEffort;
 
-        if (!string.IsNullOrWhiteSpace(effectiveModel)
-            && _capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
-            && ShouldUseDynamicCapability(effectiveModel, capability))
+        if (TryGetDynamicThinkingCapability(effectiveModel, out var capability))
         {
             if (!capability.SupportsThinking)
             {
@@ -191,9 +197,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             Temperature = ShouldSuppressTemperature(effectiveModel) ? null : (float?)profile?.Temperature
         };
 
-        if (!string.IsNullOrWhiteSpace(effectiveModel)
-            && _capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
-            && ShouldUseDynamicCapability(effectiveModel, capability))
+        if (TryGetDynamicThinkingCapability(effectiveModel, out var capability))
         {
             if (profile != null)
             {
@@ -279,8 +283,7 @@ public sealed class OllamaCapabilityResolver : ILlmCapabilityResolver
             return false;
         }
 
-        if (_capabilityCache.TryGetThinkingCapability(effectiveModel, out var capability)
-            && ShouldUseDynamicCapability(effectiveModel, capability))
+        if (TryGetDynamicThinkingCapability(effectiveModel, out var capability))
         {
             return capability.SupportsThinking;
         }

@@ -6,6 +6,7 @@ using NightCodeForge.Benchmark.Cli.Engine;
 using NightCodeForge.Benchmark.Cli.Models;
 using NightCodeForge.Benchmark.Cli.Reporting;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Benchmark.Cli.Commands;
 
@@ -138,8 +139,7 @@ public sealed class RunBenchmarkCommand
             return false;
         }
 
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        if (!ApiKeyEndpointNormalizer.IsHttpOrHttps(uri))
         {
             return false;
         }

@@ -333,11 +333,11 @@ public static class IdeationTurnRehydrationMapper
             var existingQPart = !string.IsNullOrWhiteSpace(callId)
                 ? pendingParts.OfType<QuestionContentPart>().FirstOrDefault(q =>
                     string.Equals(q.ToolCallId, callId, StringComparison.Ordinal) &&
-                    string.IsNullOrWhiteSpace(q.Answer))
+                    !q.IsAnswered)
                 : null;
 
             existingQPart ??= pendingParts.OfType<QuestionContentPart>()
-                .FirstOrDefault(q => string.IsNullOrWhiteSpace(q.Answer));
+                .FirstOrDefault(q => !q.IsAnswered);
 
             var cleanAnswer = ResolveCleanQuestionAnswer(resultPayload, turn.MetadataJson);
             if (existingQPart != null)

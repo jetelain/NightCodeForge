@@ -14,8 +14,11 @@ public static class TaskInspectorPresentationHelper
         (task.Status == TaskOverallStatus.Triage ||
          string.Equals(task.CurrentStageId, StandardStageIds.Triage, StringComparison.OrdinalIgnoreCase));
 
-    public static bool IsEpic(ForgeTask? task) =>
+    public static bool IsEpic([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ForgeTask? task) =>
         task != null && task.Kind == TaskKind.Epic;
+
+    private static bool IsReviewableCodeTask(ForgeTask? task) =>
+        task != null && !IsTriageSession(task) && !IsEpic(task);
 
     public static bool ShouldLoadWorkflowStages(ForgeTask? task) =>
         task != null && !IsTriageSession(task);
@@ -27,19 +30,19 @@ public static class TaskInspectorPresentationHelper
         task != null && !IsTriageSession(task);
 
     public static bool ShouldShowGitDiffTab(ForgeTask? task) =>
-        task != null && !IsTriageSession(task) && !IsEpic(task);
+        IsReviewableCodeTask(task);
 
     public static bool ShouldShowBranchAndMergeMetadata(ForgeTask? task) =>
-        task != null && !IsTriageSession(task) && !IsEpic(task);
+        IsReviewableCodeTask(task);
 
     public static bool ShouldShowOpenInReviewCta(ForgeTask? task)
     {
-        if (task == null || IsTriageSession(task) || IsEpic(task))
+        if (!IsReviewableCodeTask(task))
         {
             return false;
         }
 
-        if (task.Status == TaskOverallStatus.Ready)
+        if (task!.Status == TaskOverallStatus.Ready)
         {
             return true;
         }

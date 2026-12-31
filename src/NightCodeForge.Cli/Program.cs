@@ -73,10 +73,7 @@ public static class Program
                 firstArg.Equals("workspaces", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintWorkspaceHelp();
                     return 0;
@@ -98,10 +95,7 @@ public static class Program
                 firstArg.Equals("tasks", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintTaskHelp();
                     return 0;
@@ -122,10 +116,7 @@ public static class Program
             if (firstArg.Equals("config", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintConfigHelp();
                     return 0;
@@ -146,10 +137,7 @@ public static class Program
             if (firstArg.Equals("memory", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintMemoryHelp();
                     return 0;
@@ -170,10 +158,7 @@ public static class Program
             if (firstArg.Equals("triage", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintTriageHelp();
                     return 0;
@@ -194,9 +179,7 @@ public static class Program
             if (firstArg.Equals("ideate", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: false))
                 {
                     PrintIdeateHelp();
                     return 0;
@@ -238,10 +221,7 @@ public static class Program
             if (firstArg.Equals("env", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintEnvHelp();
                     return 0;
@@ -262,10 +242,7 @@ public static class Program
             if (firstArg.Equals("ops", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintOpsHelp();
                     return 0;
@@ -444,9 +421,7 @@ public static class Program
                 firstArg.Equals("skill", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: false))
                 {
                     PrintSkillsHelp();
                     return 0;
@@ -467,10 +442,7 @@ public static class Program
             if (firstArg.Equals("handoff", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintHandoffHelp();
                     return 0;
@@ -491,10 +463,7 @@ public static class Program
             if (firstArg.Equals("server", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintServerHelp();
                     return 0;
@@ -517,9 +486,7 @@ public static class Program
                 firstArg.Equals("open", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: false))
                 {
                     PrintWebHelp();
                     return 0;
@@ -540,10 +507,7 @@ public static class Program
             if (firstArg.Equals("auth", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Length == 0 ||
-                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: true))
                 {
                     PrintAuthHelp();
                     return 0;
@@ -585,9 +549,7 @@ public static class Program
             if (firstArg.Equals("upgrade", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
-                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
-                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
-                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                if (IsHelpRequested(remainingArgs, treatEmptyAsHelp: false))
                 {
                     PrintUpgradeHelp();
                     return 0;
@@ -616,6 +578,15 @@ public static class Program
             return 1;
         }
     }
+
+    private static bool IsHelpFlag(string arg) =>
+        arg.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("-h", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsHelpRequested(string[] args, bool treatEmptyAsHelp) =>
+        (treatEmptyAsHelp && args.Length == 0) ||
+        args.Any(IsHelpFlag) ||
+        (args.Length == 1 && args[0].Equals("help", StringComparison.OrdinalIgnoreCase));
 
     public static InitOptions? ParseInitOptions(string[] args, out string? error)
     {

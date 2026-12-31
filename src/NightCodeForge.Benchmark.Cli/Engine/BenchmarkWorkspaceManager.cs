@@ -576,6 +576,11 @@ public sealed class BenchmarkWorkspaceManager : IBenchmarkWorkspaceManager
         return paths;
     }
 
+    internal static bool IsInvalidRelativePath(string? normalizedPath) =>
+        string.IsNullOrWhiteSpace(normalizedPath) ||
+        Path.IsPathRooted(normalizedPath) ||
+        normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(seg => seg == "..");
+
     private static void AddTargetPathIfValid(string? candidate, List<string> target, HashSet<string> seen)
     {
         if (string.IsNullOrWhiteSpace(candidate))
@@ -584,9 +589,7 @@ public sealed class BenchmarkWorkspaceManager : IBenchmarkWorkspaceManager
         }
 
         var norm = candidate.Replace('\\', '/').TrimStart('/');
-        if (string.IsNullOrWhiteSpace(norm) ||
-            Path.IsPathRooted(norm) ||
-            norm.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(seg => seg == ".."))
+        if (IsInvalidRelativePath(norm))
         {
             return;
         }
@@ -720,9 +723,7 @@ public sealed class BenchmarkWorkspaceManager : IBenchmarkWorkspaceManager
         }
 
         var normalized = rawPath.Replace('\\', '/').TrimStart('/');
-        if (string.IsNullOrWhiteSpace(normalized) ||
-            Path.IsPathRooted(normalized) ||
-            normalized.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(seg => seg == ".."))
+        if (IsInvalidRelativePath(normalized))
         {
             throw new BenchmarkWorkspaceException($"Unsafe relative path '{rawPath}' for workspace reset.", workspacePath: workspacePath);
         }

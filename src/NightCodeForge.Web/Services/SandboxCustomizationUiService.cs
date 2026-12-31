@@ -17,6 +17,9 @@ public sealed class SandboxCustomizationUiService : ISandboxCustomizationUiServi
     private const string KeyringUnavailableMessage =
         "The host OS keyring is unavailable. Secret values cannot be stored, rotated, or cleared until keyring access is restored.";
 
+    private const string KeyringUnavailableDeleteSecretMessage =
+        "Cannot delete secret metadata while the host OS keyring is unavailable because its stored keyring coordinate could not be removed.";
+
     private readonly ISandboxCustomizationRepository _repository;
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly ISandboxSecretStore _secretStore;
@@ -433,8 +436,7 @@ public sealed class SandboxCustomizationUiService : ISandboxCustomizationUiServi
 
             if (existing.IsSecret && !_secretStore.IsKeyringAvailable())
             {
-                return SandboxCustomizationActionResult.Fail(
-                    "Cannot delete secret metadata while the host OS keyring is unavailable because its stored keyring coordinate could not be removed.");
+                return SandboxCustomizationActionResult.Fail(KeyringUnavailableDeleteSecretMessage);
             }
 
             await _repository.DeleteEnvVarAsync(id, cancellationToken).ConfigureAwait(false);
@@ -691,8 +693,7 @@ public sealed class SandboxCustomizationUiService : ISandboxCustomizationUiServi
 
             if (existing.IsSecret && !_secretStore.IsKeyringAvailable())
             {
-                return SandboxCustomizationActionResult.Fail(
-                    "Cannot delete secret metadata while the host OS keyring is unavailable because its stored keyring coordinate could not be removed.");
+                return SandboxCustomizationActionResult.Fail(KeyringUnavailableDeleteSecretMessage);
             }
 
             await _repository.DeleteEnvVarAsync(id, cancellationToken).ConfigureAwait(false);

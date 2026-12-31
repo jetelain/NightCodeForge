@@ -1665,7 +1665,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         {
             // If canonicalPath is in WSL without UNC, resolve UNC path if possible
             string targetCanonical = canonicalPath;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (canonicalPath.StartsWith('/') || canonicalPath.StartsWith('~')))
+            if (WslPathConverter.IsWindowsHostPosixPath(canonicalPath))
             {
                 targetCanonical = ToWslUncPathOrThrow(canonicalPath, wslDistribution);
             }
@@ -1677,8 +1677,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 return;
             }
 
-            var excludePath = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-                              (excludeRelOrAbs.StartsWith('/') || excludeRelOrAbs.StartsWith('~'))
+            var excludePath = WslPathConverter.IsWindowsHostPosixPath(excludeRelOrAbs)
                 ? ResolveHostAccessiblePath(excludeRelOrAbs, wslDistribution)
                 : (Path.IsPathRooted(excludeRelOrAbs)
                     ? excludeRelOrAbs
@@ -1797,7 +1796,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     private string ResolveHostAccessiblePath(string path, string? wslDistribution = null)
     {
         if (string.IsNullOrWhiteSpace(path)) return path;
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (path.StartsWith('/') || path.StartsWith('~')))
+        if (WslPathConverter.IsWindowsHostPosixPath(path))
         {
             return ToWslUncPathOrThrow(path, wslDistribution);
         }
@@ -2106,7 +2105,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             _logger.LogWarning(ex, "Failed to delete temp index via file API at '{TempIndex}'", tempIndex);
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && (tempIndex.StartsWith('/') || tempIndex.StartsWith('~')))
+        if (WslPathConverter.IsWindowsHostPosixPath(tempIndex))
         {
             try
             {

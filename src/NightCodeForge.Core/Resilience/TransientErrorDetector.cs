@@ -93,7 +93,7 @@ public static class TransientErrorDetector
     }
 
     private const string OllamaExceptionTypeName = "OllamaException";
-    private const string ModelDoesNotSupportToolsExceptionTypeName = "ModelDoesNotSupportToolsException";
+    internal const string ModelDoesNotSupportToolsExceptionTypeName = "ModelDoesNotSupportToolsException";
 
     private static readonly string[] NonRetryablePromptErrorMarkers =
     [

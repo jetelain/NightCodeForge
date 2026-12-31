@@ -58,6 +58,32 @@ public class ForgeTask
         Status is TaskOverallStatus.Open or TaskOverallStatus.Reviewed or TaskOverallStatus.Implemented
         && !IsWaitingForHuman
         && !IsDeferredByPause;
+
+    /// <summary>
+    /// Resets transient execution and delivery fields when returning a task to Suggested.
+    /// </summary>
+    public void ResetToSuggested(bool clearFeatureBranch, DateTime updatedAt)
+    {
+        if (clearFeatureBranch)
+        {
+            FeatureBranch = string.Empty;
+        }
+
+        Status = TaskOverallStatus.Suggested;
+        CurrentStageId = string.Empty;
+        HasExecutionRun = false;
+        MaxExecutedStageOrder = 0;
+        PipelineDataJson = "{}";
+        IsWaitingForHuman = false;
+        InterruptedStageId = null;
+        InterruptedAgentProfileId = null;
+        IsDeferredByPause = false;
+        LastHangfireJobId = null;
+        SquashCommitSha = null;
+        PullRequestNumber = null;
+        PullRequestUrl = null;
+        UpdatedAt = updatedAt;
+    }
 }
 
 /// <summary>

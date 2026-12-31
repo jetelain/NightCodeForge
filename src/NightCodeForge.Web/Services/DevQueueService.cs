@@ -81,7 +81,7 @@ public class DevQueueService : IDevQueueService
                 rawSnapshot.Failed);
 
             var taskIds = DevQueueMappingHelper.CollectTaskIds(raw);
-            var taskLookup = await LoadTasksAsync(taskIds, cancellationToken);
+            var taskLookup = await LoadTasksByIdAsync(_scopeFactory, taskIds, cancellationToken);
 
             mapped = DevQueueMappingHelper.MapEnqueuedAndFailedJobs(raw, taskLookup);
             processingJobs.AddRange(await MapProcessingAsync(raw.Processing, taskLookup, rawSnapshot.ActiveServerIds, cancellationToken));
@@ -381,7 +381,15 @@ public class DevQueueService : IDevQueueService
         }
     }
 
-    private async Task<Dictionary<int, ForgeTask>> LoadTasksAsync(IEnumerable<int> taskIds, CancellationToken cancellationToken)
+    internal static bool HasSupersededHangfireJobId(ForgeTask task, string? jobId) =>
+        !string.IsNullOrWhiteSpace(task.LastHangfireJobId) &&
+        !string.IsNullOrWhiteSpace(jobId) &&
+        !string.Equals(task.LastHangfireJobId, jobId, StringComparison.Ordinal);
+
+    internal static async Task<Dictionary<int, ForgeTask>> LoadTasksByIdAsync(
+        IServiceScopeFactory scopeFactory,
+        IEnumerable<int> taskIds,
+        CancellationToken cancellationToken)
     {
         var result = new Dictionary<int, ForgeTask>();
         var idList = taskIds.Where(id => id > 0).Distinct().ToList();
@@ -390,7 +398,7 @@ public class DevQueueService : IDevQueueService
             return result;
         }
 
-        using var scope = _scopeFactory.CreateScope();
+        using var scope = scopeFactory.CreateScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
 
         var tasks = await taskRepo.GetByIdsAsync(idList, cancellationToken);
@@ -412,7 +420,7 @@ public class DevQueueService : IDevQueueService
 
         var procTaskIds = new HashSet<int>();
         DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawSnapshot.Processing, procTaskIds);
-        var procTasks = await LoadTasksAsync(procTaskIds, cancellationToken);
+        var procTasks = await LoadTasksByIdAsync(_scopeFactory, procTaskIds, cancellationToken);
         _ = await MapProcessingAsync(rawSnapshot.Processing, procTasks, rawSnapshot.ActiveServerIds, cancellationToken);
     }
 
@@ -473,9 +481,7 @@ public class DevQueueService : IDevQueueService
                     continue;
                 }
 
-                if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId)
-                    && !string.IsNullOrWhiteSpace(key)
-                    && !string.Equals(task.LastHangfireJobId, key, StringComparison.Ordinal))
+                if (HasSupersededHangfireJobId(task, key))
                 {
                     if (!isFromActiveServer)
                     {
@@ -535,9 +541,7 @@ public class DevQueueService : IDevQueueService
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId)
-            && !string.IsNullOrWhiteSpace(jobId)
-            && !string.Equals(task.LastHangfireJobId, jobId, StringComparison.Ordinal))
+        if (HasSupersededHangfireJobId(task, jobId))
         {
             TryDeleteStaleProcessingJob(
                 jobId,
@@ -590,9 +594,7 @@ public class DevQueueService : IDevQueueService
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(freshTask.LastHangfireJobId)
-                && !string.IsNullOrWhiteSpace(jobId)
-                && !string.Equals(freshTask.LastHangfireJobId, jobId, StringComparison.Ordinal))
+            if (HasSupersededHangfireJobId(freshTask, jobId))
             {
                 TryDeleteStaleProcessingJob(
                     jobId,

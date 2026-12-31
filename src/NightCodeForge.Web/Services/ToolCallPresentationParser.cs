@@ -6,6 +6,7 @@ using DiffPlex;
 using DiffPlex.DiffBuilder;
 using DiffPlex.DiffBuilder.Model;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Web.Services;
 
@@ -1182,8 +1183,7 @@ public static partial class ToolCallPresentationParser
             return false;
         }
 
-        return string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        return ApiKeyEndpointNormalizer.IsHttpOrHttps(uri);
     }
 
     private static ToolCallPresentationModel BuildAskModel(

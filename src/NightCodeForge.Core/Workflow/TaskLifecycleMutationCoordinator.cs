@@ -913,6 +913,12 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
     public Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default) =>
         RejectTaskAsync(taskId, reason, AuditActors.User, cancellationToken);
 
+    private static bool IsActiveConversationStatus(StageExecutionStatus status) =>
+        status is StageExecutionStatus.Running or StageExecutionStatus.WaitingForHuman or StageExecutionStatus.Interrupted;
+
+    private static bool IsActiveOrPendingConversationStatus(StageExecutionStatus status) =>
+        IsActiveConversationStatus(status) || status == StageExecutionStatus.Pending;
+
     public async Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default)
     {
         var effectiveActor = NormalizeActor(changedBy);
@@ -961,10 +967,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             : reason;
 
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
-        foreach (var c in convs.Where(c =>
-            c.Status == StageExecutionStatus.Running ||
-            c.Status == StageExecutionStatus.WaitingForHuman ||
-            c.Status == StageExecutionStatus.Interrupted))
+        foreach (var c in convs.Where(c => IsActiveConversationStatus(c.Status)))
         {
             await _taskRepository.CompleteConversationAsync(
                 c.Id,
@@ -1059,10 +1062,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         }
 
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
-        foreach (var c in convs.Where(c =>
-            c.Status == StageExecutionStatus.Running ||
-            c.Status == StageExecutionStatus.WaitingForHuman ||
-            c.Status == StageExecutionStatus.Interrupted))
+        foreach (var c in convs.Where(c => IsActiveConversationStatus(c.Status)))
         {
             await _taskRepository.CompleteConversationAsync(
                 c.Id,
@@ -1185,31 +1185,14 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
             var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
 
-            if (hadExecutionRun)
+            if (hadExecutionRun && workspace != null)
             {
-                if (workspace != null)
-                {
-                    await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
-                    await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
-                    await _workspacePreparer.DeleteTaskBranchSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
-                }
-
-                task.FeatureBranch = string.Empty;
+                await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
+                await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
+                await _workspacePreparer.DeleteTaskBranchSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
             }
 
-            task.Status = TaskOverallStatus.Suggested;
-            task.CurrentStageId = string.Empty;
-            task.HasExecutionRun = false;
-            task.MaxExecutedStageOrder = 0;
-            task.PipelineDataJson = "{}";
-            task.IsWaitingForHuman = false;
-            task.InterruptedStageId = null;
-            task.InterruptedAgentProfileId = null;
-            task.IsDeferredByPause = false;
-            task.SquashCommitSha = null;
-            task.PullRequestNumber = null;
-            task.PullRequestUrl = null;
-            task.UpdatedAt = DateTime.UtcNow;
+            task.ResetToSuggested(clearFeatureBranch: hadExecutionRun, updatedAt: DateTime.UtcNow);
 
             var skippedQuestionCount = 0;
             if (task.Questions != null)
@@ -1241,10 +1224,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
             foreach (var c in convs.Where(c =>
                 c.ConversationType == ConversationType.StageRun &&
-                (c.Status == StageExecutionStatus.Running ||
-                 c.Status == StageExecutionStatus.WaitingForHuman ||
-                 c.Status == StageExecutionStatus.Interrupted ||
-                 c.Status == StageExecutionStatus.Pending)))
+                IsActiveOrPendingConversationStatus(c.Status)))
             {
                 await _taskRepository.CompleteConversationAsync(
                     c.Id,
@@ -1471,11 +1451,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         pipelineContext.SyncDataBagToTask();
 
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
-        foreach (var c in convs.Where(c =>
-            c.Status == StageExecutionStatus.Running ||
-            c.Status == StageExecutionStatus.WaitingForHuman ||
-            c.Status == StageExecutionStatus.Interrupted ||
-            c.Status == StageExecutionStatus.Pending))
+        foreach (var c in convs.Where(c => IsActiveOrPendingConversationStatus(c.Status)))
         {
             await _taskRepository.CompleteConversationAsync(
                 c.Id,
@@ -1696,11 +1672,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         // 8. Stage Conversations - mark active, interrupted, or pending as Superseded
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
-        foreach (var c in convs.Where(c =>
-            c.Status == StageExecutionStatus.Running ||
-            c.Status == StageExecutionStatus.WaitingForHuman ||
-            c.Status == StageExecutionStatus.Interrupted ||
-            c.Status == StageExecutionStatus.Pending))
+        foreach (var c in convs.Where(c => IsActiveOrPendingConversationStatus(c.Status)))
         {
             await _taskRepository.CompleteConversationAsync(c.Id, StageExecutionStatus.Superseded, summary: "Pipeline restarted; previous conversation superseded.", cancellationToken: cancellationToken);
         }

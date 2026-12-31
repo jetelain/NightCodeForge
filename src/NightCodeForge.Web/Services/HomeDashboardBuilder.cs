@@ -600,9 +600,7 @@ public static class HomeDashboardBuilder
             return false;
         }
 
-        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId) &&
-            !string.IsNullOrWhiteSpace(jobId) &&
-            !string.Equals(task.LastHangfireJobId, jobId, StringComparison.Ordinal))
+        if (DevQueueService.HasSupersededHangfireJobId(task, jobId))
         {
             return false;
         }

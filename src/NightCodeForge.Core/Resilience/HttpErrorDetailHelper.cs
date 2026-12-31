@@ -21,7 +21,7 @@ public static class HttpErrorDetailHelper
     [
         "OllamaException",
         "ResponseError",
-        "ModelDoesNotSupportToolsException"
+        TransientErrorDetector.ModelDoesNotSupportToolsExceptionTypeName
     ];
 
     /// <summary>

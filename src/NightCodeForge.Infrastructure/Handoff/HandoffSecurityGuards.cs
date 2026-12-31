@@ -241,8 +241,7 @@ public static partial class HandoffSecurityGuards
 
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
-            if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            if (ApiKeyEndpointNormalizer.IsHttpOrHttps(uri))
             {
                 if (HasSensitiveQueryParameters(uri.Query))
                 {

@@ -39,7 +39,7 @@ public static class EgressPresentationHelper
 
     public static string GetProfileLabel(EgressProfile profile) => profile switch
     {
-        EgressProfile.Unrestricted => "Unrestricted (Default — Broad Network Access)",
+        EgressProfile.Unrestricted => DefaultUnrestrictedBadgeLabel,
         EgressProfile.StrictAirGapped => "Strict Air-Gapped",
         EgressProfile.PackageRegistriesOnly => "Package Registries Only",
         EgressProfile.EnterpriseIntranetOnly => "Enterprise Intranet Only",
@@ -93,7 +93,7 @@ public static class EgressPresentationHelper
 
     public static string GetActionBadgeClass(string? action)
     {
-        if (string.Equals(action, ContainerEgressConstants.ActionBlocked, StringComparison.OrdinalIgnoreCase))
+        if (IsBlockedAction(action))
         {
             return "badge-crimson";
         }

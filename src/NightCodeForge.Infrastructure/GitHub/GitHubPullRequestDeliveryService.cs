@@ -11,6 +11,7 @@ using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Workflow;
+using NightCodeForge.Infrastructure.Git;
 
 namespace NightCodeForge.Infrastructure.GitHub;
 
@@ -961,8 +962,7 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
             return true;
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-            (path.StartsWith('/') || path.StartsWith('~')))
+        if (WslPathConverter.IsWindowsHostPosixPath(path))
         {
             return true;
         }

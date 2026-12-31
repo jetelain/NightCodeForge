@@ -4,7 +4,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
-using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Showcase;
 using NightCodeForge.Infrastructure.BackgroundJobs;
 using NightCodeForge.Web.Services;
@@ -69,7 +68,7 @@ public sealed class ShowcaseDevQueueService : IDevQueueService
 
             var taskIds = DevQueueMappingHelper.CollectTaskIds(raw);
 
-            var taskLookup = await LoadTasksAsync(taskIds, cancellationToken);
+            var taskLookup = await DevQueueService.LoadTasksByIdAsync(_scopeFactory, taskIds, cancellationToken);
 
             mapped = DevQueueMappingHelper.MapEnqueuedAndFailedJobs(raw, taskLookup);
             processingJobs.AddRange(MapShowcaseProcessing(raw.Processing, taskLookup));
@@ -147,26 +146,6 @@ public sealed class ShowcaseDevQueueService : IDevQueueService
     {
         _logger.LogInformation("Suppressed ReorderInferenceQueueByPriorityAsync in showcase mode.");
         return Task.FromResult(0);
-    }
-
-    private async Task<Dictionary<int, ForgeTask>> LoadTasksAsync(IEnumerable<int> taskIds, CancellationToken cancellationToken)
-    {
-        var result = new Dictionary<int, ForgeTask>();
-        var idList = taskIds.Where(id => id > 0).Distinct().ToList();
-        if (idList.Count == 0)
-        {
-            return result;
-        }
-
-        using var scope = _scopeFactory.CreateScope();
-        var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        var tasks = await taskRepo.GetByIdsAsync(idList, cancellationToken);
-        foreach (var task in tasks)
-        {
-            result[task.Id] = task;
-        }
-
-        return result;
     }
 
     private IEnumerable<QueuedJobItem> MapShowcaseProcessing(

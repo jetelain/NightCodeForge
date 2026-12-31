@@ -29,8 +29,7 @@ public static class PrivateNetworkEndpointClassifier
             return false;
         }
 
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        if (!ApiKeyEndpointNormalizer.IsHttpOrHttps(uri))
         {
             return false;
         }

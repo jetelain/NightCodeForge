@@ -448,7 +448,7 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
         return $"{caBundleExport} && {scmVersionGuard} && " +
                $"if [ ! -d {qVenvDir}/bin ]; then python3 -m venv {qVenvDir}; fi && " +
                constraintSetup +
-               "(for req in requirements/tests.txt requirements/test.txt requirements-test.txt test-requirements.txt requirements/dev.txt requirements-dev.txt requirements.txt; do " +
+               BenchmarkTestCommandResolver.PythonRequirementsInstallLoop +
                $"[ -f \"$req\" ] && {qVenvDir}/bin/pip install -q {constraintArg}-r \"$req\" || true; done) && " +
                "(if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f setup.cfg ]; then " +
                $"{qVenvDir}/bin/pip install -q {constraintArg}-e . || {qVenvDir}/bin/pip install -q {constraintArg}--no-build-isolation -e . || true; fi) && " +
@@ -504,7 +504,7 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
 
         sb.Append(" && if [ -f pnpm-lock.yaml ]; then (pnpm install --frozen-lockfile || pnpm install --frozen-lockfile --ignore-scripts || pnpm install --ignore-scripts); ");
         sb.Append("elif [ -f yarn.lock ]; then (yarn install --frozen-lockfile || yarn install --frozen-lockfile --ignore-scripts || yarn install --ignore-scripts); ");
-        sb.Append("elif [ -f package-lock.json ]; then (npm ci || npm ci --ignore-scripts || npm install --ignore-scripts); ");
+        sb.Append(BenchmarkTestCommandResolver.NodePackageLockInstallBranch);
         sb.Append("else (npm install || npm install --ignore-scripts); fi");
         sb.Append($" && if [ -d node_modules ]; then touch {BenchmarkTestCommandResolver.NodeDepsReadyMarker}; fi");
 

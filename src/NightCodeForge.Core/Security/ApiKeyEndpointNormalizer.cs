@@ -13,6 +13,16 @@ public static class ApiKeyEndpointNormalizer
     private const string V1Suffix = "/v1";
 
     /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="uri"/> uses the <c>http</c> or <c>https</c> scheme.
+    /// </summary>
+    public static bool IsHttpOrHttps(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+               string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
     /// Attempts to canonicalize an OpenAI-compatible endpoint URL.
     /// Trims whitespace, lowercases scheme and host, omits default ports (80/443),
     /// strips trailing <c>/chat/completions</c> or <c>/models</c> resource suffixes and trailing path slashes,
@@ -32,8 +42,7 @@ public static class ApiKeyEndpointNormalizer
             return false;
         }
 
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        if (!IsHttpOrHttps(uri))
         {
             return false;
         }

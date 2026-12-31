@@ -917,7 +917,7 @@ public class IdeationSessionState : IDisposable
                 epic = WorkspaceTasks.FirstOrDefault(t => t.Id == epicId);
             }
 
-            if (epic == null || epic.Kind != TaskKind.Epic)
+            if (!TaskInspectorPresentationHelper.IsEpic(epic))
             {
                 ActiveEpicTaskId = null;
                 OnNotification?.Invoke("Epic Not Found", $"Task #{epicId} is not an Epic in this workspace.", ToastLevel.Error);

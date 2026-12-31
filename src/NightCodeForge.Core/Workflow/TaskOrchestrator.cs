@@ -56,6 +56,24 @@ public class TaskOrchestrator : ITaskOrchestrator
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    private static bool IsNonRunnableForExecution(TaskOverallStatus status) =>
+        status is TaskOverallStatus.Triage or
+                  TaskOverallStatus.Draft or
+                  TaskOverallStatus.Suggested or
+                  TaskOverallStatus.Cancelled or
+                  TaskOverallStatus.Closed or
+                  TaskOverallStatus.Rejected or
+                  TaskOverallStatus.Failed;
+
+    private static bool IsNonTerminalTask([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ForgeTask? task) =>
+        task != null &&
+        task.Status is not (TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled or TaskOverallStatus.Failed);
+
+    private static bool MatchesTitleOrSlug(ForgeTask task, string trimmedTitle, string slug) =>
+        string.Equals(task.Title?.Trim(), trimmedTitle, StringComparison.OrdinalIgnoreCase) ||
+        (!string.IsNullOrEmpty(slug) &&
+         string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(task.Title ?? string.Empty), slug, StringComparison.OrdinalIgnoreCase));
+
     [Hangfire.AutomaticRetry(Attempts = 0, OnAttemptsExceeded = Hangfire.AttemptsExceededAction.Fail)]
     public async Task ProcessTaskAsync(int taskId, CancellationToken cancellationToken = default)
     {
@@ -66,7 +84,7 @@ public class TaskOrchestrator : ITaskOrchestrator
             return;
         }
 
-        if (task.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft or TaskOverallStatus.Suggested or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Failed)
+        if (IsNonRunnableForExecution(task.Status))
         {
             _logger.LogInformation("ForgeTask #{TaskId} is in non-runnable {Status} status; aborting execution.", taskId, task.Status);
             return;
@@ -114,7 +132,7 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             // The task may be non-runnable or have been cancelled, closed, rejected, failed, or returned to Suggested while waiting for the lock.
-            if (reloadedTask.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft or TaskOverallStatus.Suggested or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Failed)
+            if (IsNonRunnableForExecution(reloadedTask.Status))
             {
                 _logger.LogInformation("ForgeTask #{TaskId} is now in {Status} status; aborting execution.", taskId, reloadedTask.Status);
                 if (reloadedTask.Status == TaskOverallStatus.Cancelled)
@@ -209,13 +227,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                     return;
                 }
 
-                if (reloadedAfterBareHost.Status is TaskOverallStatus.Triage or
-                    TaskOverallStatus.Draft or
-                    TaskOverallStatus.Suggested or
-                    TaskOverallStatus.Cancelled or
-                    TaskOverallStatus.Closed or
-                    TaskOverallStatus.Rejected or
-                    TaskOverallStatus.Failed)
+                if (IsNonRunnableForExecution(reloadedAfterBareHost.Status))
                 {
                     _logger.LogInformation("ForgeTask #{TaskId} is now in {Status} status after acquiring BareHost workspace lock; aborting execution.", taskId, reloadedAfterBareHost.Status);
                     if (reloadedAfterBareHost.Status == TaskOverallStatus.Cancelled)
@@ -1624,11 +1636,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                         }
 
                         var persistedTask = await _taskRepository.GetByIdAsync(task.Id, ct);
-                        if (persistedTask != null &&
-                            persistedTask.Status != TaskOverallStatus.Closed &&
-                            persistedTask.Status != TaskOverallStatus.Rejected &&
-                            persistedTask.Status != TaskOverallStatus.Cancelled &&
-                            persistedTask.Status != TaskOverallStatus.Failed)
+                        if (IsNonTerminalTask(persistedTask))
                         {
                             pipelineContext.SyncDataBagToTask();
                             persistedTask.PipelineDataJson = task.PipelineDataJson;
@@ -2357,11 +2365,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                     ct);
 
                 var interruptedTask = await _taskRepository.GetByIdAsync(taskId, ct);
-                if (interruptedTask != null &&
-                    interruptedTask.Status != TaskOverallStatus.Closed &&
-                    interruptedTask.Status != TaskOverallStatus.Rejected &&
-                    interruptedTask.Status != TaskOverallStatus.Cancelled &&
-                    interruptedTask.Status != TaskOverallStatus.Failed)
+                if (IsNonTerminalTask(interruptedTask))
                 {
                     if (pipelineContext != null && task != null)
                     {
@@ -4623,8 +4627,7 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             var matchedExisting = existingTasks.FirstOrDefault(t =>
-                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(normalizedKey) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase)));
+                MatchesTitleOrSlug(t, rawRef, normalizedKey));
             if (matchedExisting == null)
             {
                 throw new TaskHierarchyValidationException(
@@ -4688,8 +4691,7 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             var existingMatch = existingTasks.FirstOrDefault(t =>
-                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(normalizedKey) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase)));
+                MatchesTitleOrSlug(t, rawRef, normalizedKey));
 
             if (existingMatch != null)
             {
@@ -4876,8 +4878,7 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             var existingParent = existingTasks.FirstOrDefault(t =>
-                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(slug) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), slug, StringComparison.OrdinalIgnoreCase)));
+                MatchesTitleOrSlug(t, rawRef, slug));
             return existingParent?.Id;
         }
 
@@ -4951,8 +4952,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                     }
 
                     var existingMatch = candidates.FirstOrDefault(t =>
-                        string.Equals(t.Title?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase) ||
-                        (!string.IsNullOrEmpty(slug) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), slug, StringComparison.OrdinalIgnoreCase)));
+                        MatchesTitleOrSlug(t, trimmed, slug));
                     if (existingMatch != null)
                     {
                         deps.Add(existingMatch.Id);

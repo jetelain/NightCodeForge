@@ -260,7 +260,7 @@ public sealed class KeySharpSandboxSecretStore : ISandboxSecretStore
         var details = string.IsNullOrWhiteSpace(errorMessage) ? "Unknown keyring error." : errorMessage;
         _logger.LogError(
             exception,
-            "Failed to {Operation} {CredentialDescription} {Preposition} OS keyring ({ErrorType}): {BackendMessage}",
+            KeySharpApiKeySecretStore.KeyringOperationFailedLogTemplate,
             operation,
             credentialDescription,
             preposition,

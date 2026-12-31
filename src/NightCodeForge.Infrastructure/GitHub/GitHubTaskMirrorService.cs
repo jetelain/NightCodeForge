@@ -162,6 +162,12 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         return Task.CompletedTask;
     }
 
+    private static bool IsSiblingTaskForIssue(ForgeTask candidate, int sourceTaskId, int issueNumber) =>
+        candidate.Id != sourceTaskId &&
+        !IsNonBacklogTask(candidate) &&
+        TryGetIssueNumber(candidate, out var siblingIssueNumber) &&
+        siblingIssueNumber == issueNumber;
+
     /// <inheritdoc />
     public async Task<bool> TryClaimIssueForExecutionAsync(
         ForgeTask task,
@@ -240,10 +246,7 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         var workspaceTasks = await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken)
             ?? Array.Empty<ForgeTask>();
         var siblings = workspaceTasks
-            .Where(t => t.Id != task.Id &&
-                        !IsNonBacklogTask(t) &&
-                        TryGetIssueNumber(t, out var siblingIssueNumber) &&
-                        siblingIssueNumber == issueNumber)
+            .Where(t => IsSiblingTaskForIssue(t, task.Id, issueNumber))
             .ToList();
 
         if (string.Equals(liveIssue.State, ClosedIssueState, StringComparison.OrdinalIgnoreCase))
@@ -598,10 +601,7 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         var workspaceTasks = await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken)
             ?? Array.Empty<ForgeTask>();
         var matchingSiblings = workspaceTasks
-            .Where(t => t.Id != task.Id &&
-                        !IsNonBacklogTask(t) &&
-                        TryGetIssueNumber(t, out var siblingIssueNumber) &&
-                        siblingIssueNumber == issueNumber)
+            .Where(t => IsSiblingTaskForIssue(t, task.Id, issueNumber))
             .OrderBy(t => t.Id)
             .ToList();
         var unclosedSiblings = matchingSiblings
@@ -708,10 +708,7 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
         var workspaceTasks = await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken)
             ?? Array.Empty<ForgeTask>();
         var matchingSiblings = workspaceTasks
-            .Where(t => t.Id != task.Id &&
-                        !IsNonBacklogTask(t) &&
-                        TryGetIssueNumber(t, out var siblingIssueNumber) &&
-                        siblingIssueNumber == issueNumber)
+            .Where(t => IsSiblingTaskForIssue(t, task.Id, issueNumber))
             .OrderBy(t => t.Id)
             .ToList();
 

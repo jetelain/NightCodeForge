@@ -235,7 +235,7 @@ public static class QuestionItemParser
                 var options = ExtractOptionsFromDictionary(singleDict);
 
                 var trimmed = prompt.TrimStart();
-                if (trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.StartsWith("```", StringComparison.Ordinal))
+                if (LooksLikeNestedJsonPayload(trimmed))
                 {
                     var inner = TryParseQuestionsFromJsonString(prompt, requireJsonPrefix: true);
                     if (inner != null && inner.Count > 0)
@@ -274,7 +274,7 @@ public static class QuestionItemParser
                         var options = ExtractOptionsFromDictionary(d);
 
                         var trimmed = prompt.TrimStart();
-                        if (trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.StartsWith("```", StringComparison.Ordinal))
+                        if (LooksLikeNestedJsonPayload(trimmed))
                         {
                             var inner = TryParseQuestionsFromJsonString(prompt, requireJsonPrefix: true);
                             if (inner != null && inner.Count > 0)
@@ -302,7 +302,7 @@ public static class QuestionItemParser
                 else if (item is string s && !string.IsNullOrWhiteSpace(s))
                 {
                     var trimmed = s.TrimStart();
-                    if (trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.StartsWith("```", StringComparison.Ordinal))
+                    if (LooksLikeNestedJsonPayload(trimmed))
                     {
                         var inner = TryParseQuestionsFromJsonString(s, requireJsonPrefix: true);
                         if (inner != null && inner.Count > 0)
@@ -611,7 +611,7 @@ public static class QuestionItemParser
                         if (!string.IsNullOrWhiteSpace(pStr))
                         {
                             var trimmed = pStr.TrimStart();
-                            if (trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.StartsWith("```", StringComparison.Ordinal))
+                            if (LooksLikeNestedJsonPayload(trimmed))
                             {
                                 var innerItems = TryParseQuestionsFromJsonString(pStr, requireJsonPrefix: true);
                                 if (innerItems is { Count: > 0 })
@@ -1757,6 +1757,9 @@ public static class QuestionItemParser
         value = null;
         return false;
     }
+
+    private static bool LooksLikeNestedJsonPayload(string trimmed) =>
+        trimmed.StartsWith('{') || trimmed.StartsWith('[') || trimmed.StartsWith("```", StringComparison.Ordinal);
 
     private static string GetQuestionPrompt(IDictionary<string, object?> dict)
     {

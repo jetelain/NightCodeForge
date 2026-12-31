@@ -66,8 +66,7 @@ public class GitSyncService : IGitSyncService
             return true;
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-            (path.StartsWith('/') || path.StartsWith('~') || WslPathConverter.IsWslUncPath(path)))
+        if (WslPathConverter.IsWindowsHostPosixOrWslUncPath(path))
         {
             var distro = !string.IsNullOrWhiteSpace(wslDistribution)
                 ? wslDistribution.Trim()

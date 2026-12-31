@@ -19,6 +19,9 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
     private readonly NavigationManager _navigationManager;
     private readonly Microsoft.Extensions.Logging.ILogger<OrchestratorHubClientConnection> _logger;
     private readonly WorkerStateService _workerStateService;
+    private const string RefuseLoopbackFallbackSuffix =
+        "Refusing to fall back to the browser navigation origin to avoid sending default-key.dat off-loopback.";
+
     private readonly IServer _server;
     private readonly IApiKeyStore _apiKeyStore;
     private readonly IShowcaseOverlayProvider _showcaseOverlayProvider;
@@ -367,7 +370,7 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
         {
             throw new InvalidOperationException(
                 "Unable to resolve a local loopback Kestrel address for OrchestratorHub (no bound server addresses available). " +
-                "Refusing to fall back to the browser navigation origin to avoid sending default-key.dat off-loopback.");
+                RefuseLoopbackFallbackSuffix);
         }
 
         Uri? httpCandidate = null;
@@ -394,7 +397,7 @@ public class OrchestratorHubClientConnection : IAsyncDisposable
             ?? httpsCandidate
             ?? throw new InvalidOperationException(
                 "Unable to resolve a local loopback Kestrel address for OrchestratorHub from bound server addresses. " +
-                "Refusing to fall back to the browser navigation origin to avoid sending default-key.dat off-loopback.");
+                RefuseLoopbackFallbackSuffix);
     }
 
     private static bool TryNormalizeLoopbackHubUri(string rawAddress, out Uri? hubUri)

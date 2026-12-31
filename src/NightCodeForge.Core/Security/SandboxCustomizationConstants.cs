@@ -17,6 +17,8 @@ public static class SandboxCustomizationConstants
     public const int MaxPlainValueLength = 16384;
 
     public const string TaskWorktreeAliasPrefix = "task-";
+    public const string PnpmStoreEnvVarName = "npm_config_store_dir";
+    public const string VsTestArtifactsBaseDirectoryEnvVar = "VSTEST_ARTIFACTS_BASE_DIRECTORY";
 
     /// <summary>
     /// Canonical list of all 25 reserved environment variable names blocked from sandbox customization overrides.
@@ -31,13 +33,13 @@ public static class SandboxCustomizationConstants
         "CARGO_HOME",
         "RUSTUP_HOME",
         "npm_config_cache",
-        "npm_config_store_dir",
+        PnpmStoreEnvVarName,
         "npm_config_offline",
         "NPM_CONFIG_OFFLINE",
         "UV_CACHE_DIR",
         "MAVEN_OPTS",
         "PLAYWRIGHT_BROWSERS_PATH",
-        "VSTEST_ARTIFACTS_BASE_DIRECTORY",
+        VsTestArtifactsBaseDirectoryEnvVar,
         "LANG",
         "LC_ALL",
         "LANGUAGE",

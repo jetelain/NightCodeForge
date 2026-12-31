@@ -45,7 +45,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
     private const string GoRootPath = "/usr/local/go";
     private const string GoBinPath = "/usr/local/go/bin";
     private const string JavaHomePath = "/opt/java/openjdk";
-    private const string JavaBinPath = "/opt/java/openjdk/bin";
+    internal const string JavaBinPath = "/opt/java/openjdk/bin";
     private const string AndroidSdkPath = "/opt/android-sdk";
     private static readonly TimeSpan ImageClockSkewTolerance = TimeSpan.FromMinutes(5);
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -69,7 +69,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         "ncf-agent-base:v4",
         "ncf-agent-base:v5",
         "ncf-agent-base:v6",
-        "nightcodeforge-agent",
+        WorkspaceContainerConfigStore.ManagedAlternateBaseImagePrefix,
         "nightcodeforge-agent:latest",
         "nightcodeforge-agent:v1",
         "nightcodeforge-agent:v2",
@@ -92,7 +92,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         "ncf-agent-base",
         "ncf-agent-",
         "ncf-stack-",
-        "nightcodeforge-agent"
+        WorkspaceContainerConfigStore.ManagedAlternateBaseImagePrefix
     ];
 
     private static readonly string[] BaseImageRegistryFailureMarkers =
