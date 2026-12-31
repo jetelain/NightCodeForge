@@ -468,7 +468,7 @@ public class CoreBacklogAndNavigationE2ETests : IAsyncLifetime
         await card2PrereqChip.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
 
         // 4. Test filtering via status dropdown
-        var statusSelect = _page.Locator("select.toolbar-filter-select");
+        var statusSelect = _page.Locator("select.toolbar-filter-select[aria-label='Filter tasks by status']");
         await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = nameof(TaskOverallStatus.Suggested) });
         await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
         await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 5000 });

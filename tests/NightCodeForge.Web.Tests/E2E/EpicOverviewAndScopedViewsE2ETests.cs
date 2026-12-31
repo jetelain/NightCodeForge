@@ -144,10 +144,10 @@ public class EpicOverviewAndScopedViewsE2ETests : IAsyncLifetime
         // 1. Navigate to Backlog and open Epics portfolio view
         await _page.GotoAsync($"{_fixture.BaseUrl}/w/{wsId}/backlog", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await _page.WaitForSelectorAsync("#btn-view-epics");
-        await _page.ClickAsync("#btn-view-epics");
+        await _page.WaitForTimeoutAsync(1000);
 
         var epicCard = _page.Locator($"[data-testid='epic-card-{epicId}']");
-        await epicCard.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible });
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(_page.Locator("#btn-view-epics"), epicCard, TimeSpan.FromSeconds(15));
         Assert.Contains("Billing Modernization", await epicCard.InnerTextAsync());
         Assert.Contains("Ready for Sign-Off", await _page.Locator($"[data-testid='epic-lifecycle-badge-{epicId}']").InnerTextAsync());
 
@@ -160,11 +160,11 @@ public class EpicOverviewAndScopedViewsE2ETests : IAsyncLifetime
         await _page.GotoAsync($"{_fixture.BaseUrl}/w/{wsId}/epics/{epicId}?view=dag", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
         await _page.WaitForSelectorAsync($"[data-testid='dag-ghost-node-{extPrereqId}']");
         await _page.WaitForSelectorAsync($"[data-testid='dag-epic-sink-{epicId}']");
+        await _page.WaitForTimeoutAsync(1000);
 
-        // 4. Approve & Close Epic from pinned context header
-        await _page.ClickAsync("#btn-epic-context-approve");
-        await _page.WaitForFunctionAsync(
-            $"() => document.querySelector(\"[data-testid='epic-context-lifecycle']\")?.textContent?.includes('Closed')");
+        // 4. Approve & Close Epic from pinned context header (retry click across SignalR hydration)
+        var closedLifecycle = _page.Locator("[data-testid='epic-context-lifecycle']:has-text('Closed')");
+        await PlaywrightWebHostFixture.ClickUntilVisibleAsync(_page.Locator("#btn-epic-context-approve"), closedLifecycle, TimeSpan.FromSeconds(15));
 
         // Verify persisted DB state
         await _fixture.SeedDatabaseAsync(async db =>
