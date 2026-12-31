@@ -91,6 +91,19 @@ public interface ITaskOrchestrator
     Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Suspends and returns an eligible task back to the neutral <see cref="Domain.TaskOverallStatus.Suggested"/> state
+    /// for specification rework or deferred execution, preserving spec, attachments, dependencies, execution records, and history.
+    /// Throws <see cref="Exceptions.ReturnToSuggestedConfirmationRequiredException"/> when started execution or an open PR
+    /// would be discarded without explicit confirmation.
+    /// </summary>
+    Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        int taskId,
+        string? reason,
+        bool confirmDiscardWork,
+        string changedBy,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Restarts execution of the task's current workflow stage with optional recovery hint and environment remediation.
     /// </summary>
     Task<bool> RestartCurrentStageAsync(int taskId, StageRestartOptions options, CancellationToken cancellationToken = default);

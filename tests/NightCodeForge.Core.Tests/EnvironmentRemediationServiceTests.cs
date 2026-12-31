@@ -10,6 +10,7 @@ using NightCodeForge.Core.Services;
 
 namespace NightCodeForge.Core.Tests;
 
+[Collection("GitLockPurgeHelper")]
 public sealed class EnvironmentRemediationServiceTests : IDisposable
 {
     private readonly string _tempRoot;

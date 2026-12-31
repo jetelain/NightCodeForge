@@ -21,6 +21,7 @@ public interface IControlPlaneMutationService
     Task<ControlPlanePromoteResponse> PromoteBatchAsync(ControlPlanePromoteBatchRequest request, string actor, CancellationToken cancellationToken);
     Task<ControlPlaneTaskMutationResponse> RejectTaskAsync(int taskId, ControlPlaneReasonRequest request, string actor, CancellationToken cancellationToken);
     Task<ControlPlaneTaskMutationResponse> CancelTaskAsync(int taskId, ControlPlaneReasonRequest request, string actor, CancellationToken cancellationToken);
+    Task<ControlPlaneDemoteTaskResponse> DemoteTaskAsync(int taskId, ControlPlaneDemoteTaskRequest request, string actor, CancellationToken cancellationToken);
     Task<ControlPlaneTaskMutationResponse> AnswerTaskAsync(int taskId, ControlPlaneAnswerTaskRequest request, string actor, CancellationToken cancellationToken);
     Task<ControlPlaneTaskMutationResponse> RequestChangesAsync(int taskId, ControlPlaneRequestChangesRequest request, string actor, CancellationToken cancellationToken);
     Task<(int StatusCode, ControlPlaneApproveTaskResponse Response)> ApproveTaskAsync(int taskId, ControlPlaneApproveTaskRequest request, string actor, CancellationToken cancellationToken);
@@ -270,6 +271,30 @@ public sealed class ControlPlaneMutationService : IControlPlaneMutationService
             TaskOverallStatus.Cancelled.ToString(),
             actor,
             $"Task #{taskId} cancelled.");
+    }
+
+    public async Task<ControlPlaneDemoteTaskResponse> DemoteTaskAsync(
+        int taskId,
+        ControlPlaneDemoteTaskRequest request,
+        string actor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var result = await _taskOrchestrator.ReturnToSuggestedAsync(
+            taskId,
+            request.Reason,
+            request.ConfirmDiscardWork,
+            actor,
+            cancellationToken);
+
+        return new ControlPlaneDemoteTaskResponse(
+            Id: result.TaskId,
+            Status: result.Status.ToString(),
+            HadExecutionRun: result.HadExecutionRun,
+            DiscardedWork: result.DiscardedWork,
+            ClearedPullRequestNumber: result.ClearedPullRequestNumber,
+            SkippedQuestionCount: result.SkippedQuestionCount,
+            DependentTaskIds: result.DependentTaskIds);
     }
 
     public async Task<ControlPlaneTaskMutationResponse> AnswerTaskAsync(

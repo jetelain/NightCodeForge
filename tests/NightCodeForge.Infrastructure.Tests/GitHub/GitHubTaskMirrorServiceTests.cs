@@ -932,4 +932,110 @@ public class GitHubTaskMirrorServiceTests
         Assert.Single(task.Questions);
         _depStoreMock.Verify(d => d.SetWaitingForHumanAsync(10, true, It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task MirrorTaskDemotedAsync_NoSiblings_SwapsToTriaged_NeverCloses_PostsComment()
+    {
+        var sut = CreateSut();
+        var workspace = CreateConfiguredWorkspace();
+        var task = CreateLinkedTask(10, "42", TaskOverallStatus.Suggested);
+
+        _taskRepoMock.Setup(r => r.GetByWorkspaceIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([task]);
+        _gitHubClientMock
+            .Setup(c => c.GetIssueAsync("acme", "nightcodeforge", 42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitHubIssue
+            {
+                Number = 42,
+                State = "open",
+                Labels = ["bug", GitHubSyncConstants.LabelInProgress, GitHubSyncConstants.LabelReadyForReview]
+            });
+
+        await sut.MirrorTaskDemotedAsync(task, workspace, "Spec rework required");
+
+        _gitHubClientMock.Verify(c => c.UpdateIssueAsync(
+            "acme",
+            "nightcodeforge",
+            42,
+            It.Is<UpdateGitHubIssueRequest>(r =>
+                r.State == null &&
+                r.Labels != null &&
+                r.Labels.Contains("bug") &&
+                r.Labels.Contains(GitHubSyncConstants.LabelTriaged) &&
+                !r.Labels.Contains(GitHubSyncConstants.LabelInProgress) &&
+                !r.Labels.Contains(GitHubSyncConstants.LabelReadyForReview)),
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        _gitHubClientMock.Verify(c => c.AddIssueCommentAsync(
+            "acme",
+            "nightcodeforge",
+            42,
+            It.Is<string>(b => b.Contains("Task #10") && b.Contains("Spec rework required") && b.Contains("Suggested")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MirrorTaskDemotedAsync_WithActiveSibling_SkipsLabelDowngrade_PostsSiblingNote()
+    {
+        var sut = CreateSut();
+        var workspace = CreateConfiguredWorkspace();
+        var task = CreateLinkedTask(10, "42", TaskOverallStatus.Suggested);
+        var activeSibling = CreateLinkedTask(11, "42", TaskOverallStatus.Ready);
+
+        _taskRepoMock.Setup(r => r.GetByWorkspaceIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([task, activeSibling]);
+
+        await sut.MirrorTaskDemotedAsync(task, workspace, "Pausing slice 1");
+
+        _gitHubClientMock.Verify(c => c.UpdateIssueAsync(
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            It.IsAny<int>(),
+            It.IsAny<UpdateGitHubIssueRequest>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+
+        _gitHubClientMock.Verify(c => c.AddIssueCommentAsync(
+            "acme",
+            "nightcodeforge",
+            42,
+            It.Is<string>(b => b.Contains("sibling", StringComparison.OrdinalIgnoreCase)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MirrorTaskDemotedAsync_WithUnstartedOpenSibling_SwapsToBacklog()
+    {
+        var sut = CreateSut();
+        var workspace = CreateConfiguredWorkspace(s => s.PostMilestoneComments = false);
+        var task = CreateLinkedTask(10, "42", TaskOverallStatus.Suggested);
+        var openSibling = CreateLinkedTask(11, "42", TaskOverallStatus.Open);
+
+        _taskRepoMock.Setup(r => r.GetByWorkspaceIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync([task, openSibling]);
+        _gitHubClientMock
+            .Setup(c => c.GetIssueAsync("acme", "nightcodeforge", 42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitHubIssue
+            {
+                Number = 42,
+                State = "open",
+                Labels = [GitHubSyncConstants.LabelGatesPassed]
+            });
+
+        await sut.MirrorTaskDemotedAsync(task, workspace, null);
+
+        _gitHubClientMock.Verify(c => c.UpdateIssueAsync(
+            "acme",
+            "nightcodeforge",
+            42,
+            It.Is<UpdateGitHubIssueRequest>(r =>
+                r.State == null &&
+                r.Labels != null &&
+                r.Labels.Contains(GitHubSyncConstants.LabelBacklog) &&
+                !r.Labels.Contains(GitHubSyncConstants.LabelGatesPassed)),
+            It.IsAny<CancellationToken>()), Times.Once);
+
+        _gitHubClientMock.Verify(c => c.AddIssueCommentAsync(
+            It.IsAny<string>(),
+            It.IsAny<string>(),
+            It.IsAny<int>(),
+            It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

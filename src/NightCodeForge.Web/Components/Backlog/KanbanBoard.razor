@@ -78,6 +78,7 @@
                                                             OnClick="OnTaskSelected"
                                                             OnInspect="OnInspectTask"
                                                             OnPromote="OnPromoteTask"
+                                                            OnReturnToSuggested="OnReturnToSuggestedTask"
                                                             OnReject="OnRejectTask"
                                                             OnLinkDependencies="OnLinkDependencies"
                                                             OnPriorityChanged="OnPriorityChanged"
@@ -151,6 +152,7 @@
                                                 OnClick="OnTaskSelected"
                                                 OnInspect="OnInspectTask"
                                                 OnPromote="OnPromoteTask"
+                                                OnReturnToSuggested="OnReturnToSuggestedTask"
                                                 OnReject="OnRejectTask"
                                                 OnLinkDependencies="OnLinkDependencies"
                                                 OnPriorityChanged="OnPriorityChanged"
@@ -177,6 +179,7 @@
     [Parameter] public EventCallback<ForgeTask> OnTaskSelected { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnInspectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnPromoteTask { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnReturnToSuggestedTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnRejectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
     [Parameter] public EventCallback<(ForgeTask Task, int NewPriority)> OnPriorityChanged { get; set; }

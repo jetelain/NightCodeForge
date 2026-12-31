@@ -78,6 +78,14 @@ public sealed class ShowcaseTaskOrchestrator : ITaskOrchestrator
     public Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default) =>
         throw GuardOperation(nameof(CancelTaskAsync), taskId);
 
+    public Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        int taskId,
+        string? reason,
+        bool confirmDiscardWork,
+        string changedBy,
+        CancellationToken cancellationToken = default) =>
+        throw GuardOperation(nameof(ReturnToSuggestedAsync), taskId);
+
     public Task<bool> RestartCurrentStageAsync(int taskId, StageRestartOptions options, CancellationToken cancellationToken = default) =>
         throw GuardOperation(nameof(RestartCurrentStageAsync), taskId);
 

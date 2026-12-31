@@ -13,6 +13,7 @@
     var stalledOrFailedBlockers = TaskDependencyPresentationHelper.GetStalledOrFailedBlockers(unclosedBlockers);
     var prerequisiteItems = TaskDependencyPresentationHelper.ResolvePrerequisiteItems(Task, AllTasks, WorkspaceId, PrerequisiteIds);
     var canReject = Task.Status != TaskOverallStatus.Closed && Task.Status != TaskOverallStatus.Rejected;
+    var canReturnToSuggested = ReturnToSuggestedPresentationHelper.CanReturnToSuggested(Task);
 }
 
 <div class="kanban-card task-card @(Task.IsWaitingForHuman ? "card-waiting-human" : "") @(isRunning ? "card-running" : "") @(isSuspendedByBlockers ? "card-suspended" : "") @(_showActionsMenu || _showPriorityMenu ? "menu-open" : "")"
@@ -113,6 +114,18 @@
                                 title="Manage Dependencies">
                             🔗 @(prerequisiteItems.Count > 0 ? $"Dependencies ({prerequisiteItems.Count})" : "Link Dependencies")
                         </button>
+                        @if (canReturnToSuggested)
+                        {
+                            <button type="button"
+                                    class="card-menu-item warning"
+                                    id="card-menu-return-suggested-@Task.Id"
+                                    data-testid="card-menu-return-suggested-@Task.Id"
+                                    role="menuitem"
+                                    @onclick="HandleReturnToSuggestedFromMenu"
+                                    title="Return task to Suggested">
+                                ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                            </button>
+                        }
                         @if (canReject)
                         {
                             <div class="card-menu-divider"></div>
@@ -295,6 +308,7 @@
     [Parameter] public EventCallback<ForgeTask> OnClick { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnInspect { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnPromote { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnReturnToSuggested { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnReject { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
     [Parameter] public EventCallback<(ForgeTask Task, int NewPriority)> OnPriorityChanged { get; set; }
@@ -471,6 +485,12 @@
     }
 
     private async Task HandlePromote() => await OnPromote.InvokeAsync(Task);
+
+    private async Task HandleReturnToSuggestedFromMenu()
+    {
+        _showActionsMenu = false;
+        await OnReturnToSuggested.InvokeAsync(Task);
+    }
 
     private async Task HandleRejectFromMenu()
     {

@@ -92,6 +92,7 @@ public static class ControlPlaneEndpoints
         tasksGroup.MapPost("/tasks/promote-batch", PromoteBatchAsync);
         tasksGroup.MapPost("/tasks/{id:int}/reject", RejectTaskAsync);
         tasksGroup.MapPost("/tasks/{id:int}/cancel", CancelTaskAsync);
+        tasksGroup.MapPost("/tasks/{id:int}/demote", DemoteTaskAsync);
         tasksGroup.MapPost("/tasks/{id:int}/answer", AnswerTaskAsync);
         tasksGroup.MapPost("/tasks/{id:int}/request-changes", RequestChangesAsync);
         tasksGroup.MapPost("/tasks/{id:int}/retry-stage", RetryStageAsync);
@@ -544,6 +545,17 @@ public static class ControlPlaneEndpoints
             secretRedactor,
             async () => Results.Ok(await mutationService.CancelTaskAsync(id, request ?? new ControlPlaneReasonRequest(), GetValidatedActor(httpContext), cancellationToken)));
 
+    private static Task<IResult> DemoteTaskAsync(
+        int id,
+        ControlPlaneDemoteTaskRequest? request,
+        HttpContext httpContext,
+        IControlPlaneMutationService mutationService,
+        ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken) =>
+        ExecuteMutationAsync(
+            secretRedactor,
+            async () => Results.Ok(await mutationService.DemoteTaskAsync(id, request ?? new ControlPlaneDemoteTaskRequest(), GetValidatedActor(httpContext), cancellationToken)));
+
     private static Task<IResult> AnswerTaskAsync(
         int id,
         ControlPlaneAnswerTaskRequest? request,
@@ -701,6 +713,15 @@ public static class ControlPlaneEndpoints
                     StatusCodes.Status422UnprocessableEntity,
                     file: syncEx.FilePath,
                     details: syncEx.InnerException?.Message);
+            case ReturnToSuggestedConfirmationRequiredException confirmEx:
+                return Results.Json(
+                    new ControlPlaneErrorResponse(
+                        secretRedactor.Redact(confirmEx.Message) ?? string.Empty,
+                        ControlPlaneErrorCodes.ConfirmationRequired,
+                        HasExecutionRun: confirmEx.HasExecutionRun,
+                        HasOpenPullRequest: confirmEx.HasOpenPullRequest,
+                        DependentTaskIds: confirmEx.DependentTaskIds),
+                    statusCode: StatusCodes.Status409Conflict);
             case TaskCannotBeModifiedException:
                 return RedactedErrorResult(secretRedactor, ex.Message, ControlPlaneErrorCodes.InvalidTransition, StatusCodes.Status409Conflict);
             case WorkflowValidationException:

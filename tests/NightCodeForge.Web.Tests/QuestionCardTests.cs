@@ -21,6 +21,7 @@ public class QuestionCardTests : BunitContext
         _workerState = WorkerStateTestHelper.Create(new Moq.Mock<NightCodeForge.Core.Interfaces.IOperationsTelemetryService>().Object);
 
         Services.AddSingleton<ITaskOrchestrator>(_orchestrator);
+        Services.AddSingleton<NightCodeForge.Core.Repositories.ITaskRepository>(new NightCodeForge.Core.Repositories.InMemoryTaskRepository());
         Services.AddSingleton(_toastService);
         Services.AddSingleton(_workerState);
     }

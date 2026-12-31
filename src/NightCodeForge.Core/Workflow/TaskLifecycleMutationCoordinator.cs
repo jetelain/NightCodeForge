@@ -1107,6 +1107,258 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         }
     }
 
+    public async Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        int taskId,
+        string? reason,
+        bool confirmDiscardWork,
+        string changedBy,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveActor = NormalizeActor(changedBy);
+
+        var initialTask = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+            ?? throw new TaskNotFoundException(taskId);
+
+        EnsureReturnToSuggestedEligible(initialTask);
+
+        // Check confirmation BEFORE cancelling any active run so an unconfirmed request never disrupts an in-flight worker.
+        if ((initialTask.HasExecutionRun || initialTask.PullRequestNumber.HasValue) && !confirmDiscardWork)
+        {
+            var initialDependents = await GetOutgoingDependentIdsAsync(initialTask.WorkspaceId, initialTask.Id, cancellationToken);
+            throw new ReturnToSuggestedConfirmationRequiredException(
+                initialTask.Id,
+                initialTask.HasExecutionRun,
+                initialTask.PullRequestNumber.HasValue,
+                initialDependents);
+        }
+
+        if (_cancellationManager.IsRegistered(taskId))
+        {
+            try
+            {
+                _cancellationManager.Cancel(taskId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to cancel active execution token for suspended Task #{TaskId}", taskId);
+            }
+        }
+
+        const string teardownReason = "suspended";
+        int? parentTaskIdToReevaluate;
+        ReturnToSuggestedResult result;
+
+        using (var lockReleaser = await _workspacePreparer.AcquireTaskLockAsync(initialTask.WorkspaceId, taskId, cancellationToken))
+        {
+            var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+                ?? throw new TaskNotFoundException(taskId);
+
+            EnsureReturnToSuggestedEligible(task);
+
+            var hadExecutionRun = task.HasExecutionRun;
+            var previousPullRequestNumber = task.PullRequestNumber;
+            var previousStatus = task.Status;
+            var dependentTaskIds = await GetOutgoingDependentIdsAsync(task.WorkspaceId, task.Id, cancellationToken);
+
+            // Atomic re-check under task lock before deleting Hangfire jobs or mutating any state.
+            if ((hadExecutionRun || previousPullRequestNumber.HasValue) && !confirmDiscardWork)
+            {
+                throw new ReturnToSuggestedConfirmationRequiredException(
+                    task.Id,
+                    hadExecutionRun,
+                    previousPullRequestNumber.HasValue,
+                    dependentTaskIds);
+            }
+
+            if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
+            {
+                try
+                {
+                    _jobQueue.Delete(task.LastHangfireJobId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to delete Hangfire job {JobId} for suspended Task #{TaskId}", task.LastHangfireJobId, taskId);
+                }
+                task.LastHangfireJobId = null;
+            }
+
+            var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
+
+            if (hadExecutionRun)
+            {
+                if (workspace != null)
+                {
+                    await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
+                    await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
+                    await _workspacePreparer.DeleteTaskBranchSafeAsync(workspace, task.Id, teardownReason, cancellationToken);
+                }
+
+                task.FeatureBranch = string.Empty;
+            }
+
+            task.Status = TaskOverallStatus.Suggested;
+            task.CurrentStageId = string.Empty;
+            task.HasExecutionRun = false;
+            task.MaxExecutedStageOrder = 0;
+            task.PipelineDataJson = "{}";
+            task.IsWaitingForHuman = false;
+            task.InterruptedStageId = null;
+            task.InterruptedAgentProfileId = null;
+            task.IsDeferredByPause = false;
+            task.SquashCommitSha = null;
+            task.PullRequestNumber = null;
+            task.PullRequestUrl = null;
+            task.UpdatedAt = DateTime.UtcNow;
+
+            var skippedQuestionCount = 0;
+            if (task.Questions != null)
+            {
+                foreach (var question in task.Questions.Where(q =>
+                    q.Status == QuestionStatus.Pending ||
+                    (q.Status == QuestionStatus.Answered &&
+                     !string.IsNullOrWhiteSpace(q.BatchId) &&
+                     q.BatchId.StartsWith(GitHubClaimConflictConstants.ClaimConflictBatchPrefix, StringComparison.OrdinalIgnoreCase))))
+                {
+                    question.Status = QuestionStatus.Skipped;
+                    skippedQuestionCount++;
+                }
+            }
+
+            if (task.Checkpoints != null)
+            {
+                foreach (var checkpoint in task.Checkpoints.Where(c => !string.IsNullOrEmpty(c.SerializedMemory)))
+                {
+                    checkpoint.SerializedMemory = string.Empty;
+                }
+            }
+
+            var trimmedReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+            var auditReason = trimmedReason != null
+                ? $"Returned task from {previousStatus} to Suggested: {trimmedReason}"
+                : $"Returned task from {previousStatus} to Suggested by {effectiveActor}.";
+
+            var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
+            foreach (var c in convs.Where(c =>
+                c.ConversationType == ConversationType.StageRun &&
+                (c.Status == StageExecutionStatus.Running ||
+                 c.Status == StageExecutionStatus.WaitingForHuman ||
+                 c.Status == StageExecutionStatus.Interrupted ||
+                 c.Status == StageExecutionStatus.Pending)))
+            {
+                await _taskRepository.CompleteConversationAsync(
+                    c.Id,
+                    StageExecutionStatus.Superseded,
+                    summary: auditReason,
+                    cancellationToken: cancellationToken);
+            }
+
+            await _taskRepository.UpdateWithHistoryAsync(
+                task,
+                dependsOn: null,
+                changedBy: effectiveActor,
+                reason: auditReason,
+                cancellationToken: cancellationToken);
+
+            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Suggested, cancellationToken);
+            await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
+            await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+            if (workspace != null)
+            {
+                await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+                await _workspacePreparer.MirrorTaskDemotedAsync(task, workspace, trimmedReason, cancellationToken);
+            }
+
+            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+            {
+                TaskId = task.Id,
+                Level = LogLevel.Information,
+                Source = effectiveActor,
+                Message = auditReason,
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
+            try
+            {
+                await _streamer.BroadcastAsync(new AgentActivityEvent(
+                    Guid.NewGuid().ToString("N"),
+                    task.Id,
+                    string.Empty,
+                    AgentActivityKind.Notice,
+                    auditReason,
+                    DateTime.UtcNow,
+                    new Dictionary<string, object?>
+                    {
+                        [AgentActivityMetadataKeys.ActionType] = AgentActivityConstants.ActionTypeTaskSuspended,
+                        [AgentActivityMetadataKeys.WorkspaceId] = task.WorkspaceId,
+                        [AgentActivityMetadataKeys.TaskTitle] = task.Title,
+                        [AgentActivityMetadataKeys.Reason] = auditReason
+                    }), cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed broadcasting task suspended event for Task #{TaskId}", task.Id);
+            }
+
+            parentTaskIdToReevaluate = task.ParentTaskId;
+            result = new ReturnToSuggestedResult(
+                TaskId: task.Id,
+                Status: TaskOverallStatus.Suggested,
+                HadExecutionRun: hadExecutionRun,
+                DiscardedWork: hadExecutionRun || previousPullRequestNumber.HasValue,
+                ClearedPullRequestNumber: previousPullRequestNumber,
+                SkippedQuestionCount: skippedQuestionCount,
+                DependentTaskIds: dependentTaskIds);
+        }
+
+        // Re-evaluate parent Epic strictly after releasing TaskLock(child) to prevent lock-ordering inversions.
+        if (parentTaskIdToReevaluate.HasValue && parentTaskIdToReevaluate.Value > 0)
+        {
+            await _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(parentTaskIdToReevaluate.Value, cancellationToken);
+        }
+
+        return result;
+    }
+
+    private static void EnsureReturnToSuggestedEligible(ForgeTask task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.SquashCommitSha) || task.Status == TaskOverallStatus.Closed)
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                "cannot return an already merged/closed task to Suggested.");
+        }
+
+        if (task.Status is not (
+            TaskOverallStatus.Open or
+            TaskOverallStatus.Reviewed or
+            TaskOverallStatus.Implemented or
+            TaskOverallStatus.Ready or
+            TaskOverallStatus.Failed or
+            TaskOverallStatus.Cancelled))
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                $"cannot return task in status '{task.Status}' to Suggested.");
+        }
+    }
+
+    private async Task<IReadOnlyList<int>> GetOutgoingDependentIdsAsync(
+        int workspaceId,
+        int taskId,
+        CancellationToken cancellationToken)
+    {
+        var allDependencies = await _taskRepository.GetWorkspaceDependenciesAsync(workspaceId, cancellationToken)
+            ?? new Dictionary<int, IReadOnlyList<int>>();
+
+        return allDependencies
+            .Where(kvp => kvp.Key != taskId && kvp.Value != null && kvp.Value.Contains(taskId))
+            .Select(kvp => kvp.Key)
+            .OrderBy(id => id)
+            .ToList();
+    }
+
     public async Task<bool> RestartCurrentStageAsync(
         int taskId,
         StageRestartOptions options,
@@ -1331,7 +1583,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             throw new TaskCannotBeModifiedException(taskId, "triage session records cannot be restarted as coding pipeline tasks.");
         }
 
-        if (task.SquashCommitSha != null || task.Status == TaskOverallStatus.Closed)
+        if (!string.IsNullOrWhiteSpace(task.SquashCommitSha) || task.Status == TaskOverallStatus.Closed)
         {
             throw new InvalidOperationException("Cannot restart a task that has already been merged.");
         }

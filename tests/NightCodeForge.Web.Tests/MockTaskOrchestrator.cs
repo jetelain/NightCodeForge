@@ -1,4 +1,5 @@
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Web.Tests;
@@ -17,6 +18,9 @@ public class MockTaskOrchestrator : ITaskOrchestrator
     public Exception? RestartPipelineException { get; set; }
     public (int TaskId, StageRestartOptions Options)? LastRestartCurrentStageCall { get; private set; }
     public (int TaskId, string? Reason, string ChangedBy)? LastCancelCall { get; private set; }
+    public (int TaskId, string? Reason, bool ConfirmDiscardWork, string ChangedBy)? LastReturnToSuggestedCall { get; private set; }
+    public ReturnToSuggestedResult? ReturnToSuggestedResultOverride { get; set; }
+    public Exception? ReturnToSuggestedException { get; set; }
     public string? LastChangedBy { get; private set; }
     public int? LastProcessedTaskId { get; private set; }
 
@@ -32,6 +36,29 @@ public class MockTaskOrchestrator : ITaskOrchestrator
         LastCancelCall = (taskId, reason, changedBy);
         LastChangedBy = changedBy;
         return Task.CompletedTask;
+    }
+
+    public Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        int taskId,
+        string? reason,
+        bool confirmDiscardWork,
+        string changedBy,
+        CancellationToken cancellationToken = default)
+    {
+        LastReturnToSuggestedCall = (taskId, reason, confirmDiscardWork, changedBy);
+        LastChangedBy = changedBy;
+        if (ReturnToSuggestedException != null)
+        {
+            throw ReturnToSuggestedException;
+        }
+        return Task.FromResult(ReturnToSuggestedResultOverride ?? new ReturnToSuggestedResult(
+            TaskId: taskId,
+            Status: TaskOverallStatus.Suggested,
+            HadExecutionRun: false,
+            DiscardedWork: false,
+            ClearedPullRequestNumber: null,
+            SkippedQuestionCount: 0,
+            DependentTaskIds: Array.Empty<int>()));
     }
 
     public Task<bool> RestartTaskPipelineAsync(int taskId, TaskRestartGitMode gitMode = TaskRestartGitMode.PreserveWork, CancellationToken cancellationToken = default) =>

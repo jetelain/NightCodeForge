@@ -26,6 +26,11 @@ public interface ITaskMutationService
     Task UpdateBaseBranchAsync(int taskId, string newBaseBranch, CancellationToken cancellationToken = default);
     Task UpdateDependenciesAsync(ForgeTask task, IEnumerable<int> prerequisiteIds, CancellationToken cancellationToken = default);
     Task RejectTaskAsync(ForgeTask task, string? reason = null, CancellationToken cancellationToken = default);
+    Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        ForgeTask task,
+        string? reason,
+        bool confirmDiscardWork,
+        CancellationToken cancellationToken = default);
     Task<IReadOnlyList<int>> PromoteEpicWithChildrenAsync(
         int epicTaskId,
         int priority,
@@ -214,6 +219,46 @@ public class TaskMutationService : ITaskMutationService
         task.UpdatedAt = DateTime.UtcNow;
         _ideationCoordinator.MarkWorkspaceContextDirty(task.WorkspaceId);
         await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+    }
+
+    public async Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        ForgeTask task,
+        string? reason,
+        bool confirmDiscardWork,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        EnsureMutableNonTriageTask(task);
+
+        var result = await _taskOrchestrator.ReturnToSuggestedAsync(
+            task.Id,
+            reason,
+            confirmDiscardWork,
+            AuditActors.User,
+            cancellationToken);
+
+        task.Status = TaskOverallStatus.Suggested;
+        task.CurrentStageId = string.Empty;
+        task.HasExecutionRun = false;
+        task.MaxExecutedStageOrder = 0;
+        task.PipelineDataJson = "{}";
+        task.IsWaitingForHuman = false;
+        task.InterruptedStageId = null;
+        task.InterruptedAgentProfileId = null;
+        task.IsDeferredByPause = false;
+        task.LastHangfireJobId = null;
+        task.SquashCommitSha = null;
+        task.PullRequestNumber = null;
+        task.PullRequestUrl = null;
+        if (result.HadExecutionRun)
+        {
+            task.FeatureBranch = string.Empty;
+        }
+        task.UpdatedAt = DateTime.UtcNow;
+
+        _ideationCoordinator.MarkWorkspaceContextDirty(task.WorkspaceId);
+        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+        return result;
     }
 
     public async Task UpdateTitleAsync(

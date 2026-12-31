@@ -2,9 +2,11 @@
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Interfaces
 @using NightCodeForge.Core.Workflow
+@using NightCodeForge.Web.Components.Backlog
 @using NightCodeForge.Web.Components.Monitoring
 @using NightCodeForge.Web.Services
 @inject ITaskOrchestrator TaskOrchestrator
+@inject ITaskRepository TaskRepository
 @inject ToastService ToastService
 @inject WorkerStateService WorkerState
 
@@ -25,7 +27,20 @@
                            QuestionId="@singleQ.Id"
                            IsWaitingForAnswer="true"
                            RequireAllAnswers="@(singleItems.Count > 1)"
-                           OnAnswerSubmitted="(ans) => SubmitSingleAnswerAsync(singleQ, ans)" />
+                           OnAnswerSubmitted="(ans) => SubmitSingleAnswerAsync(singleQ, ans)">
+        <SecondaryFooterActions>
+            @if (CanReturnTaskToSuggested)
+            {
+                <button type="button"
+                        class="forge-btn forge-btn-outline-warning"
+                        id="btn-question-return-to-suggested-@singleQ.TaskId"
+                        data-testid="btn-question-return-to-suggested-@singleQ.TaskId"
+                        @onclick="() => OpenReturnToSuggestedModalAsync(singleQ)">
+                    ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                </button>
+            }
+        </SecondaryFooterActions>
+    </AgentQuestionTurnCard>
 }
 else if (EffectiveQuestions.Count > 1)
 {
@@ -47,7 +62,28 @@ else if (EffectiveQuestions.Count > 1)
                            AskedAt="@firstQ.AskedAt"
                            QuestionId="@firstQ.Id"
                            IsWaitingForAnswer="true"
-                           OnBatchAnswersSubmitted="SubmitBatchAnswersAsync" />
+                           OnBatchAnswersSubmitted="SubmitBatchAnswersAsync">
+        <SecondaryFooterActions>
+            @if (CanReturnTaskToSuggested)
+            {
+                <button type="button"
+                        class="forge-btn forge-btn-outline-warning"
+                        id="btn-question-return-to-suggested-@firstQ.TaskId"
+                        data-testid="btn-question-return-to-suggested-@firstQ.TaskId"
+                        @onclick="() => OpenReturnToSuggestedModalAsync(firstQ)">
+                    ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                </button>
+            }
+        </SecondaryFooterActions>
+    </AgentQuestionTurnCard>
+}
+
+@if (_showReturnToSuggestedModal && _returnTargetTask != null)
+{
+    <ReturnToSuggestedModal IsOpen="_showReturnToSuggestedModal"
+                            TargetTask="_returnTargetTask"
+                            OnClosed="CloseReturnToSuggestedModal"
+                            OnDemoted="HandleTaskDemotedAsync" />
 }
 
 @code {
@@ -55,6 +91,24 @@ else if (EffectiveQuestions.Count > 1)
     [Parameter] public IReadOnlyList<Question>? Questions { get; set; }
     [Parameter] public EventCallback<int> OnAnswerSubmitted { get; set; }
     [Parameter] public EventCallback<IReadOnlyList<int>> OnBatchSubmitted { get; set; }
+    [Parameter] public EventCallback<int> OnTaskDemoted { get; set; }
+
+    private bool _showReturnToSuggestedModal;
+    private ForgeTask? _returnTargetTask;
+
+    private bool CanReturnTaskToSuggested
+    {
+        get
+        {
+            if (EffectiveQuestions.Count == 0)
+            {
+                return false;
+            }
+
+            var task = EffectiveQuestions[0].ForgeTask;
+            return task == null || ReturnToSuggestedPresentationHelper.CanReturnToSuggested(task);
+        }
+    }
 
     private IReadOnlyList<Question> EffectiveQuestions
     {
@@ -176,5 +230,43 @@ else if (EffectiveQuestions.Count > 1)
         }
 
         ToastService.Show("Clarification Submitted", $"ForgeTask #{taskId} resumed on llm-urgent queue.", ToastLevel.Success);
+    }
+
+    private async Task OpenReturnToSuggestedModalAsync(Question question)
+    {
+        var task = question.ForgeTask ?? await TaskRepository.GetByIdAsync(question.TaskId);
+        if (task == null)
+        {
+            ToastService.Show("Task Not Found", $"Task #{question.TaskId} could not be loaded.", ToastLevel.Error);
+            return;
+        }
+
+        if (!ReturnToSuggestedPresentationHelper.CanReturnToSuggested(task))
+        {
+            ToastService.Show(
+                "Action Unavailable",
+                $"Task #{task.Id} in status '{ReturnToSuggestedPresentationHelper.GetStatusLabel(task.Status)}' cannot be returned to Suggested.",
+                ToastLevel.Warning);
+            return;
+        }
+
+        _returnTargetTask = task;
+        _showReturnToSuggestedModal = true;
+    }
+
+    private void CloseReturnToSuggestedModal()
+    {
+        _showReturnToSuggestedModal = false;
+        _returnTargetTask = null;
+    }
+
+    private async Task HandleTaskDemotedAsync(ReturnToSuggestedResult result)
+    {
+        _showReturnToSuggestedModal = false;
+        _returnTargetTask = null;
+        if (OnTaskDemoted.HasDelegate)
+        {
+            await OnTaskDemoted.InvokeAsync(result.TaskId);
+        }
     }
 }

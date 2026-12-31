@@ -97,6 +97,15 @@ Task creation, editing, and multi-task DAG authoring stay on `docs/tasks/*.md` f
   ```bash
   ncf task restart <id> --mode preserve-work [--hint "..."] --as agent --json
   ```
+- Return a blocked or wrong-spec task to neutral `Suggested` status **before** reworking `docs/tasks/*.md` and running `ncf task sync` (`suspend` is an alias for `demote`):
+  ```bash
+  ncf task demote <id> [--reason "Why this task is paused"] [--confirm] --as agent --json
+  # or:
+  ncf task suspend <id> [--reason "Why this task is paused"] [--confirm] --as agent --json
+  ```
+  - For unstarted `Open` tasks (no execution run and no open PR), `--confirm` is not required.
+  - For started tasks or tasks with an open GitHub PR, the server returns `409 CONFIRMATION_REQUIRED` and the CLI exits with code `2` unless `--confirm` is explicitly provided after human approval.
+  - Preserves spec, attachments, dependencies (downstream tasks stay DAG-blocked), execution records, and audit history. Restores previously `Cancelled` tasks out of `docs/tasks/archive/` on sync. Does **not** automatically close any remote GitHub PR.
 
 ## 6. Mandatory Human Confirmation Before Destructive Commands
 **NEVER** run any of the following irreversible or high-impact commands without explicit human user confirmation:

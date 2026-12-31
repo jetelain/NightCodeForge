@@ -57,7 +57,8 @@
                      id="@(isDeepLinkTarget ? DeepLinkAnchorId : null)">
                     <QuestionCard Questions="group.Questions"
                                   OnAnswerSubmitted="HandleAnswerSubmitted"
-                                  OnBatchSubmitted="HandleBatchSubmitted" />
+                                  OnBatchSubmitted="HandleBatchSubmitted"
+                                  OnTaskDemoted="HandleTaskDemotedAsync" />
                 </div>
             }
         </div>
@@ -219,6 +220,15 @@
             q.Status = QuestionStatus.Answered;
         }
         _pendingQuestions.RemoveAll(q => idSet.Contains(q.Id));
+        var (globalQuestionCount, _) = await TaskBadgeCounter.ComputeCountsAsync(TaskRepository);
+        _lastKnownPendingQuestionCount = globalQuestionCount;
+        WorkerState.UpdatePendingQuestions(globalQuestionCount);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task HandleTaskDemotedAsync(int taskId)
+    {
+        _pendingQuestions.RemoveAll(q => q.TaskId == taskId);
         var (globalQuestionCount, _) = await TaskBadgeCounter.ComputeCountsAsync(TaskRepository);
         _lastKnownPendingQuestionCount = globalQuestionCount;
         WorkerState.UpdatePendingQuestions(globalQuestionCount);

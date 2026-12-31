@@ -12,6 +12,7 @@ using NightCodeForge.Core.Workflow;
 
 namespace NightCodeForge.Core.Tests.Services;
 
+[Collection("GitLockPurgeHelper")]
 public sealed class Step1190SyncAndLockTests : IDisposable
 {
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), $"ncf-step1190-core-{Guid.NewGuid():N}");

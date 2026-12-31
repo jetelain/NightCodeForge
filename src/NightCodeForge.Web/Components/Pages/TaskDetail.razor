@@ -214,6 +214,17 @@
                             🚀 Triage / Promote
                         </button>
                     }
+                    @if (ReturnToSuggestedPresentationHelper.CanReturnToSuggested(_task))
+                    {
+                        <button type="button"
+                                class="forge-btn forge-btn-outline-warning"
+                                id="btn-return-to-suggested"
+                                data-testid="btn-return-to-suggested"
+                                @onclick="() => _showReturnToSuggestedModal = true"
+                                title="Pause and return this task to Suggested for rework">
+                            ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                        </button>
+                    }
                     @if (_task.Status != TaskOverallStatus.Closed && _task.Status != TaskOverallStatus.Rejected && _task.Status != TaskOverallStatus.Triage)
                     {
                         <button type="button" class="forge-btn forge-btn-danger" id="btn-reject-task" @onclick="() => _showRejectModal = true">
@@ -1011,6 +1022,16 @@
                                   OnClosed="() => _showPromoteModal = false"
                                   OnPromoted="ReloadTaskAsync" />
 
+        <!-- Return to Suggested Modal -->
+        @if (_showReturnToSuggestedModal)
+        {
+            <ReturnToSuggestedModal IsOpen="_showReturnToSuggestedModal"
+                                    TargetTask="_task"
+                                    DependentTaskIds="_dependentIds"
+                                    OnClosed="() => _showReturnToSuggestedModal = false"
+                                    OnDemoted="HandleTaskDemotedAsync" />
+        }
+
         <!-- Maintainer Rejection Modal -->
         <TaskRejectionModal IsOpen="_showRejectModal"
                             TargetTask="_task"
@@ -1075,6 +1096,13 @@
     private bool _showDepModal;
     private bool _showPromoteModal;
     private bool _showRejectModal;
+    private bool _showReturnToSuggestedModal;
+
+    private async Task HandleTaskDemotedAsync(ReturnToSuggestedResult _)
+    {
+        _showReturnToSuggestedModal = false;
+        await ReloadTaskAsync();
+    }
 
     protected override async Task OnInitializedAsync()
     {

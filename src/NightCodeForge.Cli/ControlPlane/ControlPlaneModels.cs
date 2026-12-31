@@ -6,7 +6,10 @@ public sealed record ControlPlaneErrorDto(
     [property: JsonPropertyName("error")] string Error,
     [property: JsonPropertyName("code")] string Code,
     [property: JsonPropertyName("file")] string? File = null,
-    [property: JsonPropertyName("details")] string? Details = null);
+    [property: JsonPropertyName("details")] string? Details = null,
+    [property: JsonPropertyName("hasExecutionRun")] bool? HasExecutionRun = null,
+    [property: JsonPropertyName("hasOpenPullRequest")] bool? HasOpenPullRequest = null,
+    [property: JsonPropertyName("dependentTaskIds")] IReadOnlyList<int>? DependentTaskIds = null);
 
 public sealed record StatusResponseDto(
     [property: JsonPropertyName("version")] string Version,
@@ -362,6 +365,19 @@ public sealed record PromoteResponseDto(
 
 public sealed record ReasonRequestDto(
     [property: JsonPropertyName("reason")] string? Reason = null);
+
+public sealed record DemoteTaskRequestDto(
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("confirmDiscardWork")] bool ConfirmDiscardWork = false);
+
+public sealed record DemoteTaskResponseDto(
+    [property: JsonPropertyName("id")] int Id,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("hadExecutionRun")] bool HadExecutionRun,
+    [property: JsonPropertyName("discardedWork")] bool DiscardedWork,
+    [property: JsonPropertyName("clearedPullRequestNumber")] int? ClearedPullRequestNumber,
+    [property: JsonPropertyName("skippedQuestionCount")] int SkippedQuestionCount,
+    [property: JsonPropertyName("dependentTaskIds")] IReadOnlyList<int> DependentTaskIds);
 
 public sealed record AnswerEntryDto(
     [property: JsonPropertyName("questionId")] int QuestionId,

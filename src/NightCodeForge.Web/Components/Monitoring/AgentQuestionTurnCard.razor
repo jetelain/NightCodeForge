@@ -181,33 +181,36 @@
                     <text>⚡ Submitting will resume agent deliberation.</text>
                 }
             </div>
-            <button type="button"
-                    class="forge-btn forge-btn-primary submit-answer-btn @(isMulti ? "submit-all-btn" : "")"
-                    id="@submitBtnId"
-                    data-testid="@(TaskId.HasValue ? $"btn-submit-batch-{TaskId.Value}" : submitBtnId)"
-                    disabled="@(!CanSubmit || _isSubmitting)"
-                    @onclick="SubmitClarificationAsync">
-                @if (_isSubmitting)
-                {
-                    <span>Submitting...</span>
-                }
-                else if (!string.IsNullOrWhiteSpace(SubmitButtonText))
-                {
-                    <span>@SubmitButtonText</span>
-                }
-                else if (isMulti)
-                {
-                    <span>Submit All Clarifications (@items.Count) ➔</span>
-                }
-                else if (TaskId.HasValue)
-                {
-                    <span>Submit &amp; Resume ForgeTask ➔</span>
-                }
-                else
-                {
-                    <span>Submit Clarification ➔</span>
-                }
-            </button>
+            <div class="agent-question-footer-actions">
+                @SecondaryFooterActions
+                <button type="button"
+                        class="forge-btn forge-btn-primary submit-answer-btn @(isMulti ? "submit-all-btn" : "")"
+                        id="@submitBtnId"
+                        data-testid="@(TaskId.HasValue ? $"btn-submit-batch-{TaskId.Value}" : submitBtnId)"
+                        disabled="@(!CanSubmit || _isSubmitting)"
+                        @onclick="SubmitClarificationAsync">
+                    @if (_isSubmitting)
+                    {
+                        <span>Submitting...</span>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(SubmitButtonText))
+                    {
+                        <span>@SubmitButtonText</span>
+                    }
+                    else if (isMulti)
+                    {
+                        <span>Submit All Clarifications (@items.Count) ➔</span>
+                    }
+                    else if (TaskId.HasValue)
+                    {
+                        <span>Submit &amp; Resume ForgeTask ➔</span>
+                    }
+                    else
+                    {
+                        <span>Submit Clarification ➔</span>
+                    }
+                </button>
+            </div>
         </div>
     }
 </div>
@@ -219,6 +222,7 @@
     [Parameter] public bool IsWaitingForAnswer { get; set; }
     [Parameter] public EventCallback<string> OnAnswerSubmitted { get; set; }
     [Parameter] public EventCallback<IReadOnlyDictionary<int, string>> OnBatchAnswersSubmitted { get; set; }
+    [Parameter] public RenderFragment? SecondaryFooterActions { get; set; }
 
     // External task header context metadata
     [Parameter] public int? TaskId { get; set; }

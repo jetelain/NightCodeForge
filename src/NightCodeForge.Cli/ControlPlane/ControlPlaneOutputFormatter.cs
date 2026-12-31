@@ -45,6 +45,9 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(TaskMutationResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskMutationResponseDto);
 
+    public static string FormatJson(DemoteTaskResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DemoteTaskResponseDto);
+
     public static string FormatJson(ApproveTaskResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.ApproveTaskResponseDto);
 
@@ -95,6 +98,30 @@ public static class ControlPlaneOutputFormatter
 
     public static string FormatTaskMutation(TaskMutationResponseDto dto) =>
         $"Task #{dto.TaskId}: {dto.Message} (status={dto.Status}, actor={dto.Actor})";
+
+    public static string FormatDemote(DemoteTaskResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.Append($"Task #{dto.Id} returned to {dto.Status}");
+        if (dto.DiscardedWork)
+        {
+            sb.Append(" (discarded started execution state)");
+        }
+        if (dto.ClearedPullRequestNumber.HasValue)
+        {
+            sb.Append($" (unlinked PR #{dto.ClearedPullRequestNumber.Value} — close manually on GitHub if needed)");
+        }
+        if (dto.SkippedQuestionCount > 0)
+        {
+            sb.Append($" (skipped {dto.SkippedQuestionCount} question(s))");
+        }
+        if (dto.DependentTaskIds.Count > 0)
+        {
+            sb.AppendLine();
+            sb.Append($"  Dependent task(s) remain blocked: {string.Join(", ", dto.DependentTaskIds.Select(id => $"#{id}"))}");
+        }
+        return sb.ToString();
+    }
 
     public static string FormatApprove(ApproveTaskResponseDto dto)
     {

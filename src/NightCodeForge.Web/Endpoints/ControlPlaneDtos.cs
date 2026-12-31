@@ -9,7 +9,10 @@ public sealed record ControlPlaneErrorResponse(
     [property: JsonPropertyName("error")] string Error,
     [property: JsonPropertyName("code")] string Code,
     [property: JsonPropertyName("file")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? File = null,
-    [property: JsonPropertyName("details")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Details = null);
+    [property: JsonPropertyName("details")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Details = null,
+    [property: JsonPropertyName("hasExecutionRun")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HasExecutionRun = null,
+    [property: JsonPropertyName("hasOpenPullRequest")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? HasOpenPullRequest = null,
+    [property: JsonPropertyName("dependentTaskIds")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<int>? DependentTaskIds = null);
 
 public sealed record ControlPlaneStatusResponse(
     [property: JsonPropertyName("version")] string Version,
@@ -365,6 +368,19 @@ public sealed record ControlPlanePromoteResponse(
 
 public sealed record ControlPlaneReasonRequest(
     [property: JsonPropertyName("reason")] string? Reason = null);
+
+public sealed record ControlPlaneDemoteTaskRequest(
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("confirmDiscardWork")] bool ConfirmDiscardWork = false);
+
+public sealed record ControlPlaneDemoteTaskResponse(
+    [property: JsonPropertyName("id")] int Id,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("hadExecutionRun")] bool HadExecutionRun,
+    [property: JsonPropertyName("discardedWork")] bool DiscardedWork,
+    [property: JsonPropertyName("clearedPullRequestNumber")] int? ClearedPullRequestNumber,
+    [property: JsonPropertyName("skippedQuestionCount")] int SkippedQuestionCount,
+    [property: JsonPropertyName("dependentTaskIds")] IReadOnlyList<int> DependentTaskIds);
 
 public sealed record ControlPlaneAnswerEntryDto(
     [property: JsonPropertyName("questionId")] int QuestionId,

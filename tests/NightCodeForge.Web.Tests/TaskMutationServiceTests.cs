@@ -538,4 +538,61 @@ public class TaskMutationServiceTests
         Assert.Empty(await _taskRepository.GetDependenciesAsync(openTask2.Id));
         Assert.Equal([openTask.Id, openTask2.Id], _taskOrchestrator.TryScheduleOpenTaskCalls);
     }
+
+    [Fact]
+    public async Task ReturnToSuggestedAsync_DelegatesToOrchestrator_ResetsTaskState_AndMarksIdeationDirty()
+    {
+        var ideationMock = new Mock<IIdeationConversationCoordinator>();
+        var service = new TaskMutationService(
+            _taskRepository,
+            _workspaceRepository,
+            new InMemoryWorkflowRepository(),
+            new InMemoryTaskDependencyStore(),
+            _markdownSync,
+            _taskOrchestrator,
+            new Mock<IOperationsTelemetryService>().Object,
+            ideationMock.Object,
+            NullLogger<TaskMutationService>.Instance);
+
+        var task = new ForgeTask
+        {
+            Id = 60,
+            WorkspaceId = 1,
+            Title = "Task to suspend",
+            Status = TaskOverallStatus.Ready,
+            CurrentStageId = "code-review",
+            HasExecutionRun = true,
+            MaxExecutedStageOrder = 4,
+            IsWaitingForHuman = true,
+            FeatureBranch = "feature/task-60",
+            PullRequestNumber = 42,
+            PullRequestUrl = "https://github.com/acme/repo/pull/42"
+        };
+        await _taskRepository.CreateWithBaselineAsync(task, null, AuditActors.User, "baseline");
+
+        _taskOrchestrator.ReturnToSuggestedResultOverride = new ReturnToSuggestedResult(
+            TaskId: 60,
+            Status: TaskOverallStatus.Suggested,
+            HadExecutionRun: true,
+            DiscardedWork: true,
+            ClearedPullRequestNumber: 42,
+            SkippedQuestionCount: 1,
+            DependentTaskIds: [61]);
+
+        var result = await service.ReturnToSuggestedAsync(task, "Needs rework", confirmDiscardWork: true);
+
+        Assert.Equal((60, "Needs rework", true, AuditActors.User), _taskOrchestrator.LastReturnToSuggestedCall);
+        Assert.Equal(TaskOverallStatus.Suggested, task.Status);
+        Assert.Equal(string.Empty, task.CurrentStageId);
+        Assert.Equal(string.Empty, task.FeatureBranch);
+        Assert.Equal("{}", task.PipelineDataJson);
+        Assert.Null(task.LastHangfireJobId);
+        Assert.False(task.HasExecutionRun);
+        Assert.Equal(0, task.MaxExecutedStageOrder);
+        Assert.False(task.IsWaitingForHuman);
+        Assert.Null(task.PullRequestNumber);
+        Assert.Null(task.PullRequestUrl);
+        Assert.Equal([61], result.DependentTaskIds);
+        ideationMock.Verify(i => i.MarkWorkspaceContextDirty(1), Times.Once);
+    }
 }

@@ -148,6 +148,17 @@ public interface IGitHubTaskMirrorService
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Mirrors a task being returned/demoted to <see cref="TaskOverallStatus.Suggested"/> by swapping
+    /// active execution labels back to <c>ncf:backlog</c> / <c>ncf:triaged</c> (guarded by active siblings),
+    /// never closing the linked GitHub Issue, and optionally posting an on-hold milestone comment.
+    /// </summary>
+    Task MirrorTaskDemotedAsync(
+        ForgeTask task,
+        Workspace workspace,
+        string? reason,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Polls open or ready tasks with linked GitHub Pull Requests when <c>CloseTaskOnPrMerge</c> is enabled
     /// and invokes <paramref name="closeExternallyMergedTaskAsync"/> for each merged Pull Request.
     /// </summary>

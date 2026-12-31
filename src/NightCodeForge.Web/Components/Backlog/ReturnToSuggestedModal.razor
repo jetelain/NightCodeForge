@@ -1,0 +1,191 @@
+@namespace NightCodeForge.Web.Components.Backlog
+@using NightCodeForge.Core.Domain
+@using NightCodeForge.Core.Repositories
+@using NightCodeForge.Core.Workflow
+@using NightCodeForge.Web.Services
+@inject ITaskMutationService TaskMutationService
+@inject ITaskRepository TaskRepository
+@inject ToastService ToastService
+@inject ILogger<ReturnToSuggestedModal> Logger
+
+@if (IsOpen && TargetTask != null)
+{
+    <div class="forge-modal-backdrop rts-backdrop" @onclick="Close">
+        <div class="forge-modal card-glass rts-modal" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-labelledby="return-to-suggested-modal-title">
+            <div class="rts-header">
+                <div class="rts-title-group">
+                    <span class="rts-title-icon">⏸️</span>
+                    <h3 id="return-to-suggested-modal-title" class="rts-title">
+                        Return Task #@TargetTask.Id to Suggested
+                    </h3>
+                </div>
+                <button type="button" class="forge-btn-icon rts-close-btn" @onclick="Close" aria-label="Close dialog" disabled="@_isSubmitting">✕</button>
+            </div>
+
+            <div class="rts-body">
+                <div class="rts-task-summary">
+                    <h4 class="rts-task-title">@TargetTask.Title</h4>
+                    <p class="rts-intro">
+                        Returning this task from <strong>@ReturnToSuggestedPresentationHelper.GetStatusLabel(TargetTask.Status)</strong> to <strong>Suggested</strong> cleanly stops active or queued work, clears Inbox and Review badges, and unlocks specification editing and <strong>Refine in Ideation</strong>. Your spec, attachments, dependencies, execution records, and history remain preserved.
+                    </p>
+                </div>
+
+                @if (TargetTask.Status == TaskOverallStatus.Cancelled)
+                {
+                    <div class="rts-notice rts-notice-info" id="rts-cancelled-restore-notice" data-testid="rts-cancelled-restore-notice">
+                        <span class="rts-notice-icon">↩️</span>
+                        <div>@ReturnToSuggestedPresentationHelper.BuildCancelledRestoreNoticeText()</div>
+                    </div>
+                }
+
+                @if (ReturnToSuggestedPresentationHelper.RequiresExecutionWarning(TargetTask))
+                {
+                    <div class="rts-notice rts-notice-warning" id="rts-execution-warning" data-testid="rts-execution-warning" role="alert">
+                        <span class="rts-notice-icon">⚠️</span>
+                        <div>
+                            <strong>Started Work Will Be Cleared:</strong>
+                            @ReturnToSuggestedPresentationHelper.BuildExecutionWarningText(TargetTask.Id)
+                        </div>
+                    </div>
+                }
+
+                @if (ReturnToSuggestedPresentationHelper.RequiresOpenPullRequestWarning(TargetTask))
+                {
+                    <div class="rts-notice rts-notice-warning" id="rts-open-pr-warning" data-testid="rts-open-pr-warning" role="alert">
+                        <span class="rts-notice-icon">🐙</span>
+                        <div>
+                            <strong>Open Pull Request Notice:</strong>
+                            @ReturnToSuggestedPresentationHelper.BuildOpenPullRequestWarningText(TargetTask.PullRequestNumber!.Value)
+                        </div>
+                    </div>
+                }
+
+                @if (_resolvedDependentTaskIds.Count > 0)
+                {
+                    <div class="rts-notice rts-notice-info" id="rts-dependents-notice" data-testid="rts-dependents-notice">
+                        <span class="rts-notice-icon">🔗</span>
+                        <div>
+                            <strong>Downstream Dependencies:</strong>
+                            @ReturnToSuggestedPresentationHelper.BuildDependentsNoticeText(_resolvedDependentTaskIds)
+                        </div>
+                    </div>
+                }
+
+                <div class="rts-form-group">
+                    <label for="return-to-suggested-reason-input" class="rts-label">
+                        Reason (Optional)
+                    </label>
+                    <textarea id="return-to-suggested-reason-input"
+                              data-testid="demote-reason-input"
+                              class="forge-input font-mono rts-textarea"
+                              rows="3"
+                              placeholder="@ReturnToSuggestedPresentationHelper.ReasonPlaceholder"
+                              @bind="_reason"
+                              disabled="@_isSubmitting"></textarea>
+                </div>
+            </div>
+
+            <div class="rts-footer">
+                <button type="button"
+                        class="forge-btn forge-btn-secondary"
+                        id="btn-cancel-return-to-suggested"
+                        @onclick="Close"
+                        disabled="@_isSubmitting">
+                    Cancel
+                </button>
+                <button type="button"
+                        class="forge-btn @(HasDestructiveWarning ? "forge-btn-warning rts-confirm-warning" : "forge-btn-primary")"
+                        id="btn-confirm-return-to-suggested"
+                        data-testid="btn-confirm-return-to-suggested"
+                        @onclick="ConfirmReturnAsync"
+                        disabled="@_isSubmitting">
+                    @(_isSubmitting ? "Returning..." : ReturnToSuggestedPresentationHelper.ConfirmButtonLabel)
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public ForgeTask? TargetTask { get; set; }
+    [Parameter] public IReadOnlyList<int>? DependentTaskIds { get; set; }
+    [Parameter] public EventCallback OnClosed { get; set; }
+    [Parameter] public EventCallback<ReturnToSuggestedResult> OnDemoted { get; set; }
+
+    private string _reason = string.Empty;
+    private bool _isSubmitting;
+    private bool _wasOpen;
+    private int? _loadedDependentsTaskId;
+    private IReadOnlyList<int> _resolvedDependentTaskIds = Array.Empty<int>();
+
+    private bool HasDestructiveWarning =>
+        ReturnToSuggestedPresentationHelper.RequiresExecutionWarning(TargetTask) ||
+        ReturnToSuggestedPresentationHelper.RequiresOpenPullRequestWarning(TargetTask);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && TargetTask != null)
+        {
+            if (!_wasOpen || _loadedDependentsTaskId != TargetTask.Id)
+            {
+                _reason = string.Empty;
+                _isSubmitting = false;
+                _loadedDependentsTaskId = TargetTask.Id;
+                _resolvedDependentTaskIds = await ResolveDependentTaskIdsAsync(TargetTask);
+            }
+        }
+        else if (!IsOpen)
+        {
+            _loadedDependentsTaskId = null;
+            _resolvedDependentTaskIds = Array.Empty<int>();
+        }
+
+        _wasOpen = IsOpen;
+    }
+
+    private async Task<IReadOnlyList<int>> ResolveDependentTaskIdsAsync(ForgeTask task)
+    {
+        if (DependentTaskIds != null)
+        {
+            return DependentTaskIds;
+        }
+
+        var workspaceDeps = await TaskRepository.GetWorkspaceDependenciesAsync(task.WorkspaceId);
+        return ReturnToSuggestedPresentationHelper.ComputeOutgoingDependentIds(task.Id, workspaceDeps);
+    }
+
+    private async Task Close()
+    {
+        if (_isSubmitting) return;
+        await OnClosed.InvokeAsync();
+    }
+
+    private async Task ConfirmReturnAsync()
+    {
+        if (TargetTask == null || _isSubmitting) return;
+
+        _isSubmitting = true;
+        try
+        {
+            var task = TargetTask;
+            var reason = string.IsNullOrWhiteSpace(_reason) ? null : _reason.Trim();
+            var result = await TaskMutationService.ReturnToSuggestedAsync(task, reason, confirmDiscardWork: true);
+            ToastService.Show(
+                "Task Returned to Suggested",
+                ReturnToSuggestedPresentationHelper.BuildSuccessToastMessage(task.Id, result.DependentTaskIds),
+                ToastLevel.Info);
+            await OnDemoted.InvokeAsync(result);
+            await OnClosed.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to return Task #{TaskId} to Suggested", TargetTask.Id);
+            ToastService.Show("Return to Suggested Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+}

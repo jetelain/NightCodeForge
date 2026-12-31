@@ -17,6 +17,7 @@ public class AgentQuestionTurnCardMarkdownTests : BunitContext
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddSingleton<ISyntaxHighlightingService, SimpleSyntaxHighlighter>();
         Services.AddSingleton<ITaskOrchestrator>(new MockTaskOrchestrator());
+        Services.AddSingleton<NightCodeForge.Core.Repositories.ITaskRepository>(new NightCodeForge.Core.Repositories.InMemoryTaskRepository());
         Services.AddSingleton(TestServices.CreateToastService());
         Services.AddSingleton(WorkerStateTestHelper.Create(new Moq.Mock<NightCodeForge.Core.Interfaces.IOperationsTelemetryService>().Object));
     }

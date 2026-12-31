@@ -690,6 +690,97 @@ public sealed class GitHubTaskMirrorService : IGitHubTaskMirrorService
     }
 
     /// <inheritdoc />
+    public async Task MirrorTaskDemotedAsync(
+        ForgeTask task,
+        Workspace workspace,
+        string? reason,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        ArgumentNullException.ThrowIfNull(workspace);
+
+        if (!TryGetConfiguredMirroring(workspace, out var settings, out var owner, out var repo) ||
+            !TryGetIssueNumber(task, out var issueNumber))
+        {
+            return;
+        }
+
+        var workspaceTasks = await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken)
+            ?? Array.Empty<ForgeTask>();
+        var matchingSiblings = workspaceTasks
+            .Where(t => t.Id != task.Id &&
+                        !IsNonBacklogTask(t) &&
+                        TryGetIssueNumber(t, out var siblingIssueNumber) &&
+                        siblingIssueNumber == issueNumber)
+            .OrderBy(t => t.Id)
+            .ToList();
+
+        var hasActiveSibling = matchingSiblings.Any(t =>
+            t.Status is TaskOverallStatus.Ready or TaskOverallStatus.Reviewed or TaskOverallStatus.Implemented ||
+            (t.Status == TaskOverallStatus.Open && t.HasExecutionRun));
+
+        if (settings.SyncStatusLabels)
+        {
+            if (hasActiveSibling)
+            {
+                _logger.LogDebug(
+                    "Skipping status label downgrade on GitHub Issue #{IssueNumber} for suspended Task #{TaskId} because an active sibling task already owns a higher lifecycle state.",
+                    issueNumber, task.Id);
+            }
+            else
+            {
+                var hasOpenSibling = matchingSiblings.Any(t => t.Status == TaskOverallStatus.Open);
+                var targetLabel = hasOpenSibling
+                    ? GitHubSyncConstants.LabelBacklog
+                    : GitHubSyncConstants.LabelTriaged;
+
+                await ApplyStatusLabelSafeAsync(
+                    task,
+                    owner,
+                    repo,
+                    issueNumber,
+                    targetLabel,
+                    stageId: null,
+                    cancellationToken);
+            }
+        }
+
+        if (settings.PostMilestoneComments)
+        {
+            var body = BuildTaskDemotedComment(task, reason, hasActiveSibling);
+            await AddIssueCommentSafeAsync(
+                task,
+                owner,
+                repo,
+                issueNumber,
+                stageId: null,
+                body,
+                cancellationToken);
+        }
+    }
+
+    private static string BuildTaskDemotedComment(ForgeTask task, string? reason, bool hasActiveSibling)
+    {
+        var sb = new StringBuilder();
+        sb.Append($"⏸️ **NightCodeForge:** Task #{task.Id} ({task.Title}) was paused and returned to `Suggested` status for rework.");
+        if (!string.IsNullOrWhiteSpace(reason))
+        {
+            sb.AppendLine();
+            sb.AppendLine();
+            sb.Append($"> {reason.Trim()}");
+        }
+
+        if (hasActiveSibling)
+        {
+            sb.AppendLine();
+            sb.AppendLine();
+            sb.Append("_Active sibling task(s) linked to this issue continue uninterrupted._");
+        }
+
+        return sb.ToString();
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(
         Workspace workspace,
         Func<int, CancellationToken, Task> closeExternallyMergedTaskAsync,

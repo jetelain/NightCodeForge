@@ -66,7 +66,7 @@ public class TaskOrchestrator : ITaskOrchestrator
             return;
         }
 
-        if (task.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Failed)
+        if (task.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft or TaskOverallStatus.Suggested or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Failed)
         {
             _logger.LogInformation("ForgeTask #{TaskId} is in non-runnable {Status} status; aborting execution.", taskId, task.Status);
             return;
@@ -113,8 +113,8 @@ public class TaskOrchestrator : ITaskOrchestrator
                 return;
             }
 
-            // The task may be non-runnable or have been cancelled, closed, rejected, or failed while waiting for the lock.
-            if (reloadedTask.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Failed)
+            // The task may be non-runnable or have been cancelled, closed, rejected, failed, or returned to Suggested while waiting for the lock.
+            if (reloadedTask.Status is TaskOverallStatus.Triage or TaskOverallStatus.Draft or TaskOverallStatus.Suggested or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Failed)
             {
                 _logger.LogInformation("ForgeTask #{TaskId} is now in {Status} status; aborting execution.", taskId, reloadedTask.Status);
                 if (reloadedTask.Status == TaskOverallStatus.Cancelled)
@@ -209,10 +209,13 @@ public class TaskOrchestrator : ITaskOrchestrator
                     return;
                 }
 
-                if (reloadedAfterBareHost.Status == TaskOverallStatus.Cancelled ||
-                    reloadedAfterBareHost.Status == TaskOverallStatus.Closed ||
-                    reloadedAfterBareHost.Status == TaskOverallStatus.Rejected ||
-                    reloadedAfterBareHost.Status == TaskOverallStatus.Failed)
+                if (reloadedAfterBareHost.Status is TaskOverallStatus.Triage or
+                    TaskOverallStatus.Draft or
+                    TaskOverallStatus.Suggested or
+                    TaskOverallStatus.Cancelled or
+                    TaskOverallStatus.Closed or
+                    TaskOverallStatus.Rejected or
+                    TaskOverallStatus.Failed)
                 {
                     _logger.LogInformation("ForgeTask #{TaskId} is now in {Status} status after acquiring BareHost workspace lock; aborting execution.", taskId, reloadedAfterBareHost.Status);
                     if (reloadedAfterBareHost.Status == TaskOverallStatus.Cancelled)
@@ -2602,6 +2605,14 @@ public class TaskOrchestrator : ITaskOrchestrator
 
     public Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.CancelTaskAsync(taskId, reason, changedBy, cancellationToken);
+
+    public Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        int taskId,
+        string? reason,
+        bool confirmDiscardWork,
+        string changedBy,
+        CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.ReturnToSuggestedAsync(taskId, reason, confirmDiscardWork, changedBy, cancellationToken);
 
     public Task<bool> RestartCurrentStageAsync(int taskId, StageRestartOptions options, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.RestartCurrentStageAsync(taskId, options, cancellationToken);

@@ -15,13 +15,14 @@ public sealed record ControlPlaneApiResult<T>(
     T? Value,
     HttpStatusCode? StatusCode,
     string? ErrorMessage,
-    string? ErrorCode)
+    string? ErrorCode,
+    ControlPlaneErrorDto? ErrorDetails = null)
 {
     public static ControlPlaneApiResult<T> Ok(T value, HttpStatusCode statusCode) =>
         new(true, value, statusCode, null, null);
 
-    public static ControlPlaneApiResult<T> Fail(HttpStatusCode? statusCode, string message, string? code = null) =>
-        new(false, default, statusCode, message, code);
+    public static ControlPlaneApiResult<T> Fail(HttpStatusCode? statusCode, string message, string? code = null, ControlPlaneErrorDto? errorDetails = null) =>
+        new(false, default, statusCode, message, code, errorDetails);
 }
 
 /// <summary>
@@ -238,6 +239,14 @@ public sealed class ControlPlaneApiClient : IDisposable
             request,
             ControlPlaneJsonContext.Default.ReasonRequestDto,
             ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<DemoteTaskResponseDto>> DemoteTaskAsync(int taskId, DemoteTaskRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/demote",
+            request,
+            ControlPlaneJsonContext.Default.DemoteTaskRequestDto,
+            ControlPlaneJsonContext.Default.DemoteTaskResponseDto,
             cancellationToken);
 
     public Task<ControlPlaneApiResult<TaskMutationResponseDto>> AnswerTaskAsync(int taskId, AnswerTaskRequestDto request, CancellationToken cancellationToken) =>
@@ -478,7 +487,7 @@ public sealed class ControlPlaneApiClient : IDisposable
             var message = statusCode == HttpStatusCode.Unauthorized
                 ? $"Authentication failed (401 {parsedError.Code}): {parsedError.Error}. Check your API key or regenerate 'default-key.dat'."
                 : $"{parsedError.Error}{fileSuffix}{detailsSuffix} ({(int)statusCode} {parsedError.Code})";
-            return ControlPlaneApiResult<T>.Fail(statusCode, message, parsedError.Code);
+            return ControlPlaneApiResult<T>.Fail(statusCode, message, parsedError.Code, parsedError);
         }
 
         return statusCode switch

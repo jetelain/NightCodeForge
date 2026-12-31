@@ -26,6 +26,8 @@ namespace NightCodeForge.Cli.ControlPlane;
 [JsonSerializable(typeof(PromoteBatchRequestDto))]
 [JsonSerializable(typeof(PromoteResponseDto))]
 [JsonSerializable(typeof(ReasonRequestDto))]
+[JsonSerializable(typeof(DemoteTaskRequestDto))]
+[JsonSerializable(typeof(DemoteTaskResponseDto))]
 [JsonSerializable(typeof(AnswerEntryDto))]
 [JsonSerializable(typeof(List<AnswerEntryDto>))]
 [JsonSerializable(typeof(AnswerTaskRequestDto))]

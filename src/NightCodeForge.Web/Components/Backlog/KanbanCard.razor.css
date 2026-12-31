@@ -205,6 +205,15 @@
     background: var(--bg-card-hover);
 }
 
+.card-menu-item.warning {
+    color: var(--text-amber);
+}
+
+.card-menu-item.warning:hover,
+.card-menu-item.warning:focus-visible {
+    background: var(--tint-amber-sm);
+}
+
 .card-menu-item.danger {
     color: var(--text-crimson-soft);
 }

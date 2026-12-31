@@ -134,6 +134,19 @@
                     </button>
                 }
 
+                @if (ReturnToSuggestedPresentationHelper.CanReturnToSuggested(_task))
+                {
+                    <button type="button"
+                            class="forge-btn forge-btn-outline-warning tei-action-btn"
+                            id="btn-inspector-return-to-suggested"
+                            data-testid="btn-inspector-return-to-suggested"
+                            disabled="@_isActionInProgress"
+                            @onclick="() => _showReturnToSuggestedModal = true"
+                            title="Pause and return this task to Suggested for rework">
+                        ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                    </button>
+                }
+
                 @if (TaskInspectorPresentationHelper.ShouldShowOpenInReviewCta(_task))
                 {
                     <a href="@TaskInspectorPresentationHelper.BuildReviewRoomPath(_task!)"
@@ -459,6 +472,14 @@
                               OnConfirm="HandleRestartConfirmedAsync"
                               OnCancel="() => _showRestartModal = false" />
     }
+
+    @if (_showReturnToSuggestedModal && _task != null)
+    {
+        <ReturnToSuggestedModal IsOpen="_showReturnToSuggestedModal"
+                                TargetTask="_task"
+                                OnClosed="() => _showReturnToSuggestedModal = false"
+                                OnDemoted="HandleTaskDemotedAsync" />
+    }
 </div>
 
 @code {
@@ -480,6 +501,15 @@
     private string? _diffLoadError;
     private bool _isActionInProgress = false;
     private bool _showRestartModal = false;
+    private bool _showReturnToSuggestedModal = false;
+
+    private async Task HandleTaskDemotedAsync(ReturnToSuggestedResult _)
+    {
+        _showReturnToSuggestedModal = false;
+        ResetLiveStreamingState();
+        _selectedConversation = null;
+        await RefreshTaskAsync();
+    }
     private string? _actionMessage;
     private string? _liveStreamingThinking;
     private string? _liveStreamingMessage;

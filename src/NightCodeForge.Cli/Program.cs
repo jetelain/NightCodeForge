@@ -1581,6 +1581,7 @@ CONNECTION OPTIONS:
   ncf task promote [<id...>] [--all-suggested --workspace <w>] [--priority 1-5] [--merge-mode manual|auto|pr] [--difficulty <d>] [--base-branch <b>] [--dry-run] [--as user|agent] [--json]
   ncf task reject <id> [--reason ""...""] --confirm [--as user|agent] [--json]
   ncf task cancel <id> [--reason ""...""] --confirm [--as user|agent] [--json]
+  ncf task demote|suspend <id> [--reason ""...""] [--confirm] [--as user|agent] [--json]
   ncf task answer <id> (--question <qid> --answer ""..."" | -f|--file <json> | --stdin) [--as user|agent] [--json]
   ncf task approve <id> [--commit-message ""...""] --confirm [--as user|agent] [--json]
   ncf task request-changes <id> --notes ""..."" [--as user|agent] [--json]

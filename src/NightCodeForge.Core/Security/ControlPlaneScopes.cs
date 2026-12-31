@@ -122,6 +122,7 @@ public static class ControlPlaneErrorCodes
     public const string InstanceStandby = "INSTANCE_STANDBY";
     public const string InvalidActorHeader = "INVALID_ACTOR_HEADER";
     public const string InvalidTransition = "INVALID_TRANSITION";
+    public const string ConfirmationRequired = "CONFIRMATION_REQUIRED";
     public const string SyncValidationFailed = "SYNC_VALIDATION_FAILED";
     public const string MergeConflict = "MERGE_CONFLICT";
     public const string OperationFailed = "OPERATION_FAILED";

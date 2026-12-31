@@ -312,6 +312,7 @@
                                      OnTaskSelected="OpenTask"
                                      OnInspectTask="OpenInspector"
                                      OnPromoteTask="OpenPromoteModal"
+                                     OnReturnToSuggestedTask="OpenReturnToSuggestedModal"
                                      OnRejectTask="OpenRejectModal"
                                      OnLinkDependencies="OpenDependencyModal"
                                      OnPriorityChanged="HandlePriorityChanged"
@@ -348,6 +349,14 @@
                                 AllDependencies="_allDependencies"
                                 OnClosed="CloseDepModal"
                                 OnSaved="ReloadTasksAsync" />
+
+        @if (_showReturnToSuggestedModal && _selectedTask != null)
+        {
+            <ReturnToSuggestedModal IsOpen="_showReturnToSuggestedModal"
+                                    TargetTask="_selectedTask"
+                                    OnClosed="CloseReturnToSuggestedModal"
+                                    OnDemoted="HandleTaskDemotedAsync" />
+        }
 
         <TaskRejectionModal IsOpen="_showRejectModal"
                             TargetTask="_selectedTask"
@@ -406,6 +415,7 @@
     private bool _showPromoteModal;
     private bool _showDepModal;
     private bool _showRejectModal;
+    private bool _showReturnToSuggestedModal;
 
     protected override async Task OnInitializedAsync()
     {
@@ -934,6 +944,23 @@
     private void ClosePromoteModal()
     {
         _showPromoteModal = false;
+    }
+
+    private void OpenReturnToSuggestedModal(ForgeTask task)
+    {
+        _selectedTask = task;
+        _showReturnToSuggestedModal = true;
+    }
+
+    private void CloseReturnToSuggestedModal()
+    {
+        _showReturnToSuggestedModal = false;
+    }
+
+    private async Task HandleTaskDemotedAsync(ReturnToSuggestedResult _)
+    {
+        _showReturnToSuggestedModal = false;
+        await ReloadTasksAsync();
     }
 
     private void OpenRejectModal(ForgeTask task)

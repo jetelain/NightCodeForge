@@ -99,6 +99,7 @@ public interface ITaskWorkspacePreparer
     Task MirrorPostImplementationGatesCompletedAsync(ForgeTask task, Workspace workspace, CancellationToken cancellationToken = default);
     Task MirrorTaskReadyAsync(ForgeTask task, Workspace workspace, CancellationToken cancellationToken = default);
     Task MirrorTaskClosedAsync(ForgeTask task, Workspace workspace, CancellationToken cancellationToken = default);
+    Task MirrorTaskDemotedAsync(ForgeTask task, Workspace workspace, string? reason, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(int workspaceId, Func<int, CancellationToken, Task> closeExternallyMergedTaskAsync, CancellationToken cancellationToken = default);
 
     Task MaterializeConflictMarkersForImplementationAsync(Workspace workspace, ForgeTask task, PipelineContext pipelineContext, CancellationToken cancellationToken = default);

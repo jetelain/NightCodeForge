@@ -243,6 +243,17 @@
                             ✅ Close Merged PR
                         </button>
                     }
+                    @if (ReturnToSuggestedPresentationHelper.CanReturnToSuggested(_snapshot))
+                    {
+                        <button type="button"
+                                class="forge-btn forge-btn-outline-warning"
+                                id="btn-review-return-to-suggested"
+                                data-testid="btn-review-return-to-suggested"
+                                @onclick="OpenReturnToSuggestedModalAsync"
+                                disabled="@_isPrActionBusy">
+                            ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                        </button>
+                    }
                     <button type="button"
                             class="forge-btn forge-btn-outline-warning"
                             id="btn-request-changes"
@@ -281,6 +292,15 @@
         OnClosed="() => _showApproveModal = false" />
 }
 
+@if (_showReturnToSuggestedModal && _returnTargetTask != null)
+{
+    <ReturnToSuggestedModal
+        IsOpen="_showReturnToSuggestedModal"
+        TargetTask="_returnTargetTask"
+        OnClosed="CloseReturnToSuggestedModal"
+        OnDemoted="HandleReturnedToSuggestedAsync" />
+}
+
 @code {
     [Parameter] public int? WorkspaceId { get; set; }
     [Parameter] public int? TaskId { get; set; }
@@ -292,6 +312,8 @@
     private FileDiffSummary? _selectedFile;
     private bool _showChangeRequestModal;
     private bool _showApproveModal;
+    private bool _showReturnToSuggestedModal;
+    private ForgeTask? _returnTargetTask;
     private bool _isLoading = true;
     private bool _isPrDeliveryAvailable;
     private bool _isPrActionBusy;
@@ -581,6 +603,31 @@
     private async Task HandleApprovedAsync()
     {
         _showApproveModal = false;
+        await LoadReviewDataAsync();
+    }
+
+    private async Task OpenReturnToSuggestedModalAsync()
+    {
+        if (_snapshot == null) return;
+        _returnTargetTask = await TaskRepository.GetByIdAsync(_snapshot.TaskId);
+        if (_returnTargetTask == null)
+        {
+            ToastService.Show("Task Not Found", $"Task #{_snapshot.TaskId} could not be loaded.", ToastLevel.Error);
+            return;
+        }
+        _showReturnToSuggestedModal = true;
+    }
+
+    private void CloseReturnToSuggestedModal()
+    {
+        _showReturnToSuggestedModal = false;
+        _returnTargetTask = null;
+    }
+
+    private async Task HandleReturnedToSuggestedAsync(ReturnToSuggestedResult _)
+    {
+        _showReturnToSuggestedModal = false;
+        _returnTargetTask = null;
         await LoadReviewDataAsync();
     }
 

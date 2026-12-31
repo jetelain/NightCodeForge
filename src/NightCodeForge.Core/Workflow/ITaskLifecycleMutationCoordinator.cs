@@ -16,8 +16,20 @@ public sealed record StageRestartOptions(
     bool ResetRetryCounters = true);
 
 /// <summary>
+/// Outcome returned when a task is cleanly suspended and returned to <see cref="TaskOverallStatus.Suggested"/>.
+/// </summary>
+public sealed record ReturnToSuggestedResult(
+    int TaskId,
+    TaskOverallStatus Status,
+    bool HadExecutionRun,
+    bool DiscardedWork,
+    int? ClearedPullRequestNumber,
+    int SkippedQuestionCount,
+    IReadOnlyList<int> DependentTaskIds);
+
+/// <summary>
 /// Collaborator encapsulating human interaction state transitions (answer submission, change requests,
-/// suggested task promotion, rejection, cancellation, stage/pipeline restart) and task cancellation registration.
+/// suggested task promotion, rejection, cancellation, return to suggested, stage/pipeline restart) and task cancellation registration.
 /// </summary>
 public interface ITaskLifecycleMutationCoordinator
 {
@@ -76,6 +88,12 @@ public interface ITaskLifecycleMutationCoordinator
     Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default);
     Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
     Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
+    Task<ReturnToSuggestedResult> ReturnToSuggestedAsync(
+        int taskId,
+        string? reason,
+        bool confirmDiscardWork,
+        string changedBy,
+        CancellationToken cancellationToken = default);
     Task<bool> RestartCurrentStageAsync(
         int taskId,
         StageRestartOptions options,

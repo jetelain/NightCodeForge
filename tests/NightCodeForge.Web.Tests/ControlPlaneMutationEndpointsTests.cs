@@ -69,6 +69,7 @@ public sealed class ControlPlaneMutationEndpointsTests : IDisposable
             "/api/v1/tasks/promote-batch",
             "/api/v1/tasks/1/reject",
             "/api/v1/tasks/1/cancel",
+            "/api/v1/tasks/1/demote",
             "/api/v1/tasks/1/answer",
             "/api/v1/tasks/1/request-changes",
             "/api/v1/tasks/1/retry-stage",
@@ -499,5 +500,102 @@ public sealed class ControlPlaneMutationEndpointsTests : IDisposable
             await Host.StopAsync();
             await Host.DisposeAsync();
         }
+    }
+
+    [Fact]
+    public async Task DemoteTask_Returns200_ForwardsActorAndConfirmDiscardWork()
+    {
+        await using var ctx = await CreateTestHostAsync();
+        var keyStore = ctx.Host.Services.GetRequiredService<IApiKeyStore>();
+        var res = await keyStore.CreateUserKeyAsync("tasks-key", new ApiKeyCreateOptions
+        {
+            Scopes = [ControlPlaneScopes.ApiTasks],
+            ValidFor = TimeSpan.FromHours(1)
+        });
+        Assert.True(res.Success);
+        using var client = CreateAuthorizedClient(ctx.Host.Urls.Single(), res.Created!.Key);
+        client.DefaultRequestHeaders.Add(ControlPlaneHeaders.Actor, ControlPlaneActorValues.CliAgent);
+
+        ctx.Orchestrator
+            .Setup(o => o.ReturnToSuggestedAsync(12, "Rework spec", true, ControlPlaneActorValues.CliAgent, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ReturnToSuggestedResult(12, TaskOverallStatus.Suggested, true, true, 88, 2, [15, 16]));
+
+        var response = await PostJsonAsync(client, "/api/v1/tasks/12/demote", """{"reason":"Rework spec","confirmDiscardWork":true}""");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(12, doc.RootElement.GetProperty("id").GetInt32());
+        Assert.Equal("Suggested", doc.RootElement.GetProperty("status").GetString());
+        Assert.True(doc.RootElement.GetProperty("hadExecutionRun").GetBoolean());
+        Assert.True(doc.RootElement.GetProperty("discardedWork").GetBoolean());
+        Assert.Equal(88, doc.RootElement.GetProperty("clearedPullRequestNumber").GetInt32());
+        Assert.Equal(2, doc.RootElement.GetProperty("skippedQuestionCount").GetInt32());
+        Assert.Equal([15, 16], doc.RootElement.GetProperty("dependentTaskIds").EnumerateArray().Select(e => e.GetInt32()).ToArray());
+    }
+
+    [Fact]
+    public async Task DemoteTask_Returns403_ForReadOnlyScope()
+    {
+        await using var ctx = await CreateTestHostAsync();
+        var keyStore = ctx.Host.Services.GetRequiredService<IApiKeyStore>();
+        var res = await keyStore.CreateUserKeyAsync("read-key", new ApiKeyCreateOptions
+        {
+            Scopes = [ControlPlaneScopes.ApiRead],
+            ValidFor = TimeSpan.FromHours(1)
+        });
+        Assert.True(res.Success);
+        using var client = CreateAuthorizedClient(ctx.Host.Urls.Single(), res.Created!.Key);
+
+        var response = await PostJsonAsync(client, "/api/v1/tasks/12/demote", "{}");
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task DemoteTask_Returns409ConfirmationRequired_WithDetailsAndRedaction()
+    {
+        await using var ctx = await CreateTestHostAsync();
+        var key = ctx.Host.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();
+        using var client = CreateAuthorizedClient(ctx.Host.Urls.Single(), key);
+
+        ctx.Orchestrator
+            .Setup(o => o.ReturnToSuggestedAsync(12, null, false, AuditActors.Cli, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ReturnToSuggestedConfirmationRequiredException(
+                12,
+                hasExecutionRun: true,
+                hasOpenPullRequest: true,
+                dependentTaskIds: [21, 22],
+                message: $"Needs confirm; leaked={FakeSecretValue}"));
+
+        var response = await PostJsonAsync(client, "/api/v1/tasks/12/demote", "{}");
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(FakeSecretValue, body, StringComparison.Ordinal);
+
+        using var doc = JsonDocument.Parse(body);
+        Assert.Equal(ControlPlaneErrorCodes.ConfirmationRequired, doc.RootElement.GetProperty("code").GetString());
+        Assert.True(doc.RootElement.GetProperty("hasExecutionRun").GetBoolean());
+        Assert.True(doc.RootElement.GetProperty("hasOpenPullRequest").GetBoolean());
+        Assert.Equal([21, 22], doc.RootElement.GetProperty("dependentTaskIds").EnumerateArray().Select(e => e.GetInt32()).ToArray());
+    }
+
+    [Fact]
+    public async Task DemoteTask_Returns404And409_ForMissingAndForbiddenTasks()
+    {
+        await using var ctx = await CreateTestHostAsync();
+        var key = ctx.Host.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();
+        using var client = CreateAuthorizedClient(ctx.Host.Urls.Single(), key);
+
+        ctx.Orchestrator
+            .Setup(o => o.ReturnToSuggestedAsync(404, null, false, AuditActors.Cli, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskNotFoundException(404));
+        var missingResp = await PostJsonAsync(client, "/api/v1/tasks/404/demote", "{}");
+        await AssertErrorEnvelopeAsync(missingResp, HttpStatusCode.NotFound, ControlPlaneErrorCodes.TaskNotFound);
+
+        ctx.Orchestrator
+            .Setup(o => o.ReturnToSuggestedAsync(409, null, false, AuditActors.Cli, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCannotBeModifiedException(409, "already closed"));
+        var forbiddenResp = await PostJsonAsync(client, "/api/v1/tasks/409/demote", "{}");
+        await AssertErrorEnvelopeAsync(forbiddenResp, HttpStatusCode.Conflict, ControlPlaneErrorCodes.InvalidTransition);
     }
 }

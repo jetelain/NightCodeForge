@@ -395,6 +395,7 @@ public class ShowcaseGuardedServicesTests : IDisposable
 
         var orchestrator = new ShowcaseTaskOrchestrator(NullLogger<ShowcaseTaskOrchestrator>.Instance);
         await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => orchestrator.ProcessTaskAsync(15));
+        await Assert.ThrowsAsync<ShowcaseReadOnlyOperationException>(() => orchestrator.ReturnToSuggestedAsync(15, "reason", true, AuditActors.User));
         Assert.False(await orchestrator.TryScheduleOpenTaskIfReadyAsync(15));
 
         using var scopeSp = new ServiceCollection().BuildServiceProvider();

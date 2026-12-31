@@ -196,6 +196,104 @@ public sealed class ControlPlaneMutationCliTests : IDisposable
             Content = new StringContent(json, Encoding.UTF8, "application/json")
         };
 
+    [Theory]
+    [InlineData("demote")]
+    [InlineData("suspend")]
+    public async Task TaskCommand_DemoteAndSuspendAlias_SendSinglePost_NoPreflightGet_AndSupportJson(string subcommand)
+    {
+        var requests = new List<(HttpMethod Method, string Path, string? Actor, string Body)>();
+        var handler = new RecordingHandler(req =>
+        {
+            var body = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+            var actor = req.Headers.TryGetValues(ControlPlaneHeaders.Actor, out var vals) ? string.Join(",", vals) : null;
+            requests.Add((req.Method, req.RequestUri!.PathAndQuery, actor, body));
+
+            return JsonResponse("""{"id":42,"status":"Suggested","hadExecutionRun":true,"discardedWork":true,"clearedPullRequestNumber":9,"skippedQuestionCount":2,"dependentTaskIds":[43,44]}""");
+        });
+
+        var cmd = new TaskCommand(
+            (target, conn) => new ControlPlaneApiClient(target.BaseUrl!, target.ApiKey!, handler, conn.ActorHeader),
+            name => name == "NCF_API_KEY" ? "test-key" : null,
+            () => null,
+            null,
+            _tempRoot);
+
+        var stdout = new List<string>();
+        var stderr = new List<string>();
+        var opts = TaskCommand.ParseOptions(
+            [subcommand, "42", "--reason", "Spec rework", "--confirm", "--as", "agent", "--json", "--url", "http://127.0.0.1:5000"],
+            out var parseErr);
+
+        Assert.Null(parseErr);
+        Assert.NotNull(opts);
+
+        var exitCode = await cmd.ExecuteAsync(opts!, stdout.Add, stderr.Add, CancellationToken.None);
+        Assert.Equal(ControlPlaneExitCodes.Success, exitCode);
+        Assert.Empty(stderr);
+
+        // Strictly a single POST with NO pre-flight GET!
+        var reqInfo = Assert.Single(requests);
+        Assert.Equal(HttpMethod.Post, reqInfo.Method);
+        Assert.Equal("/api/v1/tasks/42/demote", reqInfo.Path);
+        Assert.Equal(ControlPlaneActorValues.CliAgent, reqInfo.Actor);
+
+        using var reqDoc = JsonDocument.Parse(reqInfo.Body);
+        Assert.Equal("Spec rework", reqDoc.RootElement.GetProperty("reason").GetString());
+        Assert.True(reqDoc.RootElement.GetProperty("confirmDiscardWork").GetBoolean());
+
+        using var outDoc = JsonDocument.Parse(stdout.Single());
+        Assert.Equal("Suggested", outDoc.RootElement.GetProperty("status").GetString());
+        Assert.Equal(9, outDoc.RootElement.GetProperty("clearedPullRequestNumber").GetInt32());
+    }
+
+    [Fact]
+    public async Task TaskCommand_Demote_On409ConfirmationRequired_Exits2WithClearWarning()
+    {
+        var requests = new List<(HttpMethod Method, string Path, string Body)>();
+        var handler = new RecordingHandler(req =>
+        {
+            var body = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? string.Empty;
+            requests.Add((req.Method, req.RequestUri!.PathAndQuery, body));
+            return new HttpResponseMessage(HttpStatusCode.Conflict)
+            {
+                Content = new StringContent(
+                    """{"error":"Confirmation required for task #42.","code":"CONFIRMATION_REQUIRED","hasExecutionRun":true,"hasOpenPullRequest":true,"dependentTaskIds":[50,51]}""",
+                    Encoding.UTF8,
+                    "application/json")
+            };
+        });
+
+        var cmd = new TaskCommand(
+            (target, conn) => new ControlPlaneApiClient(target.BaseUrl!, target.ApiKey!, handler, conn.ActorHeader),
+            name => name == "NCF_API_KEY" ? "test-key" : null,
+            () => null,
+            null,
+            _tempRoot);
+
+        var stdout = new List<string>();
+        var stderr = new List<string>();
+        var opts = TaskCommand.ParseOptions(["demote", "42", "--url", "http://127.0.0.1:5000"], out var parseErr);
+
+        Assert.Null(parseErr);
+        Assert.NotNull(opts);
+
+        var exitCode = await cmd.ExecuteAsync(opts!, stdout.Add, stderr.Add, CancellationToken.None);
+        Assert.Equal(ControlPlaneExitCodes.UsageError, exitCode);
+        Assert.Empty(stdout);
+
+        var reqInfo = Assert.Single(requests);
+        Assert.Equal(HttpMethod.Post, reqInfo.Method);
+        using var reqDoc = JsonDocument.Parse(reqInfo.Body);
+        Assert.False(reqDoc.RootElement.GetProperty("confirmDiscardWork").GetBoolean());
+
+        var errText = string.Join("\n", stderr);
+        Assert.Contains("Confirmation required", errText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Pull Request", errText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("#50", errText, StringComparison.Ordinal);
+        Assert.Contains("#51", errText, StringComparison.Ordinal);
+        Assert.Contains("--confirm", errText, StringComparison.Ordinal);
+    }
+
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

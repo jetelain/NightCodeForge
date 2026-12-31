@@ -570,6 +570,9 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
     public Task MirrorTaskClosedAsync(ForgeTask task, Workspace workspace, CancellationToken cancellationToken = default) =>
         _gitHubTaskMirrorService.MirrorTaskClosedAsync(task, workspace, cancellationToken);
 
+    public Task MirrorTaskDemotedAsync(ForgeTask task, Workspace workspace, string? reason, CancellationToken cancellationToken = default) =>
+        _gitHubTaskMirrorService.MirrorTaskDemotedAsync(task, workspace, reason, cancellationToken);
+
     public async Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(
         int workspaceId,
         Func<int, CancellationToken, Task> closeExternallyMergedTaskAsync,

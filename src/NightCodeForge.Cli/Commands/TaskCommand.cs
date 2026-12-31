@@ -1,5 +1,6 @@
 using System.Text.Json;
 using NightCodeForge.Cli.ControlPlane;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Cli.Commands;
 
@@ -14,6 +15,7 @@ public enum TaskSubcommand
     Promote,
     Reject,
     Cancel,
+    Demote,
     Answer,
     Approve,
     RequestChanges,
@@ -61,7 +63,7 @@ public sealed class TaskCommandOptions
 }
 
 /// <summary>
-/// Implements <c>ncf task list|show|logs|diff|conversations|sync|promote|reject|cancel|answer|approve|request-changes|retry-stage|restart</c>
+/// Implements <c>ncf task list|show|logs|diff|conversations|sync|promote|reject|cancel|demote|suspend|answer|approve|request-changes|retry-stage|restart</c>
 /// strictly over HTTP.
 /// </summary>
 public sealed class TaskCommand
@@ -116,7 +118,7 @@ public sealed class TaskCommand
         error = null;
         if (args.Length == 0)
         {
-            error = "Missing task subcommand (expected: list, show, logs, diff, conversations, sync, promote, reject, cancel, answer, approve, request-changes, retry-stage, or restart).";
+            error = "Missing task subcommand (expected: list, show, logs, diff, conversations, sync, promote, reject, cancel, demote, suspend, answer, approve, request-changes, retry-stage, or restart).";
             return null;
         }
 
@@ -154,6 +156,10 @@ public sealed class TaskCommand
             case "cancel":
                 subcommand = TaskSubcommand.Cancel;
                 break;
+            case "demote":
+            case "suspend":
+                subcommand = TaskSubcommand.Demote;
+                break;
             case "answer":
                 subcommand = TaskSubcommand.Answer;
                 break;
@@ -170,7 +176,7 @@ public sealed class TaskCommand
                 subcommand = TaskSubcommand.Restart;
                 break;
             default:
-                error = $"Unknown task subcommand '{subRaw}'. Expected: list, show, logs, diff, conversations, sync, promote, reject, cancel, answer, approve, request-changes, retry-stage, or restart.";
+                error = $"Unknown task subcommand '{subRaw}'. Expected: list, show, logs, diff, conversations, sync, promote, reject, cancel, demote, suspend, answer, approve, request-changes, retry-stage, or restart.";
                 return null;
         }
 
@@ -331,6 +337,7 @@ public sealed class TaskCommand
 
             case TaskSubcommand.Reject:
             case TaskSubcommand.Cancel:
+            case TaskSubcommand.Demote:
                 if (arg.Equals("--confirm", StringComparison.OrdinalIgnoreCase)) { options.Confirm = true; handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--reason", out var reasonVal, out error)) { options.Reason = reasonVal; handled = true; return true; }
                 return false;
@@ -538,6 +545,7 @@ public sealed class TaskCommand
             TaskSubcommand.Promote => await ExecutePromoteAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Reject => await ExecuteRejectAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Cancel => await ExecuteCancelAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            TaskSubcommand.Demote => await ExecuteDemoteAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Answer => await ExecuteAnswerAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Approve => await ExecuteApproveAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.RequestChanges => await ExecuteRequestChangesAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
@@ -668,6 +676,47 @@ public sealed class TaskCommand
         var result = await client.CancelTaskAsync(options.TaskId!.Value, new ReasonRequestDto(options.Reason), cancellationToken).ConfigureAwait(false);
         if (!result.IsSuccess || result.Value is null) { writeError($"[ncf] Error: {result.ErrorMessage}"); return ControlPlaneExitCodes.RuntimeError; }
         writeLine(options.Connection.Json ? ControlPlaneOutputFormatter.FormatJson(result.Value) : ControlPlaneOutputFormatter.FormatTaskMutation(result.Value));
+        return ControlPlaneExitCodes.Success;
+    }
+
+    private static async Task<int> ExecuteDemoteAsync(ControlPlaneApiClient client, TaskCommandOptions options, Action<string> writeLine, Action<string> writeError, CancellationToken cancellationToken)
+    {
+        var result = await client.DemoteTaskAsync(
+            options.TaskId!.Value,
+            new DemoteTaskRequestDto(options.Reason, options.Confirm),
+            cancellationToken).ConfigureAwait(false);
+
+        if (!result.IsSuccess || result.Value is null)
+        {
+            if (string.Equals(result.ErrorCode, ControlPlaneErrorCodes.ConfirmationRequired, StringComparison.OrdinalIgnoreCase))
+            {
+                writeError($"[ncf] Confirmation required: {result.ErrorMessage}");
+                if (result.ErrorDetails != null)
+                {
+                    if (result.ErrorDetails.HasExecutionRun == true)
+                    {
+                        writeError("  - Started execution state, unmerged worktree changes, and local feature branch will be discarded.");
+                    }
+                    if (result.ErrorDetails.HasOpenPullRequest == true)
+                    {
+                        writeError("  - Open GitHub Pull Request will be unlinked (close or supersede it manually on GitHub).");
+                    }
+                    if (result.ErrorDetails.DependentTaskIds is { Count: > 0 } deps)
+                    {
+                        writeError($"  - Dependent task(s) remain blocked until completion: {string.Join(", ", deps.Select(id => $"#{id}"))}");
+                    }
+                }
+                writeError("  Re-run with '--confirm' to proceed.");
+                return ControlPlaneExitCodes.UsageError;
+            }
+
+            writeError($"[ncf] Error: {result.ErrorMessage}");
+            return ControlPlaneExitCodes.RuntimeError;
+        }
+
+        writeLine(options.Connection.Json
+            ? ControlPlaneOutputFormatter.FormatJson(result.Value)
+            : ControlPlaneOutputFormatter.FormatDemote(result.Value));
         return ControlPlaneExitCodes.Success;
     }
 

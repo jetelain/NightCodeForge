@@ -683,6 +683,17 @@
                         🚀 Promote / Triage
                     </button>
                 }
+                @if (ReturnToSuggestedPresentationHelper.CanReturnToSuggested(Task))
+                {
+                    <button type="button"
+                            class="forge-btn forge-btn-outline-warning"
+                            id="btn-drawer-return-to-suggested"
+                            data-testid="btn-drawer-return-to-suggested"
+                            @onclick="() => _showReturnToSuggestedModal = true"
+                            title="Pause and return this task to Suggested for rework">
+                        ⏸️ @ReturnToSuggestedPresentationHelper.ActionLabel
+                    </button>
+                }
                 @if (Task.Status != TaskOverallStatus.Closed && Task.Status != TaskOverallStatus.Rejected)
                 {
                     <button type="button" class="forge-btn forge-btn-danger" id="btn-drawer-reject-task" @onclick="() => _showRejectModal = true">
@@ -700,6 +711,15 @@
                 </button>
             </div>
         </aside>
+
+        @if (_showReturnToSuggestedModal)
+        {
+            <ReturnToSuggestedModal IsOpen="_showReturnToSuggestedModal"
+                                    TargetTask="Task"
+                                    DependentTaskIds="DependentIds"
+                                    OnClosed="() => _showReturnToSuggestedModal = false"
+                                    OnDemoted="HandleTaskDemotedAsync" />
+        }
 
         <TaskRejectionModal IsOpen="_showRejectModal"
                             TargetTask="Task"
@@ -726,6 +746,16 @@
     [Parameter] public EventCallback<ForgeTask> OnTaskUpdated { get; set; }
 
     private bool _showRejectModal;
+    private bool _showReturnToSuggestedModal;
+
+    private async Task HandleTaskDemotedAsync(ReturnToSuggestedResult _)
+    {
+        _showReturnToSuggestedModal = false;
+        if (Task != null)
+        {
+            await OnTaskUpdated.InvokeAsync(Task);
+        }
+    }
     private bool _isUpdatingPriority;
     private bool _isUpdatingDifficulty;
     private bool _isUpdatingMergeMode;
