@@ -18,6 +18,8 @@ public sealed record ControlPlaneQueueSnapshot(
 public interface IControlPlaneQueueProbe
 {
     ControlPlaneQueueSnapshot GetSnapshot();
+
+    bool HasActiveJobsForTasks(IReadOnlySet<int> taskIds);
 }
 
 /// <summary>
@@ -39,6 +41,8 @@ public sealed class UnavailableControlPlaneQueueProbe : IControlPlaneQueueProbe
     }
 
     public ControlPlaneQueueSnapshot GetSnapshot() => EmptySnapshot;
+
+    public bool HasActiveJobsForTasks(IReadOnlySet<int> taskIds) => false;
 }
 
 /// <summary>
@@ -143,5 +147,122 @@ public sealed class HangfireControlPlaneQueueProbe : IControlPlaneQueueProbe
             _logger.LogWarning(ex, "Unable to query Hangfire monitoring API for control-plane status snapshot.");
             return UnavailableControlPlaneQueueProbe.Instance.GetSnapshot();
         }
+    }
+
+    private static readonly HashSet<string> TaskJobDeclaringTypeNames = new(StringComparer.Ordinal)
+    {
+        nameof(NightCodeForge.Core.Workflow.ITaskOrchestrator),
+        nameof(NightCodeForge.Core.Workflow.TaskOrchestrator),
+        nameof(NightCodeForge.Core.Workflow.ITaskJobQueue),
+        "HangfireTaskJobQueue",
+        "IDevQueueService",
+        "DevQueueService",
+        "TaskExecutionJob",
+        "TaskExecutionBackgroundJob",
+        "TriageJob"
+    };
+
+    public bool HasActiveJobsForTasks(IReadOnlySet<int> taskIds)
+    {
+        if (taskIds is null || taskIds.Count == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var monitoring = _jobStorage.GetMonitoringApi();
+
+            var processingJobs = monitoring.ProcessingJobs(0, MaxJobsToInspect);
+            if (processingJobs != null)
+            {
+                foreach (var (_, dto) in processingJobs)
+                {
+                    if (JobReferencesAnyTask(dto?.Job, taskIds))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            var scheduledJobs = monitoring.ScheduledJobs(0, MaxJobsToInspect);
+            if (scheduledJobs != null)
+            {
+                foreach (var (_, dto) in scheduledJobs)
+                {
+                    if (JobReferencesAnyTask(dto?.Job, taskIds))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            foreach (var queue in HangfireQueues.All)
+            {
+                var enqueuedJobs = monitoring.EnqueuedJobs(queue, 0, MaxJobsToInspect);
+                if (enqueuedJobs != null)
+                {
+                    foreach (var (_, dto) in enqueuedJobs)
+                    {
+                        if (JobReferencesAnyTask(dto?.Job, taskIds))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unable to inspect Hangfire jobs for workspace deletion guard; failing closed.");
+            throw new InvalidOperationException(
+                "Unable to verify whether Hangfire has active jobs for this workspace. Refusing deletion until queue state can be inspected.",
+                ex);
+        }
+    }
+
+    internal static bool JobReferencesAnyTask(Hangfire.Common.Job? job, IReadOnlySet<int> taskIds)
+    {
+        if (job?.Method is null || job.Args is null || job.Args.Count == 0)
+        {
+            return false;
+        }
+
+        var declaringTypeName = job.Type?.Name ?? job.Method.DeclaringType?.Name;
+        var isKnownTaskJobType = declaringTypeName is not null && TaskJobDeclaringTypeNames.Contains(declaringTypeName);
+
+        var parameters = job.Method.GetParameters();
+        var count = Math.Min(parameters.Length, job.Args.Count);
+        for (var i = 0; i < count; i++)
+        {
+            var param = parameters[i];
+            if (param.ParameterType != typeof(int) && param.ParameterType != typeof(int?))
+            {
+                continue;
+            }
+
+            var isTaskIdParam = string.Equals(param.Name, "taskId", StringComparison.OrdinalIgnoreCase);
+            if (!isTaskIdParam && !isKnownTaskJobType)
+            {
+                continue;
+            }
+
+            if (isTaskIdParam && job.Args[i] is int taskIdVal && taskIds.Contains(taskIdVal))
+            {
+                return true;
+            }
+
+            if (isKnownTaskJobType &&
+                !string.Equals(param.Name, "workspaceId", StringComparison.OrdinalIgnoreCase) &&
+                job.Args[i] is int knownJobArg &&
+                taskIds.Contains(knownJobArg))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

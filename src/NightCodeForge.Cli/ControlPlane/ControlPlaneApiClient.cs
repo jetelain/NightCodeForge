@@ -329,17 +329,159 @@ public sealed class ControlPlaneApiClient : IDisposable
             ControlPlaneJsonContext.Default.OperationsResponseDto,
             cancellationToken);
 
-    private async Task<ControlPlaneApiResult<TResponse>> PostAsync<TRequest, TResponse>(
+    // ---- Step 12.68C Workspace Provisioning, Settings & Memory Operations ----
+
+    public Task<ControlPlaneApiResult<WorkspaceProbeResponseDto>> ProbeWorkspaceAsync(
+        WorkspaceProbeRequestDto request,
+        CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/workspaces/probe",
+            request,
+            ControlPlaneJsonContext.Default.WorkspaceProbeRequestDto,
+            ControlPlaneJsonContext.Default.WorkspaceProbeResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<WorkspaceDetailDto>> CreateWorkspaceAsync(
+        CreateWorkspaceRequestDto request,
+        CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/workspaces",
+            request,
+            ControlPlaneJsonContext.Default.CreateWorkspaceRequestDto,
+            ControlPlaneJsonContext.Default.WorkspaceDetailDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<WorkspaceDetailDto>> UpdateWorkspaceAsync(
+        int workspaceId,
+        UpdateWorkspaceRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Patch,
+            $"/api/v1/workspaces/{workspaceId}",
+            request,
+            ControlPlaneJsonContext.Default.UpdateWorkspaceRequestDto,
+            ControlPlaneJsonContext.Default.WorkspaceDetailDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<RemoveWorkspaceResponseDto>> RemoveWorkspaceAsync(
+        int workspaceId,
+        CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Delete,
+            $"/api/v1/workspaces/{workspaceId}",
+            ControlPlaneJsonContext.Default.RemoveWorkspaceResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<SettingsResponseDto>> GetSettingsAsync(
+        string section,
+        int? workspaceId,
+        CancellationToken cancellationToken)
+    {
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId.Value}/settings/{Uri.EscapeDataString(section)}"
+            : $"/api/v1/settings/{Uri.EscapeDataString(section)}";
+        return GetAsync(path, ControlPlaneJsonContext.Default.SettingsResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<SettingsResponseDto>> PatchSettingsRawAsync(
+        string section,
+        int? workspaceId,
+        string rawJsonBody,
+        CancellationToken cancellationToken)
+    {
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId.Value}/settings/{Uri.EscapeDataString(section)}"
+            : $"/api/v1/settings/{Uri.EscapeDataString(section)}";
+        return SendRawJsonAsync(
+            HttpMethod.Patch,
+            path,
+            rawJsonBody,
+            ControlPlaneJsonContext.Default.SettingsResponseDto,
+            cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<MemoryListResponseDto>> ListMemoryAsync(
+        int workspaceId,
+        CancellationToken cancellationToken) =>
+        GetAsync(
+            $"/api/v1/workspaces/{workspaceId}/memory",
+            ControlPlaneJsonContext.Default.MemoryListResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<MemoryFileResponseDto>> ReadSharedMemoryAsync(
+        int workspaceId,
+        string relativePath,
+        CancellationToken cancellationToken)
+    {
+        var normalized = relativePath.Trim().Replace('\\', '/');
+        var encodedSegments = string.Join('/', normalized.Split('/').Select(Uri.EscapeDataString));
+        return GetAsync(
+            $"/api/v1/workspaces/{workspaceId}/memory/shared/{encodedSegments}",
+            ControlPlaneJsonContext.Default.MemoryFileResponseDto,
+            cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<MemoryFileResponseDto>> ReadLocalMemoryAsync(
+        int workspaceId,
+        string fileName,
+        CancellationToken cancellationToken) =>
+        GetAsync(
+            $"/api/v1/workspaces/{workspaceId}/memory/local/{Uri.EscapeDataString(fileName)}",
+            ControlPlaneJsonContext.Default.MemoryFileResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<SetMemoryResponseDto>> SetLocalMemoryAsync(
+        int workspaceId,
+        string fileName,
+        string content,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            $"/api/v1/workspaces/{workspaceId}/memory/local/{Uri.EscapeDataString(fileName)}",
+            new SetMemoryRequestDto(content),
+            ControlPlaneJsonContext.Default.SetMemoryRequestDto,
+            ControlPlaneJsonContext.Default.SetMemoryResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<DeleteMemoryResponseDto>> DeleteLocalMemoryAsync(
+        int workspaceId,
+        string fileName,
+        CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Delete,
+            $"/api/v1/workspaces/{workspaceId}/memory/local/{Uri.EscapeDataString(fileName)}",
+            ControlPlaneJsonContext.Default.DeleteMemoryResponseDto,
+            cancellationToken);
+
+    private Task<ControlPlaneApiResult<TResponse>> PostAsync<TRequest, TResponse>(
+        string relativePath,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(HttpMethod.Post, relativePath, payload, requestTypeInfo, responseTypeInfo, cancellationToken);
+
+    private Task<ControlPlaneApiResult<TResponse>> SendJsonAsync<TRequest, TResponse>(
+        HttpMethod method,
         string relativePath,
         TRequest payload,
         JsonTypeInfo<TRequest> requestTypeInfo,
         JsonTypeInfo<TResponse> responseTypeInfo,
         CancellationToken cancellationToken)
     {
-        var url = $"{_baseUrl}{relativePath}";
         var jsonBody = JsonSerializer.Serialize(payload, requestTypeInfo);
+        return SendRawJsonAsync(method, relativePath, jsonBody, responseTypeInfo, cancellationToken);
+    }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+    private async Task<ControlPlaneApiResult<TResponse>> SendRawJsonAsync<TResponse>(
+        HttpMethod method,
+        string relativePath,
+        string jsonBody,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken)
+    {
+        var url = $"{_baseUrl}{relativePath}";
+        using var request = new HttpRequestMessage(method, url)
         {
             Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
         };
@@ -349,6 +491,33 @@ public sealed class ControlPlaneApiClient : IDisposable
             request.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
         }
 
+        return await SendAndReadAsync(request, url, relativePath, responseTypeInfo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ControlPlaneApiResult<TResponse>> SendNoBodyAsync<TResponse>(
+        HttpMethod method,
+        string relativePath,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken)
+    {
+        var url = $"{_baseUrl}{relativePath}";
+        using var request = new HttpRequestMessage(method, url);
+
+        if (!string.IsNullOrWhiteSpace(_actorHeader))
+        {
+            request.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
+        }
+
+        return await SendAndReadAsync(request, url, relativePath, responseTypeInfo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ControlPlaneApiResult<TResponse>> SendAndReadAsync<TResponse>(
+        HttpRequestMessage request,
+        string url,
+        string relativePath,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken)
+    {
         HttpResponseMessage response;
         try
         {

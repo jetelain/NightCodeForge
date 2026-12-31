@@ -13,16 +13,16 @@ public static class MemoryUiConstants
     public const string ScopeLocalLabel = "Local";
     public const string ScopeSharedLabel = "Shared/Git";
     public const string IdeationOrigin = "Ideation";
-    public const string SummaryPreviewEllipsis = "…";
-    public const string OversizedFileSummary = "(Exceeds 256 KB preview limit)";
+    public const string SummaryPreviewEllipsis = MemoryLimits.SummaryPreviewEllipsis;
+    public const string OversizedFileSummary = MemoryLimits.OversizedFileSummary;
     public const string ErrorPrefix = "Error:";
     public const string StageIdPrefix = "stage-";
-    public const int MaxSummaryLength = AgentMemoryConstants.MaxCatalogDescriptionLength;
-    public const int MaxMemoryFileBytes = 262_144;
-    public const int MaxFileNameLength = 100;
-    public const double NearBudgetThresholdPercent = 80d;
-    public const string FrontmatterDelimiter = "---";
-    public const string FrontmatterDescriptionKey = "description:";
+    public const int MaxSummaryLength = MemoryLimits.MaxSummaryLength;
+    public const int MaxMemoryFileBytes = MemoryLimits.MaxMemoryFileBytes;
+    public const int MaxFileNameLength = MemoryLimits.MaxFileNameLength;
+    public const double NearBudgetThresholdPercent = MemoryLimits.NearBudgetThresholdPercent;
+    public const string FrontmatterDelimiter = MemoryLimits.FrontmatterDelimiter;
+    public const string FrontmatterDescriptionKey = MemoryLimits.FrontmatterDescriptionKey;
     public const string MemoryNotificationTag = "ncf-memory-updated";
     public const string WorkspaceMemoryUrlSuffix = "memory";
     public const string MainPaneElementId = "memory-main-pane";
@@ -46,17 +46,6 @@ public sealed record MemoryToolTarget(AgentMemoryScope Scope, string RelativePat
     public string BadgeText => MemoryPresentationHelper.FormatBadgeText(Scope, ChangeKind);
 
     public string BadgeTooltip => $"Open {RelativePath} in Agent Memory";
-}
-
-/// <summary>Line / byte budget of the pinned <c>MEMORY.md</c> file.</summary>
-public sealed record MemoryBudget(int Lines, int Bytes, int MaxLines, int MaxBytes)
-{
-    public double LinesPercent => MaxLines <= 0 ? 0 : Math.Min(100d, Lines * 100d / MaxLines);
-    public double BytesPercent => MaxBytes <= 0 ? 0 : Math.Min(100d, Bytes * 100d / MaxBytes);
-    public bool IsOverBudget => Lines > MaxLines || Bytes > MaxBytes;
-    public bool IsNearBudget => !IsOverBudget &&
-        (LinesPercent >= MemoryUiConstants.NearBudgetThresholdPercent ||
-         BytesPercent >= MemoryUiConstants.NearBudgetThresholdPercent);
 }
 
 /// <summary>Resolved deep-link target for the Agent Memory Explorer page.</summary>
@@ -275,15 +264,8 @@ public static class MemoryPresentationHelper
         return new MemoryDeepLinkResolution(AgentMemoryScope.LocalWorkspace, trimmedPath, null);
     }
 
-    public static MemoryBudget ComputeBudgetFromEntry(MemoryFileEntry entry)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        return new MemoryBudget(
-            entry.LineCount,
-            (int)Math.Min(entry.SizeBytes, int.MaxValue),
-            AgentMemoryConstants.MaxPinnedMemoryLines,
-            AgentMemoryConstants.MaxPinnedMemoryBytes);
-    }
+    public static MemoryBudget ComputeBudgetFromEntry(MemoryFileEntry entry) =>
+        MemoryContentHelper.ComputeBudgetFromEntry(entry);
 
     public static string FormatScopeLabel(AgentMemoryScope scope) => scope switch
     {
@@ -379,93 +361,12 @@ public static class MemoryPresentationHelper
     }
 
     /// <summary>Extracts a one-line summary: frontmatter <c>description:</c>, else first non-heading non-empty line, else first heading.</summary>
-    public static string ExtractSummary(string? content)
-    {
-        if (string.IsNullOrWhiteSpace(content))
-        {
-            return string.Empty;
-        }
+    public static string ExtractSummary(string? content) =>
+        MemoryContentHelper.ExtractSummary(content);
 
-        var lines = content.Replace("\r\n", "\n").Split('\n');
-        var start = 0;
-        if (lines[0].Trim() == MemoryUiConstants.FrontmatterDelimiter)
-        {
-            var closingIndex = -1;
-            for (var i = 1; i < lines.Length; i++)
-            {
-                if (lines[i].Trim() == MemoryUiConstants.FrontmatterDelimiter)
-                {
-                    closingIndex = i;
-                    break;
-                }
-            }
-
-            if (closingIndex > 0)
-            {
-                for (var i = 1; i < closingIndex; i++)
-                {
-                    var line = lines[i].Trim();
-                    if (line.StartsWith(MemoryUiConstants.FrontmatterDescriptionKey, StringComparison.OrdinalIgnoreCase))
-                    {
-                        var description = line[MemoryUiConstants.FrontmatterDescriptionKey.Length..].Trim().Trim('"', '\'');
-                        if (description.Length > 0)
-                        {
-                            return Truncate(description);
-                        }
-                    }
-                }
-
-                start = closingIndex + 1;
-            }
-            else
-            {
-                // Lone leading '---' without a closing delimiter is a horizontal rule, not frontmatter.
-                start = 1;
-            }
-        }
-
-        string? firstHeading = null;
-        for (var i = start; i < lines.Length; i++)
-        {
-            var line = lines[i].Trim();
-            if (line.Length == 0 || line == MemoryUiConstants.FrontmatterDelimiter)
-            {
-                continue;
-            }
-
-            if (line.StartsWith('#'))
-            {
-                var headingText = line.TrimStart('#').Trim();
-                if (headingText.Length > 0)
-                {
-                    firstHeading ??= headingText;
-                }
-
-                continue;
-            }
-
-            return Truncate(line);
-        }
-
-        return firstHeading != null ? Truncate(firstHeading) : string.Empty;
-    }
-
-    public static MemoryBudget ComputeBudget(string? content)
-    {
-        var text = content ?? string.Empty;
-        var lines = text.Length == 0 ? 0 : text.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').Length;
-        return new MemoryBudget(
-            lines,
-            Encoding.UTF8.GetByteCount(text),
-            AgentMemoryConstants.MaxPinnedMemoryLines,
-            AgentMemoryConstants.MaxPinnedMemoryBytes);
-    }
+    public static MemoryBudget ComputeBudget(string? content) =>
+        MemoryContentHelper.ComputeBudget(content);
 
     public static bool IsPinnedMemoryFile(string? relativePath) =>
-        string.Equals(relativePath, AgentMemoryConstants.PinnedMemoryFileName, StringComparison.OrdinalIgnoreCase);
-
-    private static string Truncate(string value) =>
-        value.Length <= MemoryUiConstants.MaxSummaryLength
-            ? value
-            : value[..MemoryUiConstants.MaxSummaryLength] + MemoryUiConstants.SummaryPreviewEllipsis;
+        MemoryContentHelper.IsPinnedMemoryFile(relativePath);
 }

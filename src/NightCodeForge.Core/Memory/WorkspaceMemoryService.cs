@@ -1,20 +1,21 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
-using NightCodeForge.Core.Memory;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Streaming;
 
-namespace NightCodeForge.Web.Services;
+namespace NightCodeForge.Core.Memory;
 
-/// <summary>Raised when a memory UI operation violates a rule (name, extension, size, symlink, read-only scope...).</summary>
+/// <summary>Raised when a memory operation violates a rule (name, extension, size, symlink, read-only scope...).</summary>
 public class MemoryValidationException : InvalidOperationException
 {
     public MemoryValidationException(string message) : base(message) { }
 }
 
-/// <summary>Raised when the workspace targeted by a memory UI operation does not exist.</summary>
+/// <summary>Raised when the workspace targeted by a memory operation does not exist.</summary>
 public class MemoryWorkspaceNotFoundException : InvalidOperationException
 {
     public MemoryWorkspaceNotFoundException(int workspaceId)
@@ -45,7 +46,12 @@ public sealed record MemoryFileEntry(
 
 public sealed record MemoryFileContent(MemoryFileEntry Entry, string Content);
 
-public interface IWorkspaceMemoryUiService
+/// <summary>
+/// Shared Core service providing two-tier agent memory listing, reading, and atomic local CRUD
+/// with flat filename validation, symlink/reparse guards, file locking, write-ledger recording,
+/// warm Ideation context invalidation, and live SignalR activity broadcasts.
+/// </summary>
+public interface IWorkspaceMemoryService
 {
     Task<IReadOnlyList<MemoryFileEntry>> ListAsync(int workspaceId, AgentMemoryScope scope, CancellationToken cancellationToken = default);
 
@@ -60,32 +66,37 @@ public interface IWorkspaceMemoryUiService
     void ValidateLocalFileName(string? fileName);
 }
 
-/// <summary>
-/// File listing, reading and atomic CRUD for the Agent Memory page. Local memory is read-write;
-/// committed repository memory (read from <see cref="Workspace.RepositoryPath"/>) is read-only.
-/// </summary>
-public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
+public class WorkspaceMemoryService : IWorkspaceMemoryService
 {
     private const int ReadBufferSize = 4096;
+    private const string MemoryUpdateSessionPrefix = "memory-api:";
+    private const string MemoryUpdateActorLabel = "Operator";
+    private const string MemoryUpdateStageId = "memory";
     private static readonly Regex FileNamePattern = new("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
 
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IIdeationConversationCoordinator _ideationCoordinator;
     private readonly IAgentMemoryMonitorService _memoryMonitor;
-    private readonly ILogger<WorkspaceMemoryUiService> _logger;
+    private readonly IAgentActivityStreamer _activityStreamer;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<WorkspaceMemoryService> _logger;
 
-    public WorkspaceMemoryUiService(
+    public WorkspaceMemoryService(
         IWorkspaceRepository workspaceRepository,
         IWorkspacePathResolver pathResolver,
         IIdeationConversationCoordinator ideationCoordinator,
         IAgentMemoryMonitorService memoryMonitor,
-        ILogger<WorkspaceMemoryUiService> logger)
+        IAgentActivityStreamer activityStreamer,
+        TimeProvider timeProvider,
+        ILogger<WorkspaceMemoryService> logger)
     {
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _ideationCoordinator = ideationCoordinator ?? throw new ArgumentNullException(nameof(ideationCoordinator));
         _memoryMonitor = memoryMonitor ?? throw new ArgumentNullException(nameof(memoryMonitor));
+        _activityStreamer = activityStreamer ?? throw new ArgumentNullException(nameof(activityStreamer));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -169,7 +180,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
         }
 
         return entries
-            .OrderByDescending(e => MemoryPresentationHelper.IsPinnedMemoryFile(e.RelativePath))
+            .OrderByDescending(e => MemoryContentHelper.IsPinnedMemoryFile(e.RelativePath))
             .ThenBy(e => e.RelativePath, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -209,7 +220,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
             new FileInfo(full).Length,
             CountLines(content),
             File.GetLastWriteTimeUtc(full),
-            MemoryPresentationHelper.ExtractSummary(content));
+            MemoryContentHelper.ExtractSummary(content));
         return new MemoryFileContent(entry, content);
     }
 
@@ -218,9 +229,9 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
         ArgumentNullException.ThrowIfNull(content);
         ValidateLocalFileName(fileName);
         var bytes = new UTF8Encoding(false).GetBytes(content);
-        if (bytes.Length > MemoryUiConstants.MaxMemoryFileBytes)
+        if (bytes.Length > MemoryLimits.MaxMemoryFileBytes)
         {
-            throw new MemoryValidationException($"Memory file exceeds the maximum size of {MemoryUiConstants.MaxMemoryFileBytes} bytes.");
+            throw new MemoryValidationException($"Memory file exceeds the maximum size of {MemoryLimits.MaxMemoryFileBytes} bytes.");
         }
 
         await GetWorkspaceAsync(workspaceId, cancellationToken);
@@ -241,6 +252,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
         }
 
         var created = await AgentMemoryFileWriter.WriteAtomicAsync(target, bytes, cancellationToken);
+        var changeKind = created ? AgentMemoryChangeKind.Created : AgentMemoryChangeKind.Updated;
 
         _memoryMonitor.RecordWrite(
             workspaceId,
@@ -248,8 +260,11 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
             ToLocalMemoryLedgerPath(fileName),
             Convert.ToHexStringLower(SHA256.HashData(bytes)));
         _ideationCoordinator.MarkWorkspaceContextDirty(workspaceId);
-        _logger.LogInformation("Workspace {WorkspaceId} local memory file {FileName} {Kind} from UI.", workspaceId, fileName, created ? "created" : "updated");
-        return created ? AgentMemoryChangeKind.Created : AgentMemoryChangeKind.Updated;
+
+        await BroadcastMemoryUpdatedAsync(workspaceId, fileName, changeKind, cancellationToken);
+
+        _logger.LogInformation("Workspace {WorkspaceId} local memory file {FileName} {Kind}.", workspaceId, fileName, created ? "created" : "updated");
+        return changeKind;
     }
 
     public async Task DeleteLocalAsync(int workspaceId, string fileName, CancellationToken cancellationToken = default)
@@ -274,7 +289,10 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
         File.Delete(target);
         _memoryMonitor.RecordWrite(workspaceId, AgentMemoryScope.LocalWorkspace, ToLocalMemoryLedgerPath(fileName), null);
         _ideationCoordinator.MarkWorkspaceContextDirty(workspaceId);
-        _logger.LogInformation("Workspace {WorkspaceId} local memory file {FileName} deleted from UI.", workspaceId, fileName);
+
+        await BroadcastMemoryUpdatedAsync(workspaceId, fileName, AgentMemoryChangeKind.Deleted, cancellationToken);
+
+        _logger.LogInformation("Workspace {WorkspaceId} local memory file {FileName} deleted.", workspaceId, fileName);
     }
 
     public void ValidateLocalFileName(string? fileName)
@@ -284,6 +302,41 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
         {
             throw new MemoryValidationException("Memory file names must be flat and may only contain letters, digits, '.', '_' and '-'.");
         }
+    }
+
+    private async Task BroadcastMemoryUpdatedAsync(
+        int workspaceId,
+        string fileName,
+        AgentMemoryChangeKind changeKind,
+        CancellationToken cancellationToken)
+    {
+        var metadata = new Dictionary<string, object?>
+        {
+            [AgentActivityMetadataKeys.ActionType] = AgentActivityMetadataKeys.ActionTypeMemoryUpdated,
+            [AgentActivityMetadataKeys.WorkspaceId] = workspaceId,
+            [AgentActivityMetadataKeys.MemoryScope] = AgentMemoryConstants.ToMetadataValue(AgentMemoryScope.LocalWorkspace),
+            [AgentActivityMetadataKeys.MemoryRelativePath] = fileName,
+            [AgentActivityMetadataKeys.MemoryChangeKind] = changeKind.ToString()
+        };
+
+        var verb = changeKind switch
+        {
+            AgentMemoryChangeKind.Created => "created",
+            AgentMemoryChangeKind.Updated => "updated",
+            AgentMemoryChangeKind.Deleted => "deleted",
+            _ => changeKind.ToString().ToLowerInvariant()
+        };
+
+        var activityEvent = new AgentActivityEvent(
+            SessionId: $"{MemoryUpdateSessionPrefix}{workspaceId}",
+            TaskId: 0,
+            StageId: MemoryUpdateStageId,
+            Kind: AgentActivityKind.Notice,
+            Content: $"{MemoryUpdateActorLabel} {verb} {fileName}",
+            Timestamp: _timeProvider.GetUtcNow().UtcDateTime,
+            Metadata: metadata);
+
+        await _activityStreamer.BroadcastAsync(activityEvent, cancellationToken);
     }
 
     private static void ValidateExistingLocalFileName(string? fileName)
@@ -306,9 +359,9 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
             throw new MemoryValidationException("Memory file name is required.");
         }
 
-        if (fileName.Length > MemoryUiConstants.MaxFileNameLength)
+        if (fileName.Length > MemoryLimits.MaxFileNameLength)
         {
-            throw new MemoryValidationException($"Memory file name exceeds {MemoryUiConstants.MaxFileNameLength} characters.");
+            throw new MemoryValidationException($"Memory file name exceeds {MemoryLimits.MaxFileNameLength} characters.");
         }
 
         if (!fileName.EndsWith(AgentMemoryConstants.MarkdownExtension, StringComparison.OrdinalIgnoreCase) ||
@@ -373,7 +426,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
                 return null;
             }
 
-            if (fileInfo.Length > MemoryUiConstants.MaxMemoryFileBytes)
+            if (fileInfo.Length > MemoryLimits.MaxMemoryFileBytes)
             {
                 return new MemoryFileEntry(
                     scope,
@@ -381,7 +434,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
                     fileInfo.Length,
                     0,
                     fileInfo.LastWriteTimeUtc,
-                    MemoryUiConstants.OversizedFileSummary);
+                    MemoryLimits.OversizedFileSummary);
             }
 
             var content = await ReadBoundedAsync(fullPath, relativePath, cancellationToken);
@@ -391,7 +444,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
                 fileInfo.Length,
                 CountLines(content),
                 fileInfo.LastWriteTimeUtc,
-                MemoryPresentationHelper.ExtractSummary(content));
+                MemoryContentHelper.ExtractSummary(content));
         }
         catch (FileNotFoundException ex)
         {
@@ -402,9 +455,9 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
 
     private static async Task<string> ReadBoundedAsync(string fullPath, string relativePath, CancellationToken cancellationToken)
     {
-        if (new FileInfo(fullPath).Length > MemoryUiConstants.MaxMemoryFileBytes)
+        if (new FileInfo(fullPath).Length > MemoryLimits.MaxMemoryFileBytes)
         {
-            throw new MemoryValidationException($"'{relativePath}' exceeds the maximum viewable size of {MemoryUiConstants.MaxMemoryFileBytes} bytes.");
+            throw new MemoryValidationException($"'{relativePath}' exceeds the maximum viewable size of {MemoryLimits.MaxMemoryFileBytes} bytes.");
         }
 
         await using var stream = new FileStream(
@@ -418,7 +471,7 @@ public class WorkspaceMemoryUiService : IWorkspaceMemoryUiService
         return await reader.ReadToEndAsync(cancellationToken);
     }
 
-    private static int CountLines(string content) => MemoryPresentationHelper.ComputeBudget(content).Lines;
+    private static int CountLines(string content) => MemoryContentHelper.ComputeBudget(content).Lines;
 
     private static void RejectReparsePoint(string directory)
     {

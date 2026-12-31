@@ -20,7 +20,7 @@ public class MemoryPageTests : BunitContext
 {
     private const int WorkspaceId = 3;
 
-    private readonly Mock<IWorkspaceMemoryUiService> _service = new();
+    private readonly Mock<IWorkspaceMemoryService> _service = new();
     private readonly OrchestratorHubClientConnection _hub = TestHubConnectionHelper.Create();
     private readonly WorkspaceStateService _workspaceState = new();
 

@@ -146,6 +146,12 @@ try
     builder.Services.AddSingleton<IControlPlaneQueueProbe, HangfireControlPlaneQueueProbe>();
     builder.Services.AddScoped<IControlPlaneQueryService, ControlPlaneQueryService>();
     builder.Services.AddScoped<IControlPlaneMutationService, ControlPlaneMutationService>();
+    builder.Services.AddScoped<IWorkspaceDeletionGuard, WorkspaceDeletionGuard>();
+    builder.Services.AddScoped<IWorkspaceLifecycleService, WorkspaceLifecycleService>();
+    builder.Services.AddScoped<IControlPlaneWorkspaceService, ControlPlaneWorkspaceService>();
+    builder.Services.AddScoped<ControlPlaneSecuritySettingsFacade>();
+    builder.Services.AddScoped<IControlPlaneSettingsService, ControlPlaneSettingsService>();
+    builder.Services.AddScoped<IControlPlaneMemoryService, ControlPlaneMemoryService>();
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<ISandboxToolchainManagementService, SandboxToolchainManagementService>();
     builder.Services.AddScoped<ISandboxCustomizationUiService, SandboxCustomizationUiService>();
@@ -265,7 +271,7 @@ try
     builder.Services.AddNightCodeForgeSignalRBridge();
     builder.Services.AddScoped<OrchestratorHubClientConnection>();
     builder.Services.AddScoped<IWebNotificationService, WebNotificationService>();
-    builder.Services.AddScoped<IWorkspaceMemoryUiService, WorkspaceMemoryUiService>();
+    builder.Services.AddScoped<NightCodeForge.Core.Memory.IWorkspaceMemoryService, NightCodeForge.Core.Memory.WorkspaceMemoryService>();
     builder.Services.AddScoped<MemoryUpdateTracker>();
     builder.Services.AddScoped<WebNotificationService>(sp => (WebNotificationService)sp.GetRequiredService<IWebNotificationService>());
 

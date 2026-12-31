@@ -21,7 +21,8 @@ public sealed class WorkspaceMemoryUiServiceTests : IDisposable
     private readonly InMemoryWorkspaceRepository _workspaces = new();
     private readonly Mock<IIdeationConversationCoordinator> _coordinator = new();
     private readonly Mock<IAgentMemoryMonitorService> _monitor = new();
-    private readonly WorkspaceMemoryUiService _service;
+    private readonly Mock<NightCodeForge.Core.Streaming.IAgentActivityStreamer> _streamer = new();
+    private readonly WorkspaceMemoryService _service;
 
     public WorkspaceMemoryUiServiceTests()
     {
@@ -34,12 +35,14 @@ public sealed class WorkspaceMemoryUiServiceTests : IDisposable
         resolver.Setup(r => r.GetWorkspaceMemoryPath(WorkspaceId)).Returns(_localDir);
         resolver.Setup(r => r.ToHostPath(It.IsAny<string>())).Returns<string>(p => p);
 
-        _service = new WorkspaceMemoryUiService(
+        _service = new WorkspaceMemoryService(
             _workspaces,
             resolver.Object,
             _coordinator.Object,
             _monitor.Object,
-            NullLogger<WorkspaceMemoryUiService>.Instance);
+            _streamer.Object,
+            TimeProvider.System,
+            NullLogger<WorkspaceMemoryService>.Instance);
     }
 
     [Fact]

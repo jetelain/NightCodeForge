@@ -1,4 +1,4 @@
-namespace NightCodeForge.Web.Models;
+namespace NightCodeForge.Core.Services;
 
 public record RepositoryProbeResult(
     bool Exists,
@@ -15,4 +15,6 @@ public record RepositoryProbeResult(
     bool HasLfEditorConfig = false,
     string? CoreAutoCrlf = null,
     string? LineEndingRecommendation = null,
-    bool HasUnbornHead = false);
+    bool HasUnbornHead = false,
+    string? CanonicalPath = null,
+    IReadOnlyList<string>? RemoteUrls = null);

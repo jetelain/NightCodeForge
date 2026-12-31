@@ -111,6 +111,8 @@ public static class ControlPlaneEndpoints
         adminGroup.MapPost("/operations/pause", PauseOperationsAsync);
         adminGroup.MapPost("/operations/resume", ResumeOperationsAsync);
 
+        endpoints.MapControlPlaneExtendedEndpoints(group, tasksGroup, adminGroup);
+
         return group;
     }
 

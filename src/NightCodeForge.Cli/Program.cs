@@ -119,6 +119,54 @@ public static class Program
                 return await taskCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
+            if (firstArg.Equals("config", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintConfigHelp();
+                    return 0;
+                }
+
+                var options = ConfigCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintConfigHelp();
+                    return 2;
+                }
+
+                var configCommand = new ConfigCommand();
+                return await configCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("memory", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintMemoryHelp();
+                    return 0;
+                }
+
+                var options = MemoryCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintMemoryHelp();
+                    return 2;
+                }
+
+                var memoryCommand = new MemoryCommand();
+                return await memoryCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
             if (firstArg.Equals("doctor", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
@@ -1341,7 +1389,9 @@ USAGE:
 
 COMMANDS:
   status [options]                 Show live orchestrator, queue & task snapshot via /api/v1/status
-  workspace <list|show> [options]  List or inspect workspaces via /api/v1/workspaces
+  workspace <subcommand> [options] List, show, probe, add, update, or remove workspaces via /api/v1/workspaces
+  config <subcommand> [options]    Show, set, export, or declaratively apply settings via /api/v1/settings
+  memory <subcommand> [options]    List, show, set, or delete workspace memory via /api/v1/workspaces/{id}/memory
   task <subcommand> [options]      Inspect & mutate tasks via /api/v1/tasks
   env <subcommand> [options]       Remediate locks, containers & router affinity via /api/v1/remediation
   ops <pause|resume> [options]     Pause or resume global queue admission via /api/v1/operations
@@ -1557,6 +1607,10 @@ CONNECTION OPTIONS:
         Console.WriteLine(@"USAGE:
   ncf workspace list [--json] [connection options]
   ncf workspace show [<id|name>] [--json] [connection options]
+  ncf workspace probe <path> [--json] [connection options]
+  ncf workspace add <path> [--name <name>] [--branch <branch>] [--mode container|wsl|host] [--emoji <emoji>] [--color <hex>] [--build-timeout <sec>] [--test-timeout <sec>] [--init-git] [--json]
+  ncf workspace update <id|name> [--name ...] [--path ...] [--branch ...] [--mode ...] [--emoji ...] [--color ...] [--build-timeout ...] [--test-timeout ...] [--container-image ...] [--json]
+  ncf workspace remove <id|name> --confirm [--json]
 
 CONNECTION OPTIONS:
   --install-dir <path>             Explicit NightCodeForge installation directory
@@ -1564,8 +1618,37 @@ CONNECTION OPTIONS:
   --api-key-file <path>            Read API key from file
   --api-key-stdin                  Read API key from standard input
   --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --as <user|agent>                Advisory operator tag sent via X-Ncf-Actor
   --json                           Output deterministic camelCase JSON
   --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintConfigHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf config show [<section>] [--workspace <id|name>] [--json]
+  ncf config set <section> <key=value...> [--workspace <id|name>] [--as user|agent] [--json]
+  ncf config export -o <file.yaml>
+  ncf config apply -f|--file <file.yaml> [--dry-run] [--as user|agent] [--json]
+
+SECTIONS:
+  Global:    llm, profiles, security, web-search, optimization, sandbox
+  Workspace: profiles, security, sandbox
+
+SECURITY:
+  ${ENV_VAR} placeholders are resolved strictly client-side for write-only secret fields.
+  Resolved secrets are refused over non-loopback plaintext http:// even with --allow-insecure-http.
+");
+    }
+
+    private static void PrintMemoryHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf memory list [--workspace <id|name>] [--json]
+  ncf memory show [--scope shared|local] <path|fileName> [--workspace <id|name>] [--json]
+  ncf memory set <fileName> (--body ""..."" | -f|--file <path> | --stdin) [--workspace <id|name>] [--as user|agent] [--json]
+  ncf memory delete <fileName> [--workspace <id|name>] --confirm [--as user|agent] [--json]
 ");
     }
 

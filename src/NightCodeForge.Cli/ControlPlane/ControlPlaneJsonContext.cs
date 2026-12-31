@@ -45,6 +45,19 @@ namespace NightCodeForge.Cli.ControlPlane;
 [JsonSerializable(typeof(ResetRouterAffinityResponseDto))]
 [JsonSerializable(typeof(OperationsRequestDto))]
 [JsonSerializable(typeof(OperationsResponseDto))]
+[JsonSerializable(typeof(WorkspaceProbeRequestDto))]
+[JsonSerializable(typeof(WorkspaceProbeResponseDto))]
+[JsonSerializable(typeof(CreateWorkspaceRequestDto))]
+[JsonSerializable(typeof(UpdateWorkspaceRequestDto))]
+[JsonSerializable(typeof(RemoveWorkspaceResponseDto))]
+[JsonSerializable(typeof(SettingsResponseDto))]
+[JsonSerializable(typeof(MemoryEntryDto))]
+[JsonSerializable(typeof(MemoryBudgetDto))]
+[JsonSerializable(typeof(MemoryListResponseDto))]
+[JsonSerializable(typeof(MemoryFileResponseDto))]
+[JsonSerializable(typeof(SetMemoryRequestDto))]
+[JsonSerializable(typeof(SetMemoryResponseDto))]
+[JsonSerializable(typeof(DeleteMemoryResponseDto))]
 internal sealed partial class ControlPlaneJsonContext : JsonSerializerContext
 {
 }

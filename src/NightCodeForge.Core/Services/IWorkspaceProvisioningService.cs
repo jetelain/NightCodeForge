@@ -1,12 +1,11 @@
 using NightCodeForge.Core.Domain;
-using NightCodeForge.Web.Models;
 
-namespace NightCodeForge.Web.Services;
+namespace NightCodeForge.Core.Services;
 
 public interface IWorkspaceProvisioningService
 {
     /// <summary>
-    /// Probes a local file system path for Git repository structure, branches, and tech stack markers.
+    /// Probes a local file system path for Git repository structure, branches, sanitized remote URLs, and tech stack markers.
     /// </summary>
     Task<RepositoryProbeResult> ProbeRepositoryAsync(string directoryPath, CancellationToken cancellationToken = default);
 

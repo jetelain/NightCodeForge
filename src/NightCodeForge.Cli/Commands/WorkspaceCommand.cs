@@ -5,22 +5,38 @@ namespace NightCodeForge.Cli.Commands;
 public enum WorkspaceSubcommand
 {
     List,
-    Show
+    Show,
+    Probe,
+    Add,
+    Update,
+    Remove
 }
 
 public sealed class WorkspaceCommandOptions
 {
     public WorkspaceSubcommand Subcommand { get; set; }
     public string? Selector { get; set; }
+    public string? Path { get; set; }
+    public string? Name { get; set; }
+    public string? Branch { get; set; }
+    public string? Mode { get; set; }
+    public string? Emoji { get; set; }
+    public string? Color { get; set; }
+    public string? ContainerImage { get; set; }
+    public string? WslDistribution { get; set; }
+    public int? BuildTimeoutSeconds { get; set; }
+    public int? TestTimeoutSeconds { get; set; }
+    public bool InitGit { get; set; }
+    public bool Confirm { get; set; }
     public ControlPlaneConnectionOptions Connection { get; } = new();
 }
 
 /// <summary>
-/// Implements <c>ncf workspace list|show [&lt;id|name&gt;] [--json]</c> strictly over HTTP.
+/// Implements <c>ncf workspace list|show|probe|add|update|remove</c> strictly over HTTP.
 /// </summary>
 public sealed class WorkspaceCommand
 {
-    private readonly Func<ResolvedControlPlaneTarget, ControlPlaneApiClient> _clientFactory;
+    private readonly Func<ResolvedControlPlaneTarget, ControlPlaneConnectionOptions, ControlPlaneApiClient> _clientFactory;
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly Func<string?> _readStdin;
     private readonly Func<string, string?>? _readDefaultKey;
@@ -28,7 +44,7 @@ public sealed class WorkspaceCommand
 
     public WorkspaceCommand()
         : this(
-            target => new ControlPlaneApiClient(target.BaseUrl!, target.ApiKey!),
+            (target, connection) => new ControlPlaneApiClient(target.BaseUrl!, target.ApiKey!, connection.ActorHeader),
             Environment.GetEnvironmentVariable,
             () => Console.In.ReadToEnd(),
             null,
@@ -38,6 +54,21 @@ public sealed class WorkspaceCommand
 
     internal WorkspaceCommand(
         Func<ResolvedControlPlaneTarget, ControlPlaneApiClient> clientFactory,
+        Func<string, string?> getEnvironmentVariable,
+        Func<string?> readStdin,
+        Func<string, string?>? readDefaultKey,
+        string? currentDirectory)
+        : this(
+            (target, _) => clientFactory(target),
+            getEnvironmentVariable,
+            readStdin,
+            readDefaultKey,
+            currentDirectory)
+    {
+    }
+
+    internal WorkspaceCommand(
+        Func<ResolvedControlPlaneTarget, ControlPlaneConnectionOptions, ControlPlaneApiClient> clientFactory,
         Func<string, string?> getEnvironmentVariable,
         Func<string?> readStdin,
         Func<string, string?>? readDefaultKey,
@@ -55,24 +86,25 @@ public sealed class WorkspaceCommand
         error = null;
         if (args.Length == 0)
         {
-            error = "Missing workspace subcommand (expected: list or show).";
+            error = "Missing workspace subcommand (expected: list, show, probe, add, update, remove).";
             return null;
         }
 
-        var subRaw = args[0].Trim();
-        WorkspaceSubcommand subcommand;
-        if (subRaw.Equals("list", StringComparison.OrdinalIgnoreCase) ||
-            subRaw.Equals("ls", StringComparison.OrdinalIgnoreCase))
+        var subRaw = args[0].Trim().ToLowerInvariant();
+        var subcommand = subRaw switch
         {
-            subcommand = WorkspaceSubcommand.List;
-        }
-        else if (subRaw.Equals("show", StringComparison.OrdinalIgnoreCase))
+            "list" or "ls" => WorkspaceSubcommand.List,
+            "show" => WorkspaceSubcommand.Show,
+            "probe" => WorkspaceSubcommand.Probe,
+            "add" => WorkspaceSubcommand.Add,
+            "update" => WorkspaceSubcommand.Update,
+            "remove" or "rm" => WorkspaceSubcommand.Remove,
+            _ => (WorkspaceSubcommand)(-1)
+        };
+
+        if (!Enum.IsDefined(subcommand))
         {
-            subcommand = WorkspaceSubcommand.Show;
-        }
-        else
-        {
-            error = $"Unknown workspace subcommand '{subRaw}'. Expected: list or show.";
+            error = $"Unknown workspace subcommand '{args[0]}'. Expected: list, show, probe, add, update, remove.";
             return null;
         }
 
@@ -85,20 +117,137 @@ public sealed class WorkspaceCommand
                 continue;
             }
 
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--name", out var nameVal, out error))
+            {
+                if (error != null) return null;
+                options.Name = nameVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--branch", out var branchVal, out error))
+            {
+                if (error != null) return null;
+                options.Branch = branchVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--mode", out var modeVal, out error))
+            {
+                if (error != null) return null;
+                options.Mode = modeVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--emoji", out var emojiVal, out error))
+            {
+                if (error != null) return null;
+                options.Emoji = emojiVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--color", out var colorVal, out error))
+            {
+                if (error != null) return null;
+                options.Color = colorVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--container-image", out var imageVal, out error))
+            {
+                if (error != null) return null;
+                options.ContainerImage = imageVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--wsl-distro", out var wslVal, out error))
+            {
+                if (error != null) return null;
+                options.WslDistribution = wslVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--path", out var pathVal, out error))
+            {
+                if (error != null) return null;
+                options.Path = pathVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--build-timeout", out var btVal, out error))
+            {
+                if (error != null) return null;
+                if (!int.TryParse(btVal, out var bt) || bt <= 0)
+                {
+                    error = $"Invalid '--build-timeout' value '{btVal}'.";
+                    return null;
+                }
+                options.BuildTimeoutSeconds = bt;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--test-timeout", out var ttVal, out error))
+            {
+                if (error != null) return null;
+                if (!int.TryParse(ttVal, out var tt) || tt <= 0)
+                {
+                    error = $"Invalid '--test-timeout' value '{ttVal}'.";
+                    return null;
+                }
+                options.TestTimeoutSeconds = tt;
+                continue;
+            }
+
             var arg = args[i].Trim();
+            if (arg.Equals("--init-git", StringComparison.OrdinalIgnoreCase))
+            {
+                options.InitGit = true;
+                continue;
+            }
+
+            if (arg.Equals("--confirm", StringComparison.OrdinalIgnoreCase))
+            {
+                options.Confirm = true;
+                continue;
+            }
+
             if (arg.StartsWith('-'))
             {
                 error = $"Unrecognized option '{arg}' for 'ncf workspace {subRaw}'.";
                 return null;
             }
 
-            if (subcommand == WorkspaceSubcommand.Show && string.IsNullOrWhiteSpace(options.Selector))
+            if (subcommand is WorkspaceSubcommand.Probe or WorkspaceSubcommand.Add && string.IsNullOrWhiteSpace(options.Path))
+            {
+                options.Path = arg;
+                continue;
+            }
+
+            if (subcommand is WorkspaceSubcommand.Show or WorkspaceSubcommand.Update or WorkspaceSubcommand.Remove &&
+                string.IsNullOrWhiteSpace(options.Selector))
             {
                 options.Selector = arg;
                 continue;
             }
 
             error = $"Unexpected argument '{arg}' for 'ncf workspace {subRaw}'.";
+            return null;
+        }
+
+        if (subcommand is WorkspaceSubcommand.Probe or WorkspaceSubcommand.Add && string.IsNullOrWhiteSpace(options.Path))
+        {
+            error = $"Missing repository path for 'ncf workspace {subRaw} <path>'.";
+            return null;
+        }
+
+        if (subcommand is WorkspaceSubcommand.Update or WorkspaceSubcommand.Remove && string.IsNullOrWhiteSpace(options.Selector))
+        {
+            error = $"Missing workspace <id|name> for 'ncf workspace {subRaw}'.";
+            return null;
+        }
+
+        if (subcommand == WorkspaceSubcommand.Remove && !options.Confirm)
+        {
+            error = "Refusing to remove workspace without '--confirm'.";
             return null;
         }
 
@@ -128,46 +277,146 @@ public sealed class WorkspaceCommand
             return target.ExitCode;
         }
 
-        using var client = _clientFactory(target);
+        using var client = _clientFactory(target, options.Connection);
 
-        if (options.Subcommand == WorkspaceSubcommand.List)
+        switch (options.Subcommand)
         {
-            var listResult = await client.GetWorkspacesAsync(cancellationToken).ConfigureAwait(false);
-            if (!listResult.IsSuccess || listResult.Value is null)
+            case WorkspaceSubcommand.List:
             {
-                writeError($"[ncf] Error: {listResult.ErrorMessage}");
-                return ControlPlaneExitCodes.RuntimeError;
+                var listResult = await client.GetWorkspacesAsync(cancellationToken).ConfigureAwait(false);
+                if (!listResult.IsSuccess || listResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {listResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(listResult.Value)
+                    : ControlPlaneOutputFormatter.FormatWorkspaces(listResult.Value));
+                return ControlPlaneExitCodes.Success;
             }
+            case WorkspaceSubcommand.Show:
+            {
+                var resolved = await ControlPlaneWorkspaceResolver.ResolveAsync(
+                    client, options.Selector, _currentDirectory, cancellationToken, allowMissing: false).ConfigureAwait(false);
+                if (!resolved.Success || !resolved.WorkspaceId.HasValue)
+                {
+                    writeError($"[ncf] Error: {resolved.ErrorMessage}");
+                    return resolved.ExitCode;
+                }
 
-            writeLine(options.Connection.Json
-                ? ControlPlaneOutputFormatter.FormatJson(listResult.Value)
-                : ControlPlaneOutputFormatter.FormatWorkspaces(listResult.Value));
-            return ControlPlaneExitCodes.Success;
+                var detailResult = await client.GetWorkspaceByIdAsync(resolved.WorkspaceId.Value, cancellationToken).ConfigureAwait(false);
+                if (!detailResult.IsSuccess || detailResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {detailResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(detailResult.Value)
+                    : ControlPlaneOutputFormatter.FormatWorkspaceDetail(detailResult.Value));
+                return ControlPlaneExitCodes.Success;
+            }
+            case WorkspaceSubcommand.Probe:
+            {
+                var probeResult = await client.ProbeWorkspaceAsync(new WorkspaceProbeRequestDto(options.Path!), cancellationToken).ConfigureAwait(false);
+                if (!probeResult.IsSuccess || probeResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {probeResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(probeResult.Value)
+                    : ControlPlaneOutputFormatter.FormatWorkspaceProbe(probeResult.Value));
+                return ControlPlaneExitCodes.Success;
+            }
+            case WorkspaceSubcommand.Add:
+            {
+                var createResult = await client.CreateWorkspaceAsync(
+                    new CreateWorkspaceRequestDto(
+                        Path: options.Path!,
+                        Name: options.Name,
+                        DefaultBaseBranch: options.Branch,
+                        ExecutionMode: options.Mode,
+                        Emoji: options.Emoji,
+                        ColorCode: options.Color,
+                        ContainerImage: options.ContainerImage,
+                        WslDistribution: options.WslDistribution,
+                        BuildTimeoutSeconds: options.BuildTimeoutSeconds,
+                        TestTimeoutSeconds: options.TestTimeoutSeconds,
+                        InitGit: options.InitGit),
+                    cancellationToken).ConfigureAwait(false);
+                if (!createResult.IsSuccess || createResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {createResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(createResult.Value)
+                    : ControlPlaneOutputFormatter.FormatWorkspaceDetail(createResult.Value));
+                return ControlPlaneExitCodes.Success;
+            }
+            case WorkspaceSubcommand.Update:
+            {
+                var resolved = await ControlPlaneWorkspaceResolver.ResolveAsync(
+                    client, options.Selector, _currentDirectory, cancellationToken, allowMissing: false).ConfigureAwait(false);
+                if (!resolved.Success || !resolved.WorkspaceId.HasValue)
+                {
+                    writeError($"[ncf] Error: {resolved.ErrorMessage}");
+                    return resolved.ExitCode;
+                }
+
+                var updateResult = await client.UpdateWorkspaceAsync(
+                    resolved.WorkspaceId.Value,
+                    new UpdateWorkspaceRequestDto(
+                        Name: options.Name,
+                        Path: options.Path,
+                        DefaultBaseBranch: options.Branch,
+                        ExecutionMode: options.Mode,
+                        Emoji: options.Emoji,
+                        ColorCode: options.Color,
+                        ContainerImage: options.ContainerImage,
+                        WslDistribution: options.WslDistribution,
+                        BuildTimeoutSeconds: options.BuildTimeoutSeconds,
+                        TestTimeoutSeconds: options.TestTimeoutSeconds),
+                    cancellationToken).ConfigureAwait(false);
+                if (!updateResult.IsSuccess || updateResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {updateResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(updateResult.Value)
+                    : ControlPlaneOutputFormatter.FormatWorkspaceDetail(updateResult.Value));
+                return ControlPlaneExitCodes.Success;
+            }
+            case WorkspaceSubcommand.Remove:
+            {
+                var resolved = await ControlPlaneWorkspaceResolver.ResolveAsync(
+                    client, options.Selector, _currentDirectory, cancellationToken, allowMissing: false).ConfigureAwait(false);
+                if (!resolved.Success || !resolved.WorkspaceId.HasValue)
+                {
+                    writeError($"[ncf] Error: {resolved.ErrorMessage}");
+                    return resolved.ExitCode;
+                }
+
+                var removeResult = await client.RemoveWorkspaceAsync(resolved.WorkspaceId.Value, cancellationToken).ConfigureAwait(false);
+                if (!removeResult.IsSuccess || removeResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {removeResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(removeResult.Value)
+                    : removeResult.Value.Message);
+                return ControlPlaneExitCodes.Success;
+            }
+            default:
+                return ControlPlaneExitCodes.UsageError;
         }
-
-        var resolved = await ControlPlaneWorkspaceResolver.ResolveAsync(
-            client,
-            options.Selector,
-            _currentDirectory,
-            cancellationToken,
-            allowMissing: false).ConfigureAwait(false);
-
-        if (!resolved.Success || !resolved.WorkspaceId.HasValue)
-        {
-            writeError($"[ncf] Error: {resolved.ErrorMessage}");
-            return resolved.ExitCode;
-        }
-
-        var detailResult = await client.GetWorkspaceByIdAsync(resolved.WorkspaceId.Value, cancellationToken).ConfigureAwait(false);
-        if (!detailResult.IsSuccess || detailResult.Value is null)
-        {
-            writeError($"[ncf] Error: {detailResult.ErrorMessage}");
-            return ControlPlaneExitCodes.RuntimeError;
-        }
-
-        writeLine(options.Connection.Json
-            ? ControlPlaneOutputFormatter.FormatJson(detailResult.Value)
-            : ControlPlaneOutputFormatter.FormatWorkspaceDetail(detailResult.Value));
-        return ControlPlaneExitCodes.Success;
     }
 }

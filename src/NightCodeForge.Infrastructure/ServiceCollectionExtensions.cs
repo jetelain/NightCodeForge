@@ -82,6 +82,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IGlobalOptimizationSettingsService, GlobalOptimizationSettingsService>();
         services.TryAddSingleton<IWebSearchSettingsService, WebSearchSettingsService>();
         services.TryAddSingleton<ISecuritySettingsService, SecuritySettingsService>();
+        services.TryAddSingleton<Configuration.ISecurityOptionsConfigurationWriter, Configuration.SecurityOptionsConfigurationWriter>();
+        services.TryAddScoped<IAgentProfileSettingsService, EfCoreAgentProfileSettingsService>();
         services.TryAddSingleton<IOperationsStateStore, OperationsStateStore>();
         services.TryAddSingleton<IWorkerStateService, Telemetry.TelemetryWorkerStateService>();
         services.BindConfigurationSectionAsDefault<NightCodeForge.Core.Services.OperationsControlOptions>(

@@ -464,3 +464,103 @@ public sealed record OperationsResponseDto(
     [property: JsonPropertyName("message")] string Message);
 
 public sealed record EmptyRequestDto();
+
+// ---- Step 12.68C Workspace Provisioning, Settings & Memory DTOs ----
+
+public sealed record WorkspaceProbeRequestDto(
+    [property: JsonPropertyName("path")] string Path);
+
+public sealed record WorkspaceProbeResponseDto(
+    [property: JsonPropertyName("exists")] bool Exists,
+    [property: JsonPropertyName("isGitRepository")] bool IsGitRepository,
+    [property: JsonPropertyName("canonicalPath")] string? CanonicalPath,
+    [property: JsonPropertyName("suggestedName")] string? SuggestedName,
+    [property: JsonPropertyName("availableBranches")] IReadOnlyList<string> AvailableBranches,
+    [property: JsonPropertyName("detectedBaseBranch")] string DetectedBaseBranch,
+    [property: JsonPropertyName("detectedTechStack")] string DetectedTechStack,
+    [property: JsonPropertyName("remoteUrls")] IReadOnlyList<string> RemoteUrls,
+    [property: JsonPropertyName("hasAgentsMarkdown")] bool HasAgentsMarkdown,
+    [property: JsonPropertyName("hasUnbornHead")] bool HasUnbornHead,
+    [property: JsonPropertyName("warningMessage")] string? WarningMessage,
+    [property: JsonPropertyName("lineEndingRecommendation")] string? LineEndingRecommendation);
+
+public sealed record CreateWorkspaceRequestDto(
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("name")] string? Name = null,
+    [property: JsonPropertyName("defaultBaseBranch")] string? DefaultBaseBranch = null,
+    [property: JsonPropertyName("executionMode")] string? ExecutionMode = null,
+    [property: JsonPropertyName("emoji")] string? Emoji = null,
+    [property: JsonPropertyName("colorCode")] string? ColorCode = null,
+    [property: JsonPropertyName("containerImage")] string? ContainerImage = null,
+    [property: JsonPropertyName("wslDistribution")] string? WslDistribution = null,
+    [property: JsonPropertyName("buildTimeoutSeconds")] int? BuildTimeoutSeconds = null,
+    [property: JsonPropertyName("testTimeoutSeconds")] int? TestTimeoutSeconds = null,
+    [property: JsonPropertyName("initGit")] bool InitGit = false);
+
+public sealed record UpdateWorkspaceRequestDto(
+    [property: JsonPropertyName("name")] string? Name = null,
+    [property: JsonPropertyName("path")] string? Path = null,
+    [property: JsonPropertyName("defaultBaseBranch")] string? DefaultBaseBranch = null,
+    [property: JsonPropertyName("executionMode")] string? ExecutionMode = null,
+    [property: JsonPropertyName("emoji")] string? Emoji = null,
+    [property: JsonPropertyName("colorCode")] string? ColorCode = null,
+    [property: JsonPropertyName("containerImage")] string? ContainerImage = null,
+    [property: JsonPropertyName("wslDistribution")] string? WslDistribution = null,
+    [property: JsonPropertyName("buildTimeoutSeconds")] int? BuildTimeoutSeconds = null,
+    [property: JsonPropertyName("testTimeoutSeconds")] int? TestTimeoutSeconds = null);
+
+public sealed record RemoveWorkspaceResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("removed")] bool Removed,
+    [property: JsonPropertyName("message")] string Message);
+
+public sealed record SettingsResponseDto(
+    [property: JsonPropertyName("section")] string Section,
+    [property: JsonPropertyName("workspaceId")] int? WorkspaceId,
+    [property: JsonPropertyName("settings")] System.Text.Json.JsonElement Settings,
+    [property: JsonPropertyName("restartRequired")] bool? RestartRequired,
+    [property: JsonPropertyName("message")] string? Message);
+
+public sealed record MemoryEntryDto(
+    [property: JsonPropertyName("scope")] string Scope,
+    [property: JsonPropertyName("relativePath")] string RelativePath,
+    [property: JsonPropertyName("sizeBytes")] long SizeBytes,
+    [property: JsonPropertyName("lineCount")] int LineCount,
+    [property: JsonPropertyName("modifiedAtUtc")] DateTime ModifiedAtUtc,
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("isPinned")] bool IsPinned);
+
+public sealed record MemoryBudgetDto(
+    [property: JsonPropertyName("lines")] int Lines,
+    [property: JsonPropertyName("bytes")] int Bytes,
+    [property: JsonPropertyName("maxLines")] int MaxLines,
+    [property: JsonPropertyName("maxBytes")] int MaxBytes,
+    [property: JsonPropertyName("linesPercent")] double LinesPercent,
+    [property: JsonPropertyName("bytesPercent")] double BytesPercent,
+    [property: JsonPropertyName("isNearBudget")] bool IsNearBudget,
+    [property: JsonPropertyName("isOverBudget")] bool IsOverBudget);
+
+public sealed record MemoryListResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("shared")] IReadOnlyList<MemoryEntryDto> Shared,
+    [property: JsonPropertyName("local")] IReadOnlyList<MemoryEntryDto> Local,
+    [property: JsonPropertyName("pinnedBudget")] MemoryBudgetDto? PinnedBudget);
+
+public sealed record MemoryFileResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("entry")] MemoryEntryDto Entry,
+    [property: JsonPropertyName("content")] string Content);
+
+public sealed record SetMemoryRequestDto(
+    [property: JsonPropertyName("content")] string Content);
+
+public sealed record SetMemoryResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("fileName")] string FileName,
+    [property: JsonPropertyName("changeKind")] string ChangeKind,
+    [property: JsonPropertyName("sizeBytes")] long SizeBytes);
+
+public sealed record DeleteMemoryResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("fileName")] string FileName,
+    [property: JsonPropertyName("deleted")] bool Deleted);

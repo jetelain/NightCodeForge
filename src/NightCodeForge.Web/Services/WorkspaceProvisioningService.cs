@@ -3,10 +3,11 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
-using NightCodeForge.Web.Models;
 
 namespace NightCodeForge.Web.Services;
 
@@ -20,6 +21,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
     public const string WarningProgressPrefix = "⚠️ ";
     private const string InitialRepositoryCommitMessage = "chore: initialize Git repository for NightCodeForge";
     private const string GitIndexFileEnvVar = "GIT_INDEX_FILE";
+    private static readonly string[] NoFsMonitorGitArgs = ["-c", "core.fsmonitor=false"];
 
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly IGitMirrorSyncService _gitMirrorSyncService;
@@ -72,7 +74,12 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         }
 
         var trimmedPath = directoryPath.Trim();
-        if (!Directory.Exists(trimmedPath))
+        string canonicalPath;
+        try
+        {
+            canonicalPath = WorkspacePathValidationHelper.CanonicalizeAndValidateHostPath(trimmedPath);
+        }
+        catch (ArgumentException ex)
         {
             return new RepositoryProbeResult(
                 Exists: false,
@@ -82,8 +89,27 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 DetectedBaseBranch: "main",
                 DetectedTechStack: "Unknown",
                 HasAgentsMarkdown: false,
-                WarningMessage: $"Directory '{trimmedPath}' does not exist.");
+                WarningMessage: ex.Message,
+                CanonicalPath: null,
+                RemoteUrls: Array.Empty<string>());
         }
+
+        if (!Directory.Exists(canonicalPath))
+        {
+            return new RepositoryProbeResult(
+                Exists: false,
+                IsGitRepository: false,
+                SuggestedName: null,
+                AvailableBranches: Array.Empty<string>(),
+                DetectedBaseBranch: "main",
+                DetectedTechStack: "Unknown",
+                HasAgentsMarkdown: false,
+                WarningMessage: $"Directory '{canonicalPath}' does not exist.",
+                CanonicalPath: canonicalPath,
+                RemoteUrls: Array.Empty<string>());
+        }
+
+        trimmedPath = canonicalPath;
 
         string suggestedName;
         try
@@ -112,12 +138,15 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 DetectedBaseBranch: "main",
                 DetectedTechStack: techStack,
                 HasAgentsMarkdown: hasGuidelines,
-                WarningMessage: "Directory exists but is not a Git repository. You can initialize one below.");
+                WarningMessage: "Directory exists but is not a Git repository. You can initialize one below.",
+                CanonicalPath: canonicalPath,
+                RemoteUrls: Array.Empty<string>());
         }
 
-        // Git repository detected: probe branches and HEAD commit state
+        // Git repository detected: probe branches, sanitized remote URLs, and HEAD commit state
         var hasUnbornHead = await HasUnbornHeadAsync(trimmedPath, cancellationToken);
         var branches = await ProbeBranchesAsync(trimmedPath, cancellationToken);
+        var remoteUrls = await ProbeSanitizedRemoteUrlsAsync(trimmedPath, cancellationToken);
         var detectedBaseBranch = ResolveDefaultBaseBranch(branches);
         string? probeWarning = hasUnbornHead
             ? "Git repository has no commits yet (unborn HEAD). Create an initial commit (e.g. 'git commit --allow-empty -m \"Initial commit\"') before onboarding into NightCodeForge."
@@ -160,7 +189,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         string? coreAutoCrlf = null;
         try
         {
-            var configResult = await _gitCliRunner.ExecuteAsync(trimmedPath, ["config", "--get", "core.autocrlf"], cancellationToken: cancellationToken);
+            var configResult = await ExecuteGitNoFsMonitorAsync(trimmedPath, ["config", "--get", "core.autocrlf"], cancellationToken: cancellationToken);
             if (configResult.ExitCode == 0)
             {
                 coreAutoCrlf = configResult.StandardOutput.Trim();
@@ -200,14 +229,15 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             HasLfEditorConfig: hasLfEditorConfig,
             CoreAutoCrlf: coreAutoCrlf,
             LineEndingRecommendation: lineEndingRecommendation,
-            HasUnbornHead: hasUnbornHead);
+            HasUnbornHead: hasUnbornHead,
+            CanonicalPath: canonicalPath,
+            RemoteUrls: remoteUrls);
     }
 
     /// <inheritdoc />
     public async Task<bool> InitializeGitRepositoryAsync(string directoryPath, CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(directoryPath);
-        var trimmedPath = directoryPath.Trim();
+        var trimmedPath = WorkspacePathValidationHelper.CanonicalizeAndValidateHostPath(directoryPath);
 
         try
         {
@@ -222,13 +252,13 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 bool initialized;
                 try
                 {
-                    var result = await _gitCliRunner.ExecuteAsync(trimmedPath, ["init", "-b", "main"], cancellationToken: cancellationToken);
+                    var result = await ExecuteGitNoFsMonitorAsync(trimmedPath, ["init", "-b", "main"], cancellationToken: cancellationToken);
                     initialized = result.ExitCode == 0;
                 }
                 catch (GitCommandException ex)
                 {
                     _logger.LogDebug(ex, "'git init -b main' failed in '{DirectoryPath}'; falling back to 'git init'.", trimmedPath);
-                    var fallback = await _gitCliRunner.ExecuteAsync(trimmedPath, ["init"], cancellationToken: cancellationToken);
+                    var fallback = await ExecuteGitNoFsMonitorAsync(trimmedPath, ["init"], cancellationToken: cancellationToken);
                     initialized = fallback.ExitCode == 0;
                 }
 
@@ -244,7 +274,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                     return true;
                 }
 
-                var stagedResult = await _gitCliRunner.ExecuteAsync(
+                var stagedResult = await ExecuteGitNoFsMonitorAsync(
                     trimmedPath,
                     ["diff", "--cached", "--name-only"],
                     cancellationToken: cancellationToken);
@@ -266,7 +296,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 "-m",
                 InitialRepositoryCommitMessage,
                 "--no-verify");
-            var commitResult = await _gitCliRunner.ExecuteAsync(trimmedPath, commitArgs, cancellationToken: cancellationToken);
+            var commitResult = await ExecuteGitNoFsMonitorAsync(trimmedPath, commitArgs, cancellationToken: cancellationToken);
             return commitResult.ExitCode == 0;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -286,7 +316,24 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         ArgumentException.ThrowIfNullOrWhiteSpace(model.Name);
         ArgumentException.ThrowIfNullOrWhiteSpace(model.RepositoryPath);
 
-        var fullRepoPath = Path.GetFullPath(model.RepositoryPath.Trim());
+        var fullRepoPath = WorkspacePathValidationHelper.CanonicalizeAndValidateHostPath(model.RepositoryPath);
+        if (!Directory.Exists(fullRepoPath))
+        {
+            throw new ArgumentException($"Repository directory '{fullRepoPath}' does not exist.", nameof(model));
+        }
+
+        var trimmedName = model.Name.Trim();
+        var existingWorkspaces = await _workspaceRepository.GetAllAsync(cancellationToken);
+        if (existingWorkspaces.Any(w => string.Equals(w.Name.Trim(), trimmedName, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw WorkspaceConflictException.DuplicateName(trimmedName);
+        }
+
+        if (existingWorkspaces.Any(w => WorkspacePathValidationHelper.ArePathsEqual(w.RepositoryPath, fullRepoPath)))
+        {
+            throw WorkspaceConflictException.DuplicateRepositoryPath(fullRepoPath);
+        }
+
         if (await IsGitRepositoryAsync(fullRepoPath, cancellationToken) && await HasUnbornHeadAsync(fullRepoPath, cancellationToken))
         {
             throw new InvalidOperationException(
@@ -522,7 +569,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 
         try
         {
-            var writeTreeResult = await _gitCliRunner.ExecuteAsync(
+            var writeTreeResult = await ExecuteGitNoFsMonitorAsync(
                 repoPath,
                 ["write-tree"],
                 timeoutSeconds: null,
@@ -540,7 +587,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 emptyTreeSha,
                 "-m",
                 InitialRepositoryCommitMessage);
-            var commitTreeResult = await _gitCliRunner.ExecuteAsync(
+            var commitTreeResult = await ExecuteGitNoFsMonitorAsync(
                 repoPath,
                 commitTreeArgs,
                 timeoutSeconds: null,
@@ -552,7 +599,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 return false;
             }
 
-            var updateRefResult = await _gitCliRunner.ExecuteAsync(
+            var updateRefResult = await ExecuteGitNoFsMonitorAsync(
                 repoPath,
                 ["update-ref", "HEAD", commitSha],
                 cancellationToken: cancellationToken);
@@ -588,7 +635,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
 
         try
         {
-            var checkResult = await _gitCliRunner.ExecuteAsync(
+            var checkResult = await ExecuteGitNoFsMonitorAsync(
                 directoryPath,
                 ["rev-parse", "--is-inside-work-tree"],
                 cancellationToken: cancellationToken);
@@ -606,7 +653,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
     {
         try
         {
-            var headResult = await _gitCliRunner.ExecuteAsync(
+            var headResult = await ExecuteGitNoFsMonitorAsync(
                 directoryPath,
                 ["rev-parse", "--verify", "HEAD"],
                 cancellationToken: cancellationToken);
@@ -638,7 +685,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         var branches = new List<string>();
         try
         {
-            var branchResult = await _gitCliRunner.ExecuteAsync(
+            var branchResult = await ExecuteGitNoFsMonitorAsync(
                 directoryPath,
                 ["branch", "--format=%(refname:short)"],
                 cancellationToken: cancellationToken);
@@ -662,6 +709,64 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         }
 
         return branches;
+    }
+
+    private async Task<IReadOnlyList<string>> ProbeSanitizedRemoteUrlsAsync(string directoryPath, CancellationToken cancellationToken)
+    {
+        var urls = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            var remoteResult = await ExecuteGitNoFsMonitorAsync(
+                directoryPath,
+                ["remote", "-v"],
+                cancellationToken: cancellationToken);
+
+            if (remoteResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(remoteResult.StandardOutput))
+            {
+                var lines = remoteResult.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                foreach (var line in lines)
+                {
+                    var parts = line.Split(['\t', ' '], StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 2)
+                    {
+                        continue;
+                    }
+
+                    var redactedUrl = GitCredentialRedactor.Redact(parts[1]);
+                    if (!string.IsNullOrWhiteSpace(redactedUrl) && seen.Add(redactedUrl))
+                    {
+                        urls.Add(redactedUrl);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to probe Git remotes in '{DirectoryPath}'.", directoryPath);
+        }
+
+        return urls;
+    }
+
+    private Task<GitCommandResult> ExecuteGitNoFsMonitorAsync(
+        string workingDirectory,
+        IEnumerable<string> arguments,
+        int? timeoutSeconds = null,
+        IReadOnlyDictionary<string, string>? environmentVariables = null,
+        CancellationToken cancellationToken = default)
+    {
+        var args = arguments is ICollection<string> col
+            ? new List<string>(NoFsMonitorGitArgs.Length + col.Count)
+            : new List<string>();
+        args.AddRange(NoFsMonitorGitArgs);
+        args.AddRange(arguments);
+        return _gitCliRunner.ExecuteAsync(
+            workingDirectory,
+            args,
+            timeoutSeconds: timeoutSeconds,
+            environmentVariables: environmentVariables,
+            cancellationToken: cancellationToken);
     }
 
     private static readonly string[] PreferredDefaultBranches = ["main", "master", "develop"];

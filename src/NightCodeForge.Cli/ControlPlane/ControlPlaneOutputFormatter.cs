@@ -36,6 +36,27 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(DoctorResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DoctorResponseDto);
 
+    public static string FormatJson(WorkspaceProbeResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.WorkspaceProbeResponseDto);
+
+    public static string FormatJson(RemoveWorkspaceResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.RemoveWorkspaceResponseDto);
+
+    public static string FormatJson(SettingsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SettingsResponseDto);
+
+    public static string FormatJson(MemoryListResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.MemoryListResponseDto);
+
+    public static string FormatJson(MemoryFileResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.MemoryFileResponseDto);
+
+    public static string FormatJson(SetMemoryResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SetMemoryResponseDto);
+
+    public static string FormatJson(DeleteMemoryResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DeleteMemoryResponseDto);
+
     public static string FormatJson(SyncTasksResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SyncTasksResponseDto);
 
@@ -371,6 +392,81 @@ public static class ControlPlaneOutputFormatter
             }
         }
         return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatWorkspaceProbe(WorkspaceProbeResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Probe: {dto.CanonicalPath ?? "(invalid)"}");
+        sb.AppendLine($"  Exists: {dto.Exists} | Git Repo: {dto.IsGitRepository} | Unborn HEAD: {dto.HasUnbornHead}");
+        sb.AppendLine($"  Suggested Name: {dto.SuggestedName ?? "-"} | Tech Stack: {dto.DetectedTechStack}");
+        sb.AppendLine($"  Base Branch: {dto.DetectedBaseBranch} | Branches: {(dto.AvailableBranches.Count > 0 ? string.Join(", ", dto.AvailableBranches) : "-")}");
+        sb.AppendLine($"  AGENTS.md: {dto.HasAgentsMarkdown}");
+        if (dto.RemoteUrls.Count > 0)
+        {
+            sb.AppendLine($"  Remotes: {string.Join(", ", dto.RemoteUrls)}");
+        }
+        if (!string.IsNullOrWhiteSpace(dto.WarningMessage))
+        {
+            sb.AppendLine($"  Warning: {dto.WarningMessage}");
+        }
+        if (!string.IsNullOrWhiteSpace(dto.LineEndingRecommendation))
+        {
+            sb.AppendLine($"  Line Endings: {dto.LineEndingRecommendation}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatSettingsResponse(SettingsResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        var scopeLabel = dto.WorkspaceId.HasValue ? $"workspace #{dto.WorkspaceId.Value}" : "global";
+        sb.AppendLine($"Settings [{dto.Section}] ({scopeLabel}):");
+        sb.AppendLine(dto.Settings.ToString());
+        if (dto.RestartRequired == true)
+        {
+            sb.AppendLine("NOTE: restartRequired=true — restart the NightCodeForge host to apply these changes.");
+        }
+        if (!string.IsNullOrWhiteSpace(dto.Message))
+        {
+            sb.AppendLine(dto.Message);
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatMemoryList(MemoryListResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Workspace #{dto.WorkspaceId} Agent Memory:");
+        if (dto.PinnedBudget is not null)
+        {
+            var health = dto.PinnedBudget.IsOverBudget
+                ? "OVER BUDGET"
+                : dto.PinnedBudget.IsNearBudget ? "NEAR BUDGET" : "OK";
+            sb.AppendLine($"  MEMORY.md Budget: {dto.PinnedBudget.Lines}/{dto.PinnedBudget.MaxLines} lines ({dto.PinnedBudget.LinesPercent:0.0}%), {dto.PinnedBudget.Bytes}/{dto.PinnedBudget.MaxBytes} bytes ({dto.PinnedBudget.BytesPercent:0.0}%) [{health}]");
+        }
+
+        sb.AppendLine($"  Shared (Tier 1, read-only) [{dto.Shared.Count}]:");
+        foreach (var entry in dto.Shared)
+        {
+            sb.AppendLine($"    - {entry.RelativePath} ({entry.LineCount} lines, {entry.SizeBytes} B) {Truncate(entry.Summary, 60)}");
+        }
+
+        sb.AppendLine($"  Local (Tier 2, read-write) [{dto.Local.Count}]:");
+        foreach (var entry in dto.Local)
+        {
+            var pin = entry.IsPinned ? " [pinned]" : string.Empty;
+            sb.AppendLine($"    - {entry.RelativePath}{pin} ({entry.LineCount} lines, {entry.SizeBytes} B) {Truncate(entry.Summary, 60)}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatMemoryFile(MemoryFileResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"# [{dto.Entry.Scope}] {dto.Entry.RelativePath} (workspace #{dto.WorkspaceId}, {dto.Entry.LineCount} lines, {dto.Entry.SizeBytes} B)");
+        sb.Append(dto.Content);
+        return sb.ToString();
     }
 
     private static string FormatCounts(IReadOnlyDictionary<string, int> counts) =>

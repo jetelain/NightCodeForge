@@ -169,9 +169,9 @@ public static class TestServices
         services.TryAddSingleton<WorkspaceStateService>();
         services.TryAddSingleton(TestHubConnectionHelper.Create());
         services.TryAddSingleton<MemoryUpdateTracker>();
-        services.TryAddSingleton<IWorkspaceMemoryUiService>(_ =>
+        services.TryAddSingleton<NightCodeForge.Core.Memory.IWorkspaceMemoryService>(_ =>
         {
-            var memoryService = new Mock<IWorkspaceMemoryUiService>();
+            var memoryService = new Mock<NightCodeForge.Core.Memory.IWorkspaceMemoryService>();
             memoryService.Setup(m => m.ListAsync(It.IsAny<int>(), It.IsAny<NightCodeForge.Core.Memory.AgentMemoryScope>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync([]);
             return memoryService.Object;

@@ -1,13 +1,18 @@
 using System.ComponentModel.DataAnnotations;
-using System.Runtime.InteropServices;
 using NightCodeForge.Core.Domain;
 
-namespace NightCodeForge.Web.Models;
+namespace NightCodeForge.Core.Services;
 
 public class WorkspaceCreationModel
 {
+    public const int MinNameLength = 2;
+    public const int MaxNameLength = 100;
+    public const int MinTimeoutSeconds = 30;
+    public const int MaxTimeoutSeconds = 1800;
+    public const int DefaultTimeoutSeconds = 180;
+
     [Required(ErrorMessage = "Workspace name is required")]
-    [StringLength(100, MinimumLength = 2, ErrorMessage = "Name must be between 2 and 100 characters")]
+    [StringLength(MaxNameLength, MinimumLength = MinNameLength, ErrorMessage = "Name must be between 2 and 100 characters")]
     public string Name { get; set; } = string.Empty;
 
     /// <summary>
@@ -44,11 +49,11 @@ public class WorkspaceCreationModel
 
     public string? WslDistribution { get; set; }
 
-    [Range(30, 1800, ErrorMessage = "Build timeout must be between 30 and 1800 seconds")]
-    public int BuildTimeoutSeconds { get; set; } = 180;
+    [Range(MinTimeoutSeconds, MaxTimeoutSeconds, ErrorMessage = "Build timeout must be between 30 and 1800 seconds")]
+    public int BuildTimeoutSeconds { get; set; } = DefaultTimeoutSeconds;
 
-    [Range(30, 1800, ErrorMessage = "Test timeout must be between 30 and 1800 seconds")]
-    public int TestTimeoutSeconds { get; set; } = 180;
+    [Range(MinTimeoutSeconds, MaxTimeoutSeconds, ErrorMessage = "Test timeout must be between 30 and 1800 seconds")]
+    public int TestTimeoutSeconds { get; set; } = DefaultTimeoutSeconds;
 
     /// <summary>
     /// If false (default), the workspace inherits global system agent profiles (WorkspaceId == null).

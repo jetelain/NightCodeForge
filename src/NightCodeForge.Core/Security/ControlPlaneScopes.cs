@@ -126,4 +126,10 @@ public static class ControlPlaneErrorCodes
     public const string SyncValidationFailed = "SYNC_VALIDATION_FAILED";
     public const string MergeConflict = "MERGE_CONFLICT";
     public const string OperationFailed = "OPERATION_FAILED";
+    public const string WorkspaceConflict = "WORKSPACE_CONFLICT";
+    public const string WorkspaceInUse = "WORKSPACE_IN_USE";
+    public const string UnknownSettingsSection = "UNKNOWN_SETTINGS_SECTION";
+    public const string MemoryNotFound = "MEMORY_NOT_FOUND";
+    public const string MemoryValidationError = "MEMORY_VALIDATION_ERROR";
+    public const string KeyringUnavailable = "KEYRING_UNAVAILABLE";
 }
