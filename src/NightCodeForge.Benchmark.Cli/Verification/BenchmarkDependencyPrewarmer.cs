@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -21,7 +22,12 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
 {
     private const string DefaultSetuptoolsScmPretendVersion = "9.9.9";
     private const string CargoPackageCacheSentinelFile = "/cache/cargo/.package-cache";
+    private const string DotNetStackLabel = ".NET";
+    private const string DefaultNuGetCacheLockKey = "__default_nuget_cache__";
     private const int MaxDiagnosticOutputChars = 4_000;
+
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> DotNetCacheLocks =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     private static readonly HashSet<string> SkippedManifestScanDirs = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -143,12 +149,31 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
                     CommandResult result;
                     try
                     {
-                        result = await env.ExecuteAsync(
-                            step.Command,
-                            workingDirectory: normalizedVirtualRoot,
-                            timeoutSeconds: BenchmarkDefaults.DefaultPrewarmTimeoutSeconds,
-                            environmentVariables: step.EnvironmentVariables,
-                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                        // NuGet coordinates package extraction locks under per-container /tmp rather than
+                        // inside the shared /cache/nuget volume, so concurrent containers restoring the same
+                        // package version can delete each other's temp files.
+                        var nugetCacheLock = string.Equals(step.StackLabel, DotNetStackLabel, StringComparison.Ordinal)
+                            ? GetDotNetCacheLock(isolatedCaches.NugetPackageCachePath)
+                            : null;
+
+                        if (nugetCacheLock is not null)
+                        {
+                            await nugetCacheLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        }
+
+                        try
+                        {
+                            result = await env.ExecuteAsync(
+                                step.Command,
+                                workingDirectory: normalizedVirtualRoot,
+                                timeoutSeconds: BenchmarkDefaults.DefaultPrewarmTimeoutSeconds,
+                                environmentVariables: step.EnvironmentVariables,
+                                cancellationToken: cancellationToken).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            nugetCacheLock?.Release();
+                        }
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                     {
@@ -395,7 +420,7 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
             var targets = BenchmarkTestCommandResolver.DiscoverDotNetRestoreTargets(workspacePath, instance.CustomTestCommand);
             var restoreCmd = BuildDotNetPrewarmCommand(targets);
             steps.Add(new PrewarmCommandStep(
-                ".NET",
+                DotNetStackLabel,
                 restoreCmd,
                 new Dictionary<string, string>(StringComparer.Ordinal)
                 {
@@ -565,6 +590,43 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
         sb.AppendLine($"[PREWARM {stackLabel} EXCEPTION]");
         sb.AppendLine(message);
     }
+
+    internal static string NormalizeNuGetCacheLockKey(string? nugetPackageCachePath)
+    {
+        var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string raw;
+        if (string.IsNullOrWhiteSpace(nugetPackageCachePath))
+        {
+            raw = string.IsNullOrWhiteSpace(userProfile)
+                ? DefaultNuGetCacheLockKey
+                : Path.Combine(userProfile, ".nuget", "packages");
+        }
+        else
+        {
+            var trimmed = nugetPackageCachePath.Trim();
+            if ((trimmed.StartsWith("~/", StringComparison.Ordinal) ||
+                 trimmed.StartsWith("~\\", StringComparison.Ordinal)) &&
+                !string.IsNullOrWhiteSpace(userProfile))
+            {
+                raw = Path.Combine(userProfile, trimmed[2..].TrimStart('/', '\\'));
+            }
+            else if (string.Equals(trimmed, "~", StringComparison.Ordinal) &&
+                     !string.IsNullOrWhiteSpace(userProfile))
+            {
+                raw = userProfile;
+            }
+            else
+            {
+                raw = trimmed;
+            }
+        }
+
+        var normalized = raw.Replace('\\', '/').TrimEnd('/');
+        return normalized.Length == 0 ? "/" : normalized;
+    }
+
+    private static SemaphoreSlim GetDotNetCacheLock(string? nugetPackageCachePath) =>
+        DotNetCacheLocks.GetOrAdd(NormalizeNuGetCacheLockKey(nugetPackageCachePath), static _ => new SemaphoreSlim(1, 1));
 
     internal static string BoundDiagnosticOutput(string? output)
     {

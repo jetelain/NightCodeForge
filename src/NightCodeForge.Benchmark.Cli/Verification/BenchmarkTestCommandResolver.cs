@@ -1101,7 +1101,9 @@ internal static partial class BenchmarkTestCommandResolver
         installStep = AppendIsolatedNodeReporterSetup(installStep, testCommand, "jest-junit", JestJUnitPrefix, "jest");
         installStep = AppendIsolatedNodeReporterSetup(installStep, testCommand, "mocha-junit-reporter", MochaJUnitPrefix, "mocha");
 
-        return $"{pathGuard} && {installStep} && {WrapPosixCompoundBody(testCommand)}";
+        var localBinPathGuard = "if [ -d \"$PWD/node_modules/.bin\" ]; then export PATH=\"$PWD/node_modules/.bin:$PATH\"; fi";
+
+        return $"{pathGuard} && {installStep} && {localBinPathGuard} && {WrapPosixCompoundBody(testCommand)}";
     }
 
     private static string AppendIsolatedNodeReporterSetup(

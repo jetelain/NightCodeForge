@@ -2528,6 +2528,21 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
     }
 
     [Fact]
+    public void WrapWithContainerDependencySetup_Node_PrependsWorkspaceNodeModulesBinToPath()
+    {
+        var wrapped = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
+            "node bin/ssl_hotfix.js mocha test/unit/core/AxiosHeaders.js",
+            BenchmarkLanguages.JavaScript,
+            ExecutionMode.ContainerSandbox);
+
+        const string expectedGuard = "if [ -d \"$PWD/node_modules/.bin\" ]; then export PATH=\"$PWD/node_modules/.bin:$PATH\"; fi";
+        var guardIndex = wrapped.IndexOf(expectedGuard, StringComparison.Ordinal);
+        var cmdIndex = wrapped.IndexOf("{ node bin/ssl_hotfix.js mocha test/unit/core/AxiosHeaders.js; }", StringComparison.Ordinal);
+        Assert.True(guardIndex >= 0, $"Expected local node_modules/.bin PATH guard in: {wrapped}");
+        Assert.True(cmdIndex > guardIndex, $"Expected local node_modules/.bin PATH guard before command body in: {wrapped}");
+    }
+
+    [Fact]
     public void Step1163_WrapWithContainerDependencySetup_Python_ExportsCaBundleAndAppliesPipConstraints()
     {
         var wrappedDefault = BenchmarkTestCommandResolver.WrapWithContainerDependencySetup(
@@ -3748,6 +3763,18 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
         Assert.NotNull(result.ErrorMessage);
         Assert.Contains("Fatal Python error: Segmentation fault", result.ErrorMessage);
         Assert.Contains("[Attempt 1 - Native signal crash (SIGSEGV, exit code 139) detected, retrying once]", result.VerificationLog);
+    }
+
+    [Theory]
+    [InlineData(133, "SIGTRAP")]
+    [InlineData(134, "SIGABRT")]
+    [InlineData(135, "SIGBUS")]
+    [InlineData(137, "SIGKILL")]
+    [InlineData(139, "SIGSEGV")]
+    public void TryGetFatalPosixSignalName_RecognizesFatalSignals(int exitCode, string expectedSignal)
+    {
+        Assert.True(BenchmarkVerifier.TryGetFatalPosixSignalName(exitCode, out var signalName));
+        Assert.Equal(expectedSignal, signalName);
     }
 
     [Fact]

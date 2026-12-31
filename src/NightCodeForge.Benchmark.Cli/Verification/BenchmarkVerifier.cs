@@ -34,6 +34,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     private const int MaxAppendedJUnitFailureDetails = 20;
     private const int MinJUnitDuplicateLineMatchChars = 12;
     private const char Utf8BomChar = '\uFEFF';
+    private const int PosixSignalExitCodeSigTrap = 133;
     private const int PosixSignalExitCodeSigAbrt = 134;
     private const int PosixSignalExitCodeSigBus = 135;
     private const int PosixSignalExitCodeSigKill = 137;
@@ -42,6 +43,7 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
     private static readonly IReadOnlyDictionary<int, string> FatalPosixSignalNames =
         new Dictionary<int, string>
         {
+            [PosixSignalExitCodeSigTrap] = "SIGTRAP",
             [PosixSignalExitCodeSigAbrt] = "SIGABRT",
             [PosixSignalExitCodeSigBus] = "SIGBUS",
             [PosixSignalExitCodeSigKill] = "SIGKILL",
