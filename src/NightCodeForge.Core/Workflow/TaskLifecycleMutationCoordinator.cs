@@ -280,7 +280,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             var lastCheckpoint = task.Checkpoints.OrderByDescending(c => c.CreatedAt).FirstOrDefault();
             var targetStageId = batchQuestions.FirstOrDefault()?.StageId ?? task.CurrentStageId;
             IEnumerable<Conversation>? latestConvs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
-            latestConvs ??= task.Conversations;
+            latestConvs ??= task.Conversations?.Where(c => c.ConversationType == ConversationType.StageRun);
             if (CanRestoreCheckpointMemoryInternal(latestConvs, lastCheckpoint, targetStageId))
             {
                 currentMemory = lastCheckpoint!.SerializedMemory;

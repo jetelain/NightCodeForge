@@ -89,6 +89,14 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
             profile = workspace.AgentProfiles?.FirstOrDefault(p => p.MatchesStage(stageId, workspace.Id));
         }
 
+        // Reuse the existing code-review-fix profile for epic-goal-audit when no dedicated profile is configured,
+        // avoiding an extra seeded global profile while honoring explicit stage.AgentProfileId assignments.
+        if (profile == null && string.Equals(stageId, StandardStageIds.EpicGoalAudit, StringComparison.OrdinalIgnoreCase))
+        {
+            profile = await _workspaceRepository.GetEffectiveAgentProfileAsync(workspace.Id, StandardStageIds.CodeReviewAndFix, cancellationToken)
+                ?? workspace.AgentProfiles?.FirstOrDefault(p => p.MatchesStage(StandardStageIds.CodeReviewAndFix, workspace.Id));
+        }
+
         if (profile != null && task.Difficulty != TaskDifficulty.Standard)
         {
             profile = profile.ResolveForDifficulty(task.Difficulty);
@@ -114,83 +122,109 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
 
         using (await _workspaceLockProvider.AcquireLockAsync(workspace.Id, cancellationToken))
         {
-            var baseBranchResolved = false;
+            await SyncMirrorAndResolveBaseBranchAsync(workspace, task, onBaseBranchResolved, cancellationToken);
+            await _gitWorkspaceManager.CheckoutTaskBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
+        }
+    }
 
-            if (workspace.ExecutionMode != ExecutionMode.BareHost)
-            {
-                if (string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
-                {
-                    try
-                    {
-                        var defaultMirrorDir = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
-                            ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
-                            : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
-                        var initializedPath = await _gitMirrorSyncService.InitializeMirrorAsync(workspace, defaultMirrorDir, cancellationToken);
-                        if (!string.IsNullOrWhiteSpace(initializedPath))
-                        {
-                            workspace.Ext4MirrorPath = initializedPath;
-                            await _workspaceRepository.UpdateAsync(workspace, cancellationToken);
-                        }
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        _logger.LogWarning(ex, "Automatic ext4 mirror initialization failed for workspace #{WorkspaceId}", workspace.Id);
-                    }
-                }
+    public async Task PrepareVerificationCheckoutAsync(
+        Workspace workspace,
+        ForgeTask task,
+        Func<string, string, CancellationToken, Task> onBaseBranchResolved,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        ArgumentNullException.ThrowIfNull(task);
+        ArgumentNullException.ThrowIfNull(onBaseBranchResolved);
 
-                if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
-                {
-                    try
-                    {
-                        await _gitMirrorSyncService.ConfigureHostRepositoryAsync(workspace.RepositoryPath, cancellationToken);
-                        var resolvedForMirror = await _gitWorkspaceManager.ResolveEffectiveBaseBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
-                        if (!string.IsNullOrWhiteSpace(resolvedForMirror) &&
-                            !string.Equals(task.BaseBranch, resolvedForMirror, StringComparison.Ordinal))
-                        {
-                            var previousBaseBranch = task.BaseBranch;
-                            task.BaseBranch = resolvedForMirror;
-                            task.UpdatedAt = DateTime.UtcNow;
-                            await onBaseBranchResolved(previousBaseBranch, resolvedForMirror, cancellationToken);
-                        }
-                        baseBranchResolved = true;
+        // Verification runs never allocate a feature branch or push commits.
+        using (await _workspaceLockProvider.AcquireLockAsync(workspace.Id, cancellationToken))
+        {
+            await SyncMirrorAndResolveBaseBranchAsync(workspace, task, onBaseBranchResolved, cancellationToken);
+            await _gitWorkspaceManager.CheckoutVerificationWorktreeAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
+        }
+    }
 
-                        await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
-                            ? _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, workspace.WslDistribution, cancellationToken)
-                            : _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, cancellationToken));
-                    }
-                    catch (Exception mex) when (mex is not OperationCanceledException)
-                    {
-                        _logger.LogWarning(mex, "Ext4 mirror fetch synchronization failed for task #{TaskId}", task.Id);
-                    }
-                }
-            }
+    private async Task SyncMirrorAndResolveBaseBranchAsync(
+        Workspace workspace,
+        ForgeTask task,
+        Func<string, string, CancellationToken, Task> onBaseBranchResolved,
+        CancellationToken cancellationToken)
+    {
+        var baseBranchResolved = false;
 
-            if (!baseBranchResolved)
-            {
-                var resolvedBaseBranch = await _gitWorkspaceManager.ResolveEffectiveBaseBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
-                if (!string.IsNullOrWhiteSpace(resolvedBaseBranch) &&
-                    !string.Equals(task.BaseBranch, resolvedBaseBranch, StringComparison.Ordinal))
-                {
-                    var previousBaseBranch = task.BaseBranch;
-                    task.BaseBranch = resolvedBaseBranch;
-                    task.UpdatedAt = DateTime.UtcNow;
-                    await onBaseBranchResolved(previousBaseBranch, resolvedBaseBranch, cancellationToken);
-                }
-            }
-
-            if (workspace.GitHubSettings is { Enabled: true, PullRequestDeliveryEnabled: true })
+        if (workspace.ExecutionMode != ExecutionMode.BareHost)
+        {
+            if (string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
             {
                 try
                 {
-                    await _gitHubPrDeliveryService.FetchAndFastForwardBaseBranchFromRemoteAsync(workspace, task.BaseBranch, cancellationToken);
+                    var defaultMirrorDir = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                        ? _pathResolver.GetAgentWorkingClonePath(workspace.Id, workspace.WslDistribution)
+                        : _pathResolver.GetAgentWorkingClonePath(workspace.Id);
+                    var initializedPath = await _gitMirrorSyncService.InitializeMirrorAsync(workspace, defaultMirrorDir, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(initializedPath))
+                    {
+                        workspace.Ext4MirrorPath = initializedPath;
+                        await _workspaceRepository.UpdateAsync(workspace, cancellationToken);
+                    }
                 }
-                catch (Exception ghex) when (ghex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.LogWarning(ghex, "Remote GitHub base branch fetch/fast-forward failed for task #{TaskId}; proceeding with local base branch '{BaseBranch}'", task.Id, task.BaseBranch);
+                    _logger.LogWarning(ex, "Automatic ext4 mirror initialization failed for workspace #{WorkspaceId}", workspace.Id);
                 }
             }
 
-            await _gitWorkspaceManager.CheckoutTaskBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
+            {
+                try
+                {
+                    await _gitMirrorSyncService.ConfigureHostRepositoryAsync(workspace.RepositoryPath, cancellationToken);
+                    var resolvedForMirror = await _gitWorkspaceManager.ResolveEffectiveBaseBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(resolvedForMirror) &&
+                        !string.Equals(task.BaseBranch, resolvedForMirror, StringComparison.Ordinal))
+                    {
+                        var previousBaseBranch = task.BaseBranch;
+                        task.BaseBranch = resolvedForMirror;
+                        task.UpdatedAt = DateTime.UtcNow;
+                        await onBaseBranchResolved(previousBaseBranch, resolvedForMirror, cancellationToken);
+                    }
+                    baseBranchResolved = true;
+
+                    await (!string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                        ? _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, workspace.WslDistribution, cancellationToken)
+                        : _gitMirrorSyncService.PullFromHostAsync(workspace.Ext4MirrorPath, task.BaseBranch, cancellationToken));
+                }
+                catch (Exception mex) when (mex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(mex, "Ext4 mirror fetch synchronization failed for task #{TaskId}", task.Id);
+                }
+            }
+        }
+
+        if (!baseBranchResolved)
+        {
+            var resolvedBaseBranch = await _gitWorkspaceManager.ResolveEffectiveBaseBranchAsync(workspace, task.Id, task.BaseBranch, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(resolvedBaseBranch) &&
+                !string.Equals(task.BaseBranch, resolvedBaseBranch, StringComparison.Ordinal))
+            {
+                var previousBaseBranch = task.BaseBranch;
+                task.BaseBranch = resolvedBaseBranch;
+                task.UpdatedAt = DateTime.UtcNow;
+                await onBaseBranchResolved(previousBaseBranch, resolvedBaseBranch, cancellationToken);
+            }
+        }
+
+        if (workspace.GitHubSettings is { Enabled: true, PullRequestDeliveryEnabled: true })
+        {
+            try
+            {
+                await _gitHubPrDeliveryService.FetchAndFastForwardBaseBranchFromRemoteAsync(workspace, task.BaseBranch, cancellationToken);
+            }
+            catch (Exception ghex) when (ghex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ghex, "Remote GitHub base branch fetch/fast-forward failed for task #{TaskId}; proceeding with local base branch '{BaseBranch}'", task.Id, task.BaseBranch);
+            }
         }
     }
 
@@ -630,6 +664,24 @@ public class TaskWorkspacePreparer : ITaskWorkspacePreparer
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "Failed generating review diff stat for task #{TaskId}", taskId);
+            return string.Empty;
+        }
+    }
+
+    public async Task<string> GetCommitDiffSafeAsync(Workspace workspace, string commitSha, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(commitSha))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return await _gitWorkspaceManager.GetCommitDiffAsync(workspace, commitSha, cancellationToken) ?? string.Empty;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Failed retrieving commit diff for SHA '{CommitSha}'", commitSha);
             return string.Empty;
         }
     }

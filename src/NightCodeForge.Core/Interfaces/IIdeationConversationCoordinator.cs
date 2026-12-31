@@ -201,11 +201,13 @@ public interface IIdeationConversationCoordinator : IAsyncDisposable
 
     Task<IReadOnlyList<Conversation>> GetWorkspaceConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<Conversation> RenameConversationAsync(
         int workspaceId,
@@ -221,7 +223,8 @@ public interface IIdeationConversationCoordinator : IAsyncDisposable
     Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<IdeationSessionHandle?> LoadConversationAsync(
         int workspaceId,
@@ -235,7 +238,8 @@ public interface IIdeationConversationCoordinator : IAsyncDisposable
         int? archivePreviousConversationId = null,
         string? archiveSummary = null,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task WarmupSessionAsync(
         int workspaceId,

@@ -38,6 +38,13 @@ public sealed record CanonicalToolScope(
     /// </summary>
     public bool AllowLocalMemoryWriteInReadOnlyScope { get; init; }
 
+    /// <summary>
+    /// Explicit opt-in (<c>VerifyOnBaseBranch</c> <c>epic-goal-audit</c>) allowing targeted build/test verification
+    /// commands via <c>bash</c> while keeping file edits/writes, git mutations, and destructive commands blocked.
+    /// Never granted to Stage 0 Triage or Ideation.
+    /// </summary>
+    public bool AllowVerificationCommandsInReadOnlyScope { get; init; }
+
     internal string ResolveNormalizedWorkspaceRoot()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(WorkspaceRoot);

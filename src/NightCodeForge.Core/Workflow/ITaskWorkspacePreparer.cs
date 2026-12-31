@@ -37,6 +37,12 @@ public interface ITaskWorkspacePreparer
         Func<string, string, CancellationToken, Task> onBaseBranchResolved,
         CancellationToken cancellationToken = default);
 
+    Task PrepareVerificationCheckoutAsync(
+        Workspace workspace,
+        ForgeTask task,
+        Func<string, string, CancellationToken, Task> onBaseBranchResolved,
+        CancellationToken cancellationToken = default);
+
     ResolvedTaskWorkspacePaths ResolveWorkspacePaths(Workspace workspace, int taskId);
 
     Task<PreStageMarkdownSyncOutcome> SyncPreStageMarkdownAsync(
@@ -98,6 +104,7 @@ public interface ITaskWorkspacePreparer
     Task MaterializeConflictMarkersForImplementationAsync(Workspace workspace, ForgeTask task, PipelineContext pipelineContext, CancellationToken cancellationToken = default);
     Task PopulateReviewDiffsAsync(Workspace workspace, ForgeTask task, PipelineContext pipelineContext, CancellationToken cancellationToken = default);
     Task<string> GenerateDiffStatSafeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default);
+    Task<string> GetCommitDiffSafeAsync(Workspace workspace, string commitSha, CancellationToken cancellationToken = default);
     Task<bool> HasImplementationChangesAsync(Workspace workspace, ForgeTask task, CancellationToken cancellationToken = default);
 }
 

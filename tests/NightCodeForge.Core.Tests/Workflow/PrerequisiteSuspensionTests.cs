@@ -114,6 +114,8 @@ public class PrerequisiteSuspensionTests : IDisposable
             _inner.CheckedOutBranches.Add((taskId, baseBranch));
             return Task.FromResult(_worktreePath);
         }
+        public Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
+            _inner.CheckoutVerificationWorktreeAsync(workspace, taskId, baseBranch, cancellationToken);
         public Task<string> ResolveEffectiveBaseBranchAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
             _inner.ResolveEffectiveBaseBranchAsync(workspace, taskId, baseBranch, cancellationToken);
         public Task EnsureWorktreeRelativePathsAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default) =>

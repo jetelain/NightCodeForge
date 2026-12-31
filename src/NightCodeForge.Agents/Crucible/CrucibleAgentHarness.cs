@@ -226,7 +226,15 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     sessionTaskId: persistedTaskId)
                 : null);
 
-        var canonicalScopeIsReadOnly = isTriageSession || context.Profile.Mode == AgentMode.ReadOnly || context.Profile.SecurityTier == SandboxSecurityTier.RestrictedReadOnly || context.SandboxScope?.IsReadOnly == true;
+        var allowVerificationCommands = !isTriageSession
+            && context.PipelineContext?.Pipeline?.ExecutionMode == WorkflowExecutionMode.VerifyOnBaseBranch
+            && string.Equals(context.StageId, StandardStageIds.EpicGoalAudit, StringComparison.OrdinalIgnoreCase);
+
+        var canonicalScopeIsReadOnly = isTriageSession
+            || context.RequiredMode == AgentMode.ReadOnly
+            || context.Profile.Mode == AgentMode.ReadOnly
+            || context.Profile.SecurityTier == SandboxSecurityTier.RestrictedReadOnly
+            || context.SandboxScope?.IsReadOnly == true;
         var toolset = await _toolsetFactory.CreateAsync(
             new CanonicalToolsetRequest(
                 workspace,
@@ -243,7 +251,10 @@ public partial class CrucibleAgentHarness : IAgentHarness
                     BacklogMutationPolicy: effectiveBacklogPolicy,
                     SupportsVision: supportsVision,
                     ActiveModelId: effectiveProfileModel,
-                    MultimodalAttachmentQueue: multimodalQueue),
+                    MultimodalAttachmentQueue: multimodalQueue)
+                {
+                    AllowVerificationCommandsInReadOnlyScope = allowVerificationCommands
+                },
                 permittedTools,
                 harnessConfig.CustomTools,
                 harnessConfig.ToolDirectives,

@@ -86,8 +86,8 @@ public class DatabaseSeedingTests : IDisposable
         var totalWorkflows = await context.WorkflowDefinitions.CountAsync();
         var totalStages = await context.StageDefinitions.CountAsync();
 
-        Assert.Equal(2, totalWorkflows);
-        Assert.Equal(10, totalStages);
+        Assert.Equal(3, totalWorkflows);
+        Assert.Equal(12, totalStages);
     }
 
     [Fact]

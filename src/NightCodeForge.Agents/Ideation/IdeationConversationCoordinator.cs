@@ -135,22 +135,24 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
 
     public async Task<IReadOnlyList<Conversation>> GetWorkspaceConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         ThrowIfDisposed();
         await using var scope = _scopeFactory.CreateAsyncScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        return await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+        return await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         ThrowIfDisposed();
         await using var scope = _scopeFactory.CreateAsyncScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        return await taskRepo.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+        return await taskRepo.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
     }
 
     public async Task<Conversation> RenameConversationAsync(
@@ -241,7 +243,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
     public async Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         ThrowIfDisposed();
 
@@ -249,13 +252,16 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         await using (var scope = _scopeFactory.CreateAsyncScope())
         {
             var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-            activeConv = await taskRepo.GetActiveIdeationConversationAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+            activeConv = await taskRepo.GetActiveIdeationConversationAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
             if (activeConv == null)
             {
                 activeConv = await taskRepo.StartIdeationConversationAsync(
                     workspaceId,
-                    title: $"Discovery Chat #{_timeProvider.GetUtcNow():MMdd-HHmm}",
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                    title: taskId.HasValue
+                        ? $"Epic #{taskId.Value} Maturation #{_timeProvider.GetUtcNow():MMdd-HHmm}"
+                        : $"Discovery Chat #{_timeProvider.GetUtcNow():MMdd-HHmm}",
+                    cancellationToken: cancellationToken,
+                    taskId: taskId).ConfigureAwait(false);
             }
         }
 
@@ -265,6 +271,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             options,
             reserveTurnSlot: false,
             applyOptionsToExisting: options != null);
+        SetSessionTaskId(session, activeConv.TaskId);
         TriggerBackgroundWarmup(session, options);
         return CaptureSessionHandle(session, activeConv);
     }
@@ -295,6 +302,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             options,
             reserveTurnSlot: false,
             applyOptionsToExisting: options != null);
+        SetSessionTaskId(session, conversation.TaskId);
         if (conversation.Status == StageExecutionStatus.Running)
         {
             TriggerBackgroundWarmup(session, options);
@@ -309,7 +317,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         int? archivePreviousConversationId = null,
         string? archiveSummary = null,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         ThrowIfDisposed();
 
@@ -336,11 +345,17 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             var taskRepo = createScope.ServiceProvider.GetRequiredService<ITaskRepository>();
             created = await taskRepo.StartIdeationConversationAsync(
                 workspaceId,
-                title: string.IsNullOrWhiteSpace(title) ? $"Discovery Chat #{_timeProvider.GetUtcNow():MMdd-HHmm}" : title,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                title: string.IsNullOrWhiteSpace(title)
+                    ? (taskId.HasValue
+                        ? $"Epic #{taskId.Value} Maturation #{_timeProvider.GetUtcNow():MMdd-HHmm}"
+                        : $"Discovery Chat #{_timeProvider.GetUtcNow():MMdd-HHmm}")
+                    : title,
+                cancellationToken: cancellationToken,
+                taskId: taskId).ConfigureAwait(false);
         }
 
         var session = GetOrCreateSession(workspaceId, created.Id, options);
+        SetSessionTaskId(session, created.TaskId);
         TriggerBackgroundWarmup(session, options);
         return CaptureSessionHandle(session, created);
     }
@@ -1148,6 +1163,24 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 && ReferenceEquals(session.ToolsetSession.MultimodalAttachmentQueue, multimodalQueue)
                 && session.PermittedTools.SequenceEqual(permittedTools, StringComparer.OrdinalIgnoreCase);
 
+            var taskRepoForWarmup = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+            if (!session.TaskIdHydrated)
+            {
+                var convRecord = await taskRepoForWarmup.GetConversationWithTurnsAsync(session.ConversationId, cancellationToken).ConfigureAwait(false);
+                SetSessionTaskId(session, convRecord?.TaskId);
+            }
+
+            int? linkedEpicTaskId;
+            lock (session.StateGate)
+            {
+                linkedEpicTaskId = session.TaskId;
+            }
+
+            var backlogPolicy = BacklogMutationSessionPolicy.ForIdeation(
+                hostRepositoryPath: locations.RepoPath,
+                cloneDirectory: locations.AgentWorkingDir,
+                sessionTaskId: linkedEpicTaskId);
+
             var toolsetSession = session.ToolsetSession;
             if (!toolsetMatches)
             {
@@ -1161,6 +1194,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                             WorkspaceId: workspace.Id,
                             IsReadOnly: effectiveProfile.Mode == AgentMode.ReadOnly || effectiveProfile.SecurityTier == SandboxSecurityTier.RestrictedReadOnly,
                             OptimizationFlags: effectiveFlags,
+                            BacklogMutationPolicy: backlogPolicy,
                             SupportsVision: supportsVision,
                             ActiveModelId: activeModelId,
                             MultimodalAttachmentQueue: multimodalQueue)
@@ -1198,6 +1232,9 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             var backlogDigest = await workspaceContext.BuildBacklogDigestAsync(workspace.Id, null, cancellationToken).ConfigureAwait(false);
             var attachmentsDigest = await workspaceContext.BuildWorkspaceAttachmentsDigestAsync(workspace.Id, cancellationToken).ConfigureAwait(false);
             var hotspotsDigest = await workspaceContext.BuildFrictionHotspotsDigestAsync(locations.RepoPath, cancellationToken).ConfigureAwait(false);
+            var epicDigest = linkedEpicTaskId is > 0
+                ? await BuildEpicMaturationDigestAsync(taskRepoForWarmup, workspace.Id, linkedEpicTaskId.Value, cancellationToken).ConfigureAwait(false)
+                : string.Empty;
 
             var systemPrompt = IdeationSystemPromptBuilder.BuildSystemPrompt(
                 workspace,
@@ -1209,7 +1246,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 attachmentsDigest,
                 hotspotsDigest,
                 targetOptions.CustomSystemPrompt,
-                supportsVision);
+                supportsVision,
+                epicDigest);
 
             if (!session.HistoryHydrated)
             {
@@ -1290,6 +1328,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 session.LastFrictionHotspotsDigest = hotspotsDigest;
                 session.LastWorkspaceMemory = promptContext.WorkspaceMemory;
                 session.LastMemoryCatalog = promptContext.MemoryCatalog;
+                session.LastEpicContextDigest = epicDigest;
                 session.LastRoutingOverride = _routingOverrideProvider.CurrentOverride;
                 session.OptionsDirty = false;
                 session.ContextDirty = false;
@@ -2992,7 +3031,13 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         string currentBacklog;
         string currentAttachments;
         string currentHotspots;
+        string currentEpicDigest = string.Empty;
         AgentMemoryPrompt currentMemory;
+        int? linkedEpicTaskId;
+        lock (session.StateGate)
+        {
+            linkedEpicTaskId = session.TaskId;
+        }
         await using (var scope = _scopeFactory.CreateAsyncScope())
         {
             var workspaceContext = scope.ServiceProvider.GetRequiredService<IAgentWorkspaceContextService>();
@@ -3000,6 +3045,11 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             currentAttachments = await workspaceContext.BuildWorkspaceAttachmentsDigestAsync(session.WorkspaceId, cancellationToken).ConfigureAwait(false);
             currentHotspots = await workspaceContext.BuildFrictionHotspotsDigestAsync(session.Locations.RepoPath, cancellationToken).ConfigureAwait(false);
             currentMemory = await workspaceContext.BuildMemoryPromptAsync(session.WorkspaceId, session.Locations.RepoPath, cancellationToken).ConfigureAwait(false);
+            if (linkedEpicTaskId is > 0)
+            {
+                var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
+                currentEpicDigest = await BuildEpicMaturationDigestAsync(taskRepo, session.WorkspaceId, linkedEpicTaskId.Value, cancellationToken).ConfigureAwait(false);
+            }
         }
 
         bool hasHistory;
@@ -3014,7 +3064,8 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                 || !string.Equals(session.LastAttachmentsDigest ?? string.Empty, currentAttachments, StringComparison.Ordinal)
                 || !string.Equals(session.LastFrictionHotspotsDigest ?? string.Empty, currentHotspots, StringComparison.Ordinal)
                 || !string.Equals(session.LastWorkspaceMemory ?? string.Empty, currentMemory.WorkspaceMemory ?? string.Empty, StringComparison.Ordinal)
-                || !string.Equals(session.LastMemoryCatalog ?? string.Empty, currentMemory.MemoryCatalog ?? string.Empty, StringComparison.Ordinal);
+                || !string.Equals(session.LastMemoryCatalog ?? string.Empty, currentMemory.MemoryCatalog ?? string.Empty, StringComparison.Ordinal)
+                || !string.Equals(session.LastEpicContextDigest ?? string.Empty, currentEpicDigest, StringComparison.Ordinal);
 
             if (changed)
             {
@@ -3044,6 +3095,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
         string? previousHotspots;
         string? previousMemory;
         string? previousCatalog;
+        string? previousEpicDigest;
         lock (session.StateGate)
         {
             previousBacklog = session.LastBacklogDigest;
@@ -3051,6 +3103,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             previousHotspots = session.LastFrictionHotspotsDigest;
             previousMemory = session.LastWorkspaceMemory;
             previousCatalog = session.LastMemoryCatalog;
+            previousEpicDigest = session.LastEpicContextDigest;
         }
 
         string? delta = IdeationSystemPromptBuilder.BuildWorkspaceContextUpdateDelta(
@@ -3063,7 +3116,9 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             previousMemory,
             currentMemory.WorkspaceMemory,
             previousCatalog,
-            currentMemory.MemoryCatalog);
+            currentMemory.MemoryCatalog,
+            previousEpicDigest,
+            currentEpicDigest);
 
         lock (session.StateGate)
         {
@@ -3072,6 +3127,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             session.LastFrictionHotspotsDigest = currentHotspots;
             session.LastWorkspaceMemory = currentMemory.WorkspaceMemory;
             session.LastMemoryCatalog = currentMemory.MemoryCatalog;
+            session.LastEpicContextDigest = currentEpicDigest;
             session.ContextDirty = false;
         }
 
@@ -3081,6 +3137,51 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
             previousBacklog,
             previousAttachments,
             previousHotspots);
+    }
+
+    private static void SetSessionTaskId(WarmIdeationSession session, int? taskId)
+    {
+        lock (session.StateGate)
+        {
+            session.TaskId = taskId;
+            session.TaskIdHydrated = true;
+        }
+    }
+
+    private static async Task<string> BuildEpicMaturationDigestAsync(
+        ITaskRepository taskRepository,
+        int workspaceId,
+        int epicTaskId,
+        CancellationToken cancellationToken)
+    {
+        var epic = await taskRepository.GetByIdAsync(epicTaskId, cancellationToken).ConfigureAwait(false)
+            ?? throw new TaskNotFoundException(epicTaskId, $"Linked Epic task #{epicTaskId} was not found.");
+
+        if (epic.WorkspaceId != workspaceId)
+        {
+            throw new TaskNotFoundException(epicTaskId, $"Linked Epic task #{epicTaskId} does not belong to workspace #{workspaceId}.");
+        }
+
+        if (epic.Kind != TaskKind.Epic)
+        {
+            throw new TaskHierarchyValidationException(
+                $"Ideation session linked task #{epicTaskId} must be an Epic, but has kind '{epic.Kind}'.",
+                taskId: epicTaskId);
+        }
+
+        var workspaceTasks = await taskRepository.GetByWorkspaceIdAsync(workspaceId, cancellationToken).ConfigureAwait(false)
+            ?? Array.Empty<ForgeTask>();
+        var children = workspaceTasks
+            .Where(t => t.ParentTaskId == epic.Id)
+            .OrderBy(t => t.Id)
+            .ToList();
+
+        var latestRound = NightCodeForge.Core.Workflow.EpicVerificationContextBuilder
+            .ReadPriorRounds(epic)
+            .OrderByDescending(r => r.RoundIndex)
+            .FirstOrDefault();
+
+        return IdeationSystemPromptBuilder.BuildEpicMaturationDigest(epic, children, latestRound);
     }
 
     private async Task RefreshLastBacklogDigestBestEffortAsync(WarmIdeationSession session, CancellationToken cancellationToken)

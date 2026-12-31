@@ -42,6 +42,9 @@ public sealed class ShowcaseTaskOrchestrator : ITaskOrchestrator
     public Task<CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, CancellationToken cancellationToken = default) =>
         throw GuardOperation(nameof(CloseExternallyMergedTaskAsync), taskId);
 
+    public Task<CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment = null, CancellationToken cancellationToken = default) =>
+        throw GuardOperation(nameof(ApproveAndCloseEpicAsync), epicTaskId);
+
     public Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default) =>
         throw GuardOperation(nameof(RejectTaskAsync), taskId);
 

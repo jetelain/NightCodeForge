@@ -91,7 +91,8 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
         string attachmentsDigest,
         string hotspotsDigest,
         string? customSystemPrompt,
-        bool? supportsVision = null)
+        bool? supportsVision = null,
+        string? epicMaturationDigest = null)
     {
         var memorySection = BuildMemorySections(promptContext);
         var environmentSection = new StringBuilder();
@@ -129,6 +130,7 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
             ? string.Empty
             : "\n\n" + promptContext.SkillsCatalog;
 
+        var epicSection = string.IsNullOrWhiteSpace(epicMaturationDigest) ? string.Empty : epicMaturationDigest + "\n\n";
         var backlogSection = string.IsNullOrWhiteSpace(backlogDigest) ? string.Empty : backlogDigest + "\n\n";
         var attachmentsSection = string.IsNullOrWhiteSpace(attachmentsDigest) ? string.Empty : attachmentsDigest + "\n\n";
         var hotspotsSection = string.IsNullOrWhiteSpace(hotspotsDigest) ? string.Empty : hotspotsDigest + "\n\n";
@@ -137,7 +139,7 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
 {environmentSection.ToString().TrimEnd()}{sandboxContextSection}
 {promptContext.ProjectContext}{skillsSection}{memorySection}
 
-{backlogSection}{attachmentsSection}{hotspotsSection}{TaskGuidanceText}";
+{epicSection}{backlogSection}{attachmentsSection}{hotspotsSection}{TaskGuidanceText}";
     }
 
     /// <summary>Role guidelines (when memory is writable), pinned local memory and memory catalog sections.</summary>
@@ -162,6 +164,57 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
         return sb.ToString();
     }
 
+    public static string BuildEpicMaturationDigest(
+        ForgeTask epic,
+        IReadOnlyList<ForgeTask> childTasks,
+        EpicVerificationRoundRecord? latestRound)
+    {
+        ArgumentNullException.ThrowIfNull(epic);
+        var sb = new StringBuilder();
+        sb.AppendLine("<epic_maturation_context>");
+        sb.AppendLine($"You are maturing Epic #{epic.Id}: **{epic.Title}** (Status: `{epic.Status}`, Base Branch: `{epic.BaseBranch}`).");
+        sb.AppendLine("Focus this conversation on:");
+        sb.AppendLine($"1. Refining the Epic's business objective, scope, and verification criteria (update it via `edit_task(task_id: {epic.Id}, ...)` when refined with the maintainer).");
+        sb.AppendLine($"2. Decomposing the work into PR-sized child tasks via `propose_tasks` — non-Epic proposals in this session automatically default `parent` to Epic #{epic.Id} when omitted.");
+        if (!string.IsNullOrWhiteSpace(epic.Description))
+        {
+            sb.AppendLine();
+            sb.AppendLine("### Current Epic Specification");
+            sb.AppendLine(epic.Description.Trim());
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("### Linked Child Tasks");
+        if (childTasks.Count == 0)
+        {
+            sb.AppendLine("- (none yet)");
+        }
+        else
+        {
+            foreach (var child in childTasks.OrderBy(t => t.Id))
+            {
+                sb.AppendLine($"- **#{child.Id}** {child.Title} — Status: `{child.Status}`, Priority: P{child.Priority}");
+            }
+        }
+
+        if (latestRound != null)
+        {
+            var proposed = latestRound.ProposedTaskIds.Count > 0
+                ? string.Join(", ", latestRound.ProposedTaskIds.Select(id => $"#{id}"))
+                : "none";
+            sb.AppendLine();
+            sb.AppendLine($"### Latest Verification Round (#{latestRound.RoundIndex})");
+            sb.AppendLine($"- Verdict: `{latestRound.Verdict}` | Build: `{(latestRound.BuildSucceeded ? "Passed" : "Failed")}` | Tests: `{latestRound.TestsPassed}/{latestRound.TestsTotal}` (Failed: {latestRound.TestsFailed}) | Proposed Follow-ups: {proposed}");
+            if (!string.IsNullOrWhiteSpace(latestRound.ReportBody))
+            {
+                sb.AppendLine(latestRound.ReportBody.Trim());
+            }
+        }
+
+        sb.AppendLine("</epic_maturation_context>");
+        return sb.ToString().TrimEnd();
+    }
+
     public static string? BuildWorkspaceContextUpdateDelta(
         string? previousBacklogDigest,
         string currentBacklogDigest,
@@ -172,9 +225,18 @@ Only tasks that are Draft, Suggested or Open, never executed, and not currently 
         string? previousWorkspaceMemory = null,
         string? currentWorkspaceMemory = null,
         string? previousMemoryCatalog = null,
-        string? currentMemoryCatalog = null)
+        string? currentMemoryCatalog = null,
+        string? previousEpicContextDigest = null,
+        string? currentEpicContextDigest = null)
     {
         var changedSections = new List<string>();
+
+        if (!string.Equals(previousEpicContextDigest ?? string.Empty, currentEpicContextDigest ?? string.Empty, StringComparison.Ordinal))
+        {
+            changedSections.Add(string.IsNullOrWhiteSpace(currentEpicContextDigest)
+                ? "<epic_maturation_context>(none)</epic_maturation_context>"
+                : currentEpicContextDigest);
+        }
 
         if (!string.Equals(previousBacklogDigest ?? string.Empty, currentBacklogDigest, StringComparison.Ordinal))
         {

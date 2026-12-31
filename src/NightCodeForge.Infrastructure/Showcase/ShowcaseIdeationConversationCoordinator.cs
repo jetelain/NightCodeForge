@@ -33,20 +33,22 @@ public sealed class ShowcaseIdeationConversationCoordinator : IIdeationConversat
 
     public async Task<IReadOnlyList<Conversation>> GetWorkspaceConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        return await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+        return await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
     }
 
     public async Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        return await taskRepo.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+        return await taskRepo.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
     }
 
     public Task<Conversation> RenameConversationAsync(
@@ -71,12 +73,13 @@ public sealed class ShowcaseIdeationConversationCoordinator : IIdeationConversat
     public async Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
 
-        var activeConv = await taskRepo.GetActiveIdeationConversationAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+        var activeConv = await taskRepo.GetActiveIdeationConversationAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
         if (activeConv != null)
         {
             var fullActive = await taskRepo.GetConversationWithTurnsAsync(activeConv.Id, cancellationToken).ConfigureAwait(false)
@@ -84,7 +87,7 @@ public sealed class ShowcaseIdeationConversationCoordinator : IIdeationConversat
             return new IdeationSessionHandle(fullActive, InFlightTurn: null, SessionOptions: options);
         }
 
-        var existing = await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken).ConfigureAwait(false);
+        var existing = await taskRepo.GetIdeationConversationsAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false);
         var latest = existing.OrderByDescending(c => c.StartedAt).FirstOrDefault();
         if (latest != null)
         {
@@ -148,7 +151,8 @@ public sealed class ShowcaseIdeationConversationCoordinator : IIdeationConversat
         int? archivePreviousConversationId = null,
         string? archiveSummary = null,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         _logger.LogWarning("Blocked StartConversationAsync for Workspace #{WorkspaceId} in showcase mode.", workspaceId);
         throw new ShowcaseReadOnlyOperationException("Starting new ideation conversations is disabled in showcase mode.");

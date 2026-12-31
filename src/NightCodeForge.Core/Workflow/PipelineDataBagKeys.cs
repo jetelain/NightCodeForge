@@ -82,6 +82,14 @@ public static class PipelineDataBagKeys
     public const string LifetimeConflictDetections = "conflict.lifetime_detections";
     public const string HasResolvedConflict = "conflict.has_resolved";
 
+    // Automated Epic Verification Rounds & Context
+    public const string EpicVerificationRound = "epic.verification_round";
+    public const string EpicVerificationRounds = "epic.verification_rounds";
+    public const string EpicVerificationContext = "epic.verification_context";
+    public const string EpicChildLedger = "epic.child_ledger";
+    public const string EpicBaselineSummary = "epic.baseline_summary";
+    public const string EpicBaselineBuildSucceeded = "epic.baseline_build_succeeded";
+
     public static string StageSummary(string stageId) => $"StageSummary_{stageId}";
     public static string StageCommand(string stageId) => $"{stageId}.command";
     public static string StageOutput(string stageId) => $"{stageId}.output";

@@ -76,6 +76,15 @@ public interface ITaskMergeAndCascadeCoordinator
         string changedBy,
         CancellationToken cancellationToken = default);
 
+    Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
+        int epicTaskId,
+        string? reviewComment,
+        CancellationToken cancellationToken = default);
+
+    Task CascadeUnblockDependentsAsync(
+        ForgeTask task,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(
         int workspaceId,
         CancellationToken cancellationToken = default);

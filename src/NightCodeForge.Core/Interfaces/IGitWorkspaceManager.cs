@@ -63,6 +63,12 @@ public interface IGitWorkspaceManager
     Task<string> EnsureWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Creates a clean detached verification worktree pinned to the latest <c>origin/&lt;baseBranch&gt;</c>
+    /// or local <c>&lt;baseBranch&gt;</c> HEAD without creating a <c>feature/task-{id}</c> branch or pushing commits.
+    /// </summary>
+    Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Resolves the effective base branch for a task in the workspace repository.
     /// If the specified <paramref name="baseBranch"/> does not exist in the repository
     /// and <see cref="Workspace.DefaultBaseBranch"/> exists, falls back to the workspace default base branch.

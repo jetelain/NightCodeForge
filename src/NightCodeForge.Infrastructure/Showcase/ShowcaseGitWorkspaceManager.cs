@@ -86,6 +86,9 @@ public sealed class ShowcaseGitWorkspaceManager : IGitWorkspaceManager
     public Task<string> EnsureWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
         throw GuardMutation(nameof(EnsureWorktreeAsync), taskId);
 
+    public Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
+        throw GuardMutation(nameof(CheckoutVerificationWorktreeAsync), taskId);
+
     public Task EnsureWorktreeRelativePathsAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default) =>
         throw GuardMutation(nameof(EnsureWorktreeRelativePathsAsync), taskId);
 

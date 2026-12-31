@@ -78,7 +78,60 @@ public static class ReadOnlyCommandValidator
         RegexOptions.Singleline | RegexOptions.CultureInvariant,
         PatternTimeout);
 
+    public static readonly string[] VerificationDotnetSubcommands =
+        ["build", "test", "restore", "list", "--version"];
+
+    public static readonly string[] VerificationDotnetBlockedFlags =
+        ["-o", "-o*", "--output", "--output*", "--configfile", "--configfile*", "--source", "--source*", "-s", "-s*", "-t", "-t*", "--target", "--target*", "-p", "-p*", "--property", "--property*"];
+
+    public static readonly Regex VerificationDotnetSafeArgumentsPattern = new(
+        @"^(?!.*(?:^|\s)(?:[-/](?:o|s|t|p|target|property|output|source|configfile)(?:[:=\s]|$)|--(?:output|source|configfile|target|property)(?:[:=\s]|$))).*$",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    public static readonly string[] VerificationCargoSubcommands =
+        ["test", "check", "build", "--version"];
+
+    public static readonly string[] VerificationCargoBlockedFlags =
+        ["--config", "--config*"];
+
+    public static readonly Regex VerificationCargoSafeArgumentsPattern = new(
+        @"^(?!.*(?:^|\s)--config(?:[:=\s]|$)).*$",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    public static readonly string[] VerificationGoSubcommands =
+        ["test", "vet", "build", "version"];
+
+    public static readonly string[] VerificationGoBlockedFlags =
+        ["-exec", "-exec*", "-toolexec", "-toolexec*", "-o", "-o*", "--output", "--output*"];
+
+    public static readonly Regex VerificationGoSafeArgumentsPattern = new(
+        @"^(?!.*(?:^|\s)-{1,2}(?:exec|toolexec|output|o)(?:[:=\s]|$)).*$",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    public static readonly string[] VerificationNpmSubcommands =
+        ["test", "run", "ci", "--version"];
+
+    public static readonly string[] VerificationNpmBlockedFlags =
+        ["--script-shell", "--script-shell*", "--prefix", "--prefix*", "--userconfig", "--userconfig*", "--globalconfig", "--globalconfig*"];
+
+    public static readonly Regex VerificationNpmSafeArgumentsPattern = new(
+        @"^(?!.*(?:^|\s)--(?:script-shell|prefix|userconfig|globalconfig)(?:[:=\s]|$)).*$",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        PatternTimeout);
+
+    public static readonly string[] VerificationPytestBlockedFlags =
+        ["-o", "-o*", "--override-ini", "--override-ini*", "--rootdir", "--rootdir*"];
+
+    public static readonly Regex VerificationPytestSafeArgumentsPattern = new(
+        @"^(?!.*(?:^|\s)(?:-o|--override-ini|--rootdir)(?:[:=\s]|$)).*$",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant,
+        PatternTimeout);
+
     private static readonly Pmad.AI.Guardrails.ReadOnlyCommandValidator DefaultInstance = CreateDefault();
+    private static readonly Pmad.AI.Guardrails.ReadOnlyCommandValidator VerificationInstance = CreateVerificationValidator();
 
     /// <summary>
     /// Gets the shared default <see cref="Pmad.AI.Guardrails.ReadOnlyCommandValidator"/> instance configured for NightCodeForge.
@@ -142,6 +195,58 @@ public static class ReadOnlyCommandValidator
         new(CreateDefaultOptions());
 
     /// <summary>
+    /// Creates a hardened validator for <c>VerifyOnBaseBranch</c> audit stages (<c>epic-goal-audit</c>):
+    /// permits read-only inspection commands plus non-publishing build/test runners while still blocking
+    /// destructive filesystem operations, git mutations (<c>push</c>, <c>commit</c>, <c>checkout -b</c>),
+    /// and package publishing/install mutations.
+    /// </summary>
+    public static Pmad.AI.Guardrails.ReadOnlyCommandValidator CreateVerificationValidator()
+    {
+        var options = CreateDefaultOptions();
+
+        options.AllowedBinaries.Add("dotnet");
+        options.CommandRules["dotnet"] = new CommandValidationRule
+        {
+            AllowedSubcommands = [.. VerificationDotnetSubcommands],
+            BlockedFlags = [.. VerificationDotnetBlockedFlags],
+            ArgumentsRegex = VerificationDotnetSafeArgumentsPattern
+        };
+
+        options.AllowedBinaries.Add("cargo");
+        options.CommandRules["cargo"] = new CommandValidationRule
+        {
+            AllowedSubcommands = [.. VerificationCargoSubcommands],
+            BlockedFlags = [.. VerificationCargoBlockedFlags],
+            ArgumentsRegex = VerificationCargoSafeArgumentsPattern
+        };
+
+        options.AllowedBinaries.Add("go");
+        options.CommandRules["go"] = new CommandValidationRule
+        {
+            AllowedSubcommands = [.. VerificationGoSubcommands],
+            BlockedFlags = [.. VerificationGoBlockedFlags],
+            ArgumentsRegex = VerificationGoSafeArgumentsPattern
+        };
+
+        options.AllowedBinaries.Add("npm");
+        options.CommandRules["npm"] = new CommandValidationRule
+        {
+            AllowedSubcommands = [.. VerificationNpmSubcommands],
+            BlockedFlags = [.. VerificationNpmBlockedFlags],
+            ArgumentsRegex = VerificationNpmSafeArgumentsPattern
+        };
+
+        options.AllowedBinaries.Add("pytest");
+        options.CommandRules["pytest"] = new CommandValidationRule
+        {
+            BlockedFlags = [.. VerificationPytestBlockedFlags],
+            ArgumentsRegex = VerificationPytestSafeArgumentsPattern
+        };
+
+        return new Pmad.AI.Guardrails.ReadOnlyCommandValidator(options);
+    }
+
+    /// <summary>
     /// Validates a command line against the default NightCodeForge read-only policy.
     /// </summary>
     public static CommandValidationResult Validate(string? command) =>
@@ -153,6 +258,17 @@ public static class ReadOnlyCommandValidator
     public static (bool IsAllowed, string? ErrorMessage) ValidateCommand(string? command)
     {
         var result = Validate(command);
+        return (result.IsAllowed, result.Reason);
+    }
+
+    /// <summary>
+    /// Validates a command line against the Epic verification policy (read-only commands plus targeted build/test runners;
+    /// still rejects <c>git push</c>, <c>git commit</c>, <c>git checkout</c>, <c>rm</c>, mutating tools, and dangerous override flags).
+    /// All shell segment splitting, quoting, and backslash escaping are enforced by <see cref="Pmad.AI.Guardrails.ReadOnlyCommandValidator"/>.
+    /// </summary>
+    public static (bool IsAllowed, string? ErrorMessage) ValidateVerificationCommand(string? command)
+    {
+        var result = VerificationInstance.ValidateCommand(command ?? string.Empty);
         return (result.IsAllowed, result.Reason);
     }
 

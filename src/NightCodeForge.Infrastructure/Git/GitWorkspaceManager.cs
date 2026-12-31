@@ -202,6 +202,136 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     }
 
     /// <inheritdoc />
+    public async Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        var canonicalPath = GetCanonicalWorkingPath(workspace);
+        var worktreePath = GetWorktreePath(workspace, taskId);
+
+        _logger.LogInformation(
+            "Creating clean detached verification worktree for task #{TaskId} at '{WorktreePath}' (base: '{BaseBranch}')",
+            taskId, worktreePath, baseBranch);
+
+        await SanitizeCanonicalWorktreesAsync(canonicalPath, workspace, cancellationToken);
+
+        // Always start from a clean detached checkout at the latest base branch HEAD.
+        try
+        {
+            var worktreeListResult = await ExecuteGitAsync(canonicalPath, ["worktree", "list", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
+            if (IsWorktreeActivelyRegistered(worktreeListResult.StandardOutput, worktreePath))
+            {
+                await RemoveWorktreeAsync(workspace, taskId, cancellationToken);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to inspect/remove existing verification worktree for task #{TaskId}; proceeding with clean recreation", taskId);
+        }
+
+        if (WorktreeDirectoryExists(worktreePath, workspace))
+        {
+            await DeleteDirectorySafeAsync(worktreePath, workspace.WslDistribution, cancellationToken);
+        }
+
+        GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger, workspace.WslDistribution);
+
+        try
+        {
+            await ExecuteGitAsync(canonicalPath, ["worktree", "prune"], workspace.WslDistribution, cancellationToken: cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Best-effort worktree prune in '{CanonicalPath}' failed", canonicalPath);
+        }
+
+        try
+        {
+            await ExecuteGitAsync(canonicalPath, ["config", "worktree.useRelativePaths", "true"], workspace.WslDistribution, cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Setting worktree.useRelativePaths in '{CanonicalPath}' ignored", canonicalPath);
+        }
+
+        try
+        {
+            await ExecuteGitAsync(
+                canonicalPath,
+                ["config", GitWorktreeMetadataSanitizer.WorktreePruneExpireConfigKey, GitWorktreeMetadataSanitizer.WorktreePruneExpireNeverValue],
+                workspace.WslDistribution,
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Setting {ConfigKey} in '{CanonicalPath}' ignored", GitWorktreeMetadataSanitizer.WorktreePruneExpireConfigKey, canonicalPath);
+        }
+
+        await EnsureWorktreeExcludedAsync(canonicalPath, workspace.WslDistribution, cancellationToken);
+
+        var effectiveBaseBranch = await ResolveEffectiveBaseBranchCoreAsync(canonicalPath, workspace, taskId, baseBranch, cancellationToken);
+        var remoteBaseRef = $"refs/remotes/origin/{effectiveBaseBranch}";
+        var localBaseRef = $"refs/heads/{effectiveBaseBranch}";
+        string targetRef = effectiveBaseBranch;
+
+        var localExists = await CheckRefExistsAsync(canonicalPath, localBaseRef, workspace.WslDistribution, cancellationToken);
+        var remoteExists = await CheckRefExistsAsync(canonicalPath, remoteBaseRef, workspace.WslDistribution, cancellationToken);
+        if (localExists && remoteExists)
+        {
+            // Prefer origin/<baseBranch> if local is strictly behind remote.
+            try
+            {
+                var localSha = (await ExecuteGitAsync(canonicalPath, ["rev-parse", localBaseRef], workspace.WslDistribution, cancellationToken: cancellationToken)).StandardOutput.Trim();
+                var remoteSha = (await ExecuteGitAsync(canonicalPath, ["rev-parse", remoteBaseRef], workspace.WslDistribution, cancellationToken: cancellationToken)).StandardOutput.Trim();
+                if (!string.Equals(localSha, remoteSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    await ExecuteGitAsync(canonicalPath, ["merge-base", "--is-ancestor", localBaseRef, remoteBaseRef], workspace.WslDistribution, cancellationToken: cancellationToken);
+                    targetRef = remoteBaseRef;
+                }
+                else
+                {
+                    targetRef = localBaseRef;
+                }
+            }
+            catch (GitCommandException ex)
+            {
+                // Local is ahead or diverged from origin; pin to local base branch.
+                _logger.LogDebug(ex, "Local branch '{LocalRef}' is not an ancestor of '{RemoteRef}'; pinning verification worktree to local.", localBaseRef, remoteBaseRef);
+                targetRef = localBaseRef;
+            }
+        }
+        else if (localExists)
+        {
+            targetRef = localBaseRef;
+        }
+        else if (remoteExists)
+        {
+            targetRef = remoteBaseRef;
+        }
+
+        // If origin/<baseBranch> exists and is strictly ahead or valid, prefer local only when synchronized;
+        // mirror/GitHub sync in TaskWorkspacePreparer already fast-forwards local base branch.
+        await ExecuteGitAsync(
+            canonicalPath,
+            ["worktree", "add", "--detach", "--lock", "--reason", GitWorktreeMetadataSanitizer.ManagedWorktreeLockReason, worktreePath, targetRef],
+            workspace.WslDistribution,
+            cancellationToken: cancellationToken);
+
+        try
+        {
+            await ExecuteGitAsync(canonicalPath, ["config", "--unset", "extensions.relativeworktrees"], workspace.WslDistribution, cancellationToken: cancellationToken);
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Unsetting extensions.relativeworktrees in '{CanonicalPath}' ignored (not configured)", canonicalPath);
+        }
+
+        await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
+
+        _logger.LogInformation("Successfully created detached verification worktree for task #{TaskId} at '{WorktreePath}' pinned to '{TargetRef}'", taskId, worktreePath, targetRef);
+        return worktreePath;
+    }
+
+    /// <inheritdoc />
     public async Task<string> ResolveEffectiveBaseBranchAsync(
         Workspace workspace,
         int taskId,

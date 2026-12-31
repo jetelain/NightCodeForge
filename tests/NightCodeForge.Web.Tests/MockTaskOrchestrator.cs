@@ -90,6 +90,16 @@ public class MockTaskOrchestrator : ITaskOrchestrator
         return Task.FromResult(CloseExternallyMergedResult);
     }
 
+    public int? LastApprovedEpicTaskId { get; private set; }
+    public string? LastApprovedEpicComment { get; private set; }
+
+    public Task<CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment = null, CancellationToken cancellationToken = default)
+    {
+        LastApprovedEpicTaskId = epicTaskId;
+        LastApprovedEpicComment = reviewComment;
+        return Task.FromResult(new CompleteTaskResult(CompleteTaskStatus.Completed));
+    }
+
     public Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(int taskId, string finalCommitMessage, CancellationToken cancellationToken = default)
     {
         LastCompleteTaskCall = (taskId, finalCommitMessage);

@@ -27,12 +27,14 @@ public sealed record BacklogMutationSessionPolicy(
 {
     public static BacklogMutationSessionPolicy ForIdeation(
         string? hostRepositoryPath = null,
-        string? cloneDirectory = null) =>
+        string? cloneDirectory = null,
+        int? sessionTaskId = null) =>
         new(
             Mode: BacklogMutationMode.Ideation,
             Actor: AuditActors.IdeationAgent,
             HostRepositoryPath: hostRepositoryPath,
-            CloneDirectory: cloneDirectory);
+            CloneDirectory: cloneDirectory,
+            SessionTaskId: sessionTaskId);
 
     public static BacklogMutationSessionPolicy ForTriage(
         TaskOrigin origin,

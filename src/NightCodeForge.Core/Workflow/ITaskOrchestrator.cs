@@ -54,6 +54,11 @@ public interface ITaskOrchestrator
     Task<Domain.CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Explicitly approves and closes an Epic whose <c>VerifyOnBaseBranch</c> verification run passed and is awaiting sign-off in <c>Ready</c>.
+    /// </summary>
+    Task<Domain.CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Transitions a non-terminal task to Rejected status, evicts/cancels any queued Hangfire jobs,
     /// records user audit history, updates dependency graph, and syncs markdown frontmatter to disk.
     /// </summary>

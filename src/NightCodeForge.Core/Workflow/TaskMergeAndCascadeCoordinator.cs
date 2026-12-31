@@ -673,6 +673,111 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         return closeResult;
     }
 
+    public async Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
+        int epicTaskId,
+        string? reviewComment,
+        CancellationToken cancellationToken = default)
+    {
+        var initialEpic = await _taskRepository.GetByIdAsync(epicTaskId, cancellationToken)
+            ?? throw new TaskNotFoundException(epicTaskId, $"Epic task #{epicTaskId} was not found.");
+
+        ForgeTask closedEpic;
+        using (await _workspacePreparer.AcquireTaskLockAsync(initialEpic.WorkspaceId, epicTaskId, cancellationToken))
+        {
+            var epic = await _taskRepository.GetByIdAsync(epicTaskId, cancellationToken)
+                ?? throw new TaskNotFoundException(epicTaskId, $"Epic task #{epicTaskId} was not found.");
+
+            if (epic.Kind != TaskKind.Epic)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"ApproveAndCloseEpicAsync only applies to Epic tasks, but task #{epic.Id} has kind '{epic.Kind}'.",
+                    taskId: epic.Id);
+            }
+
+            var pipeline = await _pipelineProvider.GetPipelineAsync(epic, cancellationToken);
+            if (pipeline.ExecutionMode != WorkflowExecutionMode.VerifyOnBaseBranch)
+            {
+                throw new WorkflowValidationException(
+                    $"Epic #{epic.Id} cannot be approved via ApproveAndCloseEpicAsync because its workflow executes with mode '{pipeline.ExecutionMode}' instead of '{WorkflowExecutionMode.VerifyOnBaseBranch}'.");
+            }
+
+            if (epic.Status != TaskOverallStatus.Ready)
+            {
+                throw new InvalidOperationException(
+                    $"Epic #{epic.Id} cannot be approved and closed because its status is '{epic.Status}' (expected '{TaskOverallStatus.Ready}').");
+            }
+
+            var workspace = await _workspacePreparer.GetWorkspaceAsync(epic, cancellationToken)
+                ?? throw new InvalidOperationException($"Workspace #{epic.WorkspaceId} not found.");
+
+            if (!string.IsNullOrWhiteSpace(epic.LastHangfireJobId))
+            {
+                try
+                {
+                    _jobQueue.Delete(epic.LastHangfireJobId);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex, "Failed to delete Hangfire job {JobId} while approving Epic #{EpicId}", epic.LastHangfireJobId, epic.Id);
+                }
+                epic.LastHangfireJobId = null;
+            }
+
+            var reason = string.IsNullOrWhiteSpace(reviewComment)
+                ? $"Epic #{epic.Id} approved and closed after passing business-goal verification."
+                : $"Epic #{epic.Id} approved and closed after passing business-goal verification. Comment: {reviewComment.Trim()}";
+
+            var stageRunConversations = await _taskRepository.GetConversationsAsync(epic.Id, cancellationToken)
+                ?? Array.Empty<Conversation>();
+            foreach (var conversation in stageRunConversations.Where(c =>
+                c.ConversationType == ConversationType.StageRun
+                && c.Status is StageExecutionStatus.Running or StageExecutionStatus.WaitingForHuman or StageExecutionStatus.Interrupted or StageExecutionStatus.Pending))
+            {
+                await _taskRepository.CompleteConversationAsync(
+                    conversation.Id,
+                    StageExecutionStatus.Cancelled,
+                    summary: reason,
+                    cancellationToken: cancellationToken);
+            }
+
+            TaskTerminalStateHelper.ApplyTerminalState(epic, TaskOverallStatus.Closed, clearCurrentStageId: true);
+
+            await _taskRepository.UpdateWithHistoryAsync(
+                epic,
+                dependsOn: null,
+                changedBy: AuditActors.User,
+                reason: reason,
+                cancellationToken: cancellationToken);
+            await _dependencyStore.UpdateTaskStatusAsync(epic.Id, TaskOverallStatus.Closed, cancellationToken);
+            await _dependencyStore.SetWaitingForHumanAsync(epic.Id, false, cancellationToken);
+            await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+            await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, epic.Id, "epic-approved", cancellationToken);
+            await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, epic.Id, "epic-approved", CancellationToken.None);
+
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, epic, cancellationToken);
+            await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, epic, cancellationToken);
+
+            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+            {
+                TaskId = epic.Id,
+                Level = LogLevel.Information,
+                Source = AuditActors.User,
+                Message = reason,
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
+            closedEpic = epic;
+        }
+
+        // Cascade unblock dependents strictly outside locks.
+        await CascadeUnblockDependentTasksAsync(closedEpic, cancellationToken);
+        return new CompleteTaskResult(CompleteTaskStatus.Completed);
+    }
+
+    public Task CascadeUnblockDependentsAsync(ForgeTask task, CancellationToken cancellationToken = default) =>
+        CascadeUnblockDependentTasksAsync(task, cancellationToken);
+
     public Task<IReadOnlyList<int>> SyncMergedPullRequestsAsync(
         int workspaceId,
         CancellationToken cancellationToken = default) =>

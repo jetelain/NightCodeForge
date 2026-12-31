@@ -2281,8 +2281,8 @@ public class IdeationConversationCoordinatorTests
                 }
                 return innerRepo.GetByIdAsync(id, ct);
             });
-        repoMock.Setup(r => r.StartIdeationConversationAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Returns<int, string?, string?, string?, CancellationToken>((w, t, m, p, ct) => innerRepo.StartIdeationConversationAsync(w, t, m, p, ct));
+        repoMock.Setup(r => r.StartIdeationConversationAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>(), It.IsAny<int?>()))
+            .Returns<int, string?, string?, string?, CancellationToken, int?>((w, t, m, p, ct, tid) => innerRepo.StartIdeationConversationAsync(w, t, m, p, ct, tid));
         repoMock.Setup(r => r.GetConversationWithTurnsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns<int, CancellationToken>((id, ct) => innerRepo.GetConversationWithTurnsAsync(id, ct));
         repoMock.Setup(r => r.AddConversationTurnAsync(
@@ -2613,8 +2613,8 @@ public class IdeationConversationCoordinatorTests
         bool gatePersistUserTurn = false;
 
         var repoMock = new Mock<ITaskRepository>();
-        repoMock.Setup(r => r.StartIdeationConversationAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Returns<int, string?, string?, string?, CancellationToken>((w, t, m, p, ct) => innerRepo.StartIdeationConversationAsync(w, t, m, p, ct));
+        repoMock.Setup(r => r.StartIdeationConversationAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>(), It.IsAny<int?>()))
+            .Returns<int, string?, string?, string?, CancellationToken, int?>((w, t, m, p, ct, tid) => innerRepo.StartIdeationConversationAsync(w, t, m, p, ct, tid));
         repoMock.Setup(r => r.GetConversationWithTurnsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Returns<int, CancellationToken>((id, ct) => innerRepo.GetConversationWithTurnsAsync(id, ct));
         repoMock.Setup(r => r.UpdateConversationUsageAsync(It.IsAny<int>(), It.IsAny<SessionUsageDelta>(), It.IsAny<CancellationToken>()))

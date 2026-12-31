@@ -1426,7 +1426,7 @@ VALUES ('" + AddTaskKindAndParentHierarchyMigrationId + @"', '10.0.12');";
     private static string NormalizeLineEndings(string value) => value.Replace("\r\n", "\n");
 
     /// <summary>
-    /// Seeds and reconciles canonical global workflows ("standard-3-agent" and "docs-and-skills")
+    /// Seeds and reconciles canonical global workflows ("standard-3-agent", "docs-and-skills", and "epic-verification")
     /// and synchronizes existing stages to match <see cref="StandardWorkflowDefinitions"/>.
     /// Preserves existing workflows without duplicating them.
     /// </summary>
@@ -1438,6 +1438,10 @@ VALUES ('" + AddTaskKindAndParentHierarchyMigrationId + @"', '10.0.12');";
 
         await ReconcileCanonicalWorkflowAsync(
             StandardWorkflowDefinitions.CreateDocsAndSkillsWorkflow(),
+            cancellationToken);
+
+        await ReconcileCanonicalWorkflowAsync(
+            StandardWorkflowDefinitions.CreateEpicVerificationWorkflow(),
             cancellationToken);
 
         return standardWorkflow;

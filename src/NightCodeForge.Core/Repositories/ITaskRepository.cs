@@ -123,19 +123,23 @@ public interface ITaskRepository
         string? title = null,
         string? modelName = null,
         string? agentProfileId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<IReadOnlyList<Conversation>> GetIdeationConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<Conversation?> GetActiveIdeationConversationAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<IReadOnlyDictionary<int, int>> GetIdeationConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? taskId = null);
 
     Task<Conversation> RenameIdeationConversationAsync(
         int workspaceId,
@@ -711,7 +715,10 @@ public class InMemoryTaskRepository : ITaskRepository
             _conversations[conversation.Id] = conversation;
             if (taskId.HasValue && _tasks.TryGetValue(taskId.Value, out var task))
             {
-                task.Conversations.Add(conversation);
+                if (conversationType == ConversationType.StageRun)
+                {
+                    task.Conversations.Add(conversation);
+                }
                 conversation.ForgeTask = task;
             }
 
@@ -812,7 +819,7 @@ public class InMemoryTaskRepository : ITaskRepository
         lock (_lock)
         {
             var list = _conversations.Values
-                .Where(c => c.TaskId == taskId)
+                .Where(c => c.TaskId == taskId && c.ConversationType == ConversationType.StageRun)
                 .OrderBy(c => c.StartedAt)
                 .ThenBy(c => c.AttemptIndex)
                 .ToList();
@@ -843,7 +850,10 @@ public class InMemoryTaskRepository : ITaskRepository
         lock (_lock)
         {
             var conv = _conversations.Values
-                .Where(c => c.TaskId == taskId && string.Equals(c.StageId, stageId, StringComparison.OrdinalIgnoreCase) && c.Status == StageExecutionStatus.WaitingForHuman)
+                .Where(c => c.TaskId == taskId
+                         && c.ConversationType == ConversationType.StageRun
+                         && string.Equals(c.StageId, stageId, StringComparison.OrdinalIgnoreCase)
+                         && c.Status == StageExecutionStatus.WaitingForHuman)
                 .OrderByDescending(c => c.StartedAt)
                 .ThenByDescending(c => c.Id)
                 .FirstOrDefault();
@@ -867,6 +877,7 @@ public class InMemoryTaskRepository : ITaskRepository
         {
             var conv = _conversations.Values
                 .Where(c => c.TaskId == taskId
+                         && c.ConversationType == ConversationType.StageRun
                          && string.Equals(c.StageId, stageId, StringComparison.OrdinalIgnoreCase)
                          && (c.Status == StageExecutionStatus.WaitingForHuman || c.Status == StageExecutionStatus.Interrupted))
                 .OrderByDescending(c => c.AttemptIndex)
@@ -951,10 +962,29 @@ public class InMemoryTaskRepository : ITaskRepository
         string? title = null,
         string? modelName = null,
         string? agentProfileId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
+        if (taskId.HasValue)
+        {
+            lock (_lock)
+            {
+                if (!_tasks.TryGetValue(taskId.Value, out var task) || task.WorkspaceId != workspaceId)
+                {
+                    throw new TaskNotFoundException(taskId.Value, $"Epic task #{taskId.Value} was not found in workspace #{workspaceId}.");
+                }
+
+                if (task.Kind != TaskKind.Epic)
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Ideation sessions can only be linked to Epic tasks, but task #{taskId.Value} has kind '{task.Kind}'.",
+                        taskId: taskId.Value);
+                }
+            }
+        }
+
         return StartConversationAsync(
-            taskId: null,
+            taskId: taskId,
             stageId: StandardStageIds.Ideation,
             stageKind: WorkflowStageKind.Agentic,
             attemptIndex: 1,
@@ -969,12 +999,15 @@ public class InMemoryTaskRepository : ITaskRepository
 
     public Task<IReadOnlyList<Conversation>> GetIdeationConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         lock (_lock)
         {
             var list = _conversations.Values
-                .Where(c => c.WorkspaceId == workspaceId && c.ConversationType == ConversationType.Ideation)
+                .Where(c => c.WorkspaceId == workspaceId
+                         && c.ConversationType == ConversationType.Ideation
+                         && (taskId.HasValue ? c.TaskId == taskId.Value : c.TaskId == null))
                 .OrderByDescending(c => c.StartedAt)
                 .ThenByDescending(c => c.Id)
                 .ToList();
@@ -984,14 +1017,16 @@ public class InMemoryTaskRepository : ITaskRepository
 
     public Task<Conversation?> GetActiveIdeationConversationAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         lock (_lock)
         {
             var conv = _conversations.Values
                 .Where(c => c.WorkspaceId == workspaceId
                          && c.ConversationType == ConversationType.Ideation
-                         && c.Status == StageExecutionStatus.Running)
+                         && c.Status == StageExecutionStatus.Running
+                         && (taskId.HasValue ? c.TaskId == taskId.Value : c.TaskId == null))
                 .OrderByDescending(c => c.StartedAt)
                 .ThenByDescending(c => c.Id)
                 .FirstOrDefault();
@@ -1008,13 +1043,16 @@ public class InMemoryTaskRepository : ITaskRepository
 
     public Task<IReadOnlyDictionary<int, int>> GetIdeationConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_lock)
         {
             var counts = _conversations.Values
-                .Where(c => c.WorkspaceId == workspaceId && c.ConversationType == ConversationType.Ideation)
+                .Where(c => c.WorkspaceId == workspaceId
+                         && c.ConversationType == ConversationType.Ideation
+                         && (taskId.HasValue ? c.TaskId == taskId.Value : c.TaskId == null))
                 .ToDictionary(
                     c => c.Id,
                     c => _turns.Count(t => t.ConversationId == c.Id));

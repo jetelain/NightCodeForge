@@ -120,6 +120,9 @@ internal sealed class WarmIdeationSession
     public string? LastFrictionHotspotsDigest { get; set; }
     public string? LastWorkspaceMemory { get; set; }
     public string? LastMemoryCatalog { get; set; }
+    public int? TaskId { get; set; }
+    public bool TaskIdHydrated { get; set; }
+    public string? LastEpicContextDigest { get; set; }
     public bool HistoryHydrated { get; set; }
     public int? HydratedMaxTurnIndex { get; set; }
     public bool SupportsVision { get; set; }

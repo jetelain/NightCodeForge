@@ -66,13 +66,15 @@ public class MockIdeationConversationCoordinator : IIdeationConversationCoordina
 
     public Task<IReadOnlyList<Conversation>> GetWorkspaceConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default) =>
-        _taskRepository.GetIdeationConversationsAsync(workspaceId, cancellationToken);
+        CancellationToken cancellationToken = default,
+        int? taskId = null) =>
+        _taskRepository.GetIdeationConversationsAsync(workspaceId, cancellationToken, taskId);
 
     public Task<IReadOnlyDictionary<int, int>> GetWorkspaceConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default) =>
-        _taskRepository.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken);
+        CancellationToken cancellationToken = default,
+        int? taskId = null) =>
+        _taskRepository.GetIdeationConversationTurnCountsAsync(workspaceId, cancellationToken, taskId);
 
     public Task<Conversation> RenameConversationAsync(
         int workspaceId,
@@ -109,10 +111,11 @@ public class MockIdeationConversationCoordinator : IIdeationConversationCoordina
     public async Task<IdeationSessionHandle> GetOrCreateActiveConversationAsync(
         int workspaceId,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
-        var conv = await _taskRepository.GetActiveIdeationConversationAsync(workspaceId, cancellationToken).ConfigureAwait(false)
-            ?? await _taskRepository.StartIdeationConversationAsync(workspaceId, title: "Discovery Chat", cancellationToken: cancellationToken).ConfigureAwait(false);
+        var conv = await _taskRepository.GetActiveIdeationConversationAsync(workspaceId, cancellationToken, taskId).ConfigureAwait(false)
+            ?? await _taskRepository.StartIdeationConversationAsync(workspaceId, title: "Discovery Chat", cancellationToken: cancellationToken, taskId: taskId).ConfigureAwait(false);
         return CreateSessionHandle(conv, options);
     }
 
@@ -142,7 +145,8 @@ public class MockIdeationConversationCoordinator : IIdeationConversationCoordina
         int? archivePreviousConversationId = null,
         string? archiveSummary = null,
         IdeationSessionOptions? options = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         if (archivePreviousConversationId is int prevId && prevId > 0)
         {
@@ -150,7 +154,7 @@ public class MockIdeationConversationCoordinator : IIdeationConversationCoordina
             await _taskRepository.CompleteConversationAsync(prevId, StageExecutionStatus.Completed, summary: archiveSummary, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        var conv = await _taskRepository.StartIdeationConversationAsync(workspaceId, title: title ?? "Discovery Chat", cancellationToken: cancellationToken).ConfigureAwait(false);
+        var conv = await _taskRepository.StartIdeationConversationAsync(workspaceId, title: title ?? "Discovery Chat", cancellationToken: cancellationToken, taskId: taskId).ConfigureAwait(false);
         return CreateSessionHandle(conv, options);
     }
 

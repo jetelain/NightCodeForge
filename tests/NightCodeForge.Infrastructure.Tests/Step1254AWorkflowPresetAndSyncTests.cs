@@ -63,7 +63,8 @@ public class Step1254AWorkflowPresetAndSyncTests : IDisposable
                 .OrderBy(w => w.Code)
                 .ToListAsync();
 
-            Assert.Equal(2, workflows.Count);
+            Assert.Equal(3, workflows.Count);
+            Assert.Contains(workflows, w => w.Code == StandardWorkflowDefinitions.EpicVerificationCode);
             var docs = workflows.Single(w => w.Code == StandardWorkflowDefinitions.DocsAndSkillsCode);
             Assert.False(docs.IsDefault);
             Assert.Equal(WorkflowExecutionMode.BranchAndMerge, docs.ExecutionMode);

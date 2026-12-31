@@ -85,7 +85,23 @@ public static class DefaultBootstrapPromptBuilder
             .ToList();
 
         var baseBranch = !string.IsNullOrWhiteSpace(task.BaseBranch) ? task.BaseBranch : "main";
-        var branchName = !string.IsNullOrWhiteSpace(task.FeatureBranch) ? task.FeatureBranch : $"feature/task-{task.Id}";
+        var isVerifyOnBaseBranch = context.Pipeline?.ExecutionMode == WorkflowExecutionMode.VerifyOnBaseBranch;
+        var branchName = isVerifyOnBaseBranch
+            ? string.Empty
+            : (!string.IsNullOrWhiteSpace(task.FeatureBranch) ? task.FeatureBranch : $"feature/task-{task.Id}");
+
+        var epicVerificationRound = context.DataBag.Get<int?>(PipelineDataBagKeys.EpicVerificationRound) ?? 1;
+        var epicLedgerEntries = context.DataBag.Get<List<EpicChildTaskLedgerEntry>>(PipelineDataBagKeys.EpicChildLedger);
+        var epicLedger = epicLedgerEntries != null
+            ? EpicVerificationContextBuilder.FormatChildLedgerMarkdown(epicLedgerEntries)
+            : null;
+        var baselineResults = isVerifyOnBaseBranch
+            ? (context.DataBag.Get<string>(PipelineDataBagKeys.EpicBaselineSummary) ?? EpicVerificationContextBuilder.FormatBaselineResultsMarkdown(context.DataBag))
+            : null;
+        var priorRounds = context.DataBag.Get<List<EpicVerificationRoundRecord>>(PipelineDataBagKeys.EpicVerificationRounds);
+        var priorRoundsMarkdown = priorRounds is { Count: > 0 }
+            ? EpicVerificationContextBuilder.FormatPriorRoundsMarkdown(priorRounds)
+            : null;
 
         var repoPath = !string.IsNullOrWhiteSpace(context.WorkingDirectory)
             ? context.WorkingDirectory
@@ -129,7 +145,11 @@ public static class DefaultBootstrapPromptBuilder
                 path_scope_feedback = string.IsNullOrWhiteSpace(pathScopeFeedback) ? null : pathScopeFeedback,
                 answered_questions = answeredQuestions is { Count: > 0 } ? answeredQuestions : null,
                 build_command = buildCommand,
-                test_command = testCommand
+                test_command = testCommand,
+                verification_round = epicVerificationRound,
+                epic_ledger = string.IsNullOrWhiteSpace(epicLedger) ? null : epicLedger,
+                baseline_results = string.IsNullOrWhiteSpace(baselineResults) ? null : baselineResults,
+                prior_verification_rounds = string.IsNullOrWhiteSpace(priorRoundsMarkdown) ? null : priorRoundsMarkdown
             }
         };
 

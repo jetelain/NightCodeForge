@@ -36,4 +36,5 @@ public static class DeterministicStageConstants
     public const string UnavailableCommandSuffix = " (unavailable)";
     public const string FailedIgnoredCommandSuffix = " (failed, ignored)";
     public const string CoverageEvaluationCommand = "coverage evaluation";
+    public const string SkippedDueToBuildFailureMessage = "Skipped because build failed.";
 }

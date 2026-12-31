@@ -754,11 +754,11 @@ public class AppDbContextTests : IDisposable
         Assert.Equal(firstResult.Id, secondResult.Id);
         Assert.Equal("Custom description", secondResult.Description);
 
-        // Verify total count in database (standard-3-agent with 6 stages + docs-and-skills with 4 stages)
+        // Verify total count in database (standard-3-agent with 6 stages + docs-and-skills with 4 stages + epic-verification with 2 stages)
         var totalWorkflows = await context.WorkflowDefinitions.CountAsync();
         var totalStages = await context.StageDefinitions.CountAsync();
-        Assert.Equal(2, totalWorkflows);
-        Assert.Equal(10, totalStages);
+        Assert.Equal(3, totalWorkflows);
+        Assert.Equal(12, totalStages);
     }
 
     [Fact]

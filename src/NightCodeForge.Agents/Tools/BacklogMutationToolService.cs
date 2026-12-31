@@ -624,6 +624,17 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             }
 
             var kind = TaskHierarchyValidator.ParseKind(proposal.Kind) ?? TaskKind.Task;
+
+            // Default non-Epic proposals in an Epic-linked Ideation session to the linked Epic parent.
+            if (!scope.IsTriage &&
+                scope.SessionTaskId is > 0 &&
+                kind != TaskKind.Epic &&
+                !proposal.ParentTaskId.HasValue &&
+                string.IsNullOrWhiteSpace(proposal.ParentRef))
+            {
+                proposal = proposal with { ParentTaskId = scope.SessionTaskId.Value };
+            }
+
             if (kind == TaskKind.Epic && (proposal.ParentTaskId.HasValue || !string.IsNullOrWhiteSpace(proposal.ParentRef)))
             {
                 throw new TaskHierarchyValidationException(
@@ -668,10 +679,10 @@ public sealed class BacklogMutationToolService : IBacklogMutationToolService
             prepared.Add((i, proposal, kind, resolvedWorkflowId));
         }
 
-        bool needsWorkspaceTasks = proposals.Any(p =>
-            p.DependsOnTitles is { Count: > 0 } ||
-            p.ParentTaskId.HasValue ||
-            !string.IsNullOrWhiteSpace(p.ParentRef));
+        bool needsWorkspaceTasks = prepared.Any(e =>
+            e.Proposal.DependsOnTitles is { Count: > 0 } ||
+            e.Proposal.ParentTaskId.HasValue ||
+            !string.IsNullOrWhiteSpace(e.Proposal.ParentRef));
         IReadOnlyList<ForgeTask> workspaceTasks = needsWorkspaceTasks
             ? await _taskRepository.GetByWorkspaceIdAsync(scope.WorkspaceId, cancellationToken) ?? Array.Empty<ForgeTask>()
             : Array.Empty<ForgeTask>();

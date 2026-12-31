@@ -39,6 +39,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
     private readonly int? _buildTimeoutSeconds;
     private readonly int? _testTimeoutSeconds;
     private readonly bool _isReadOnly;
+    private readonly bool _allowVerificationCommands;
     private readonly string _workspaceRoot;
     private readonly LocalOptimizationFlags _optimizationFlags;
     private readonly Action<BashExecutionAuditEntry>? _onBashExecutionAudited;
@@ -68,6 +69,7 @@ public sealed class SandboxBashToolModule : IAgentToolModule
         _buildTimeoutSeconds = scope.BuildTimeoutSeconds;
         _testTimeoutSeconds = scope.TestTimeoutSeconds;
         _isReadOnly = scope.IsReadOnly;
+        _allowVerificationCommands = scope.AllowVerificationCommandsInReadOnlyScope;
         _workspaceRoot = scope.WorkspaceRoot ?? string.Empty;
         _optimizationFlags = scope.OptimizationFlags ?? new LocalOptimizationFlags();
         _onBashExecutionAudited = scope.OnBashExecutionAudited;
@@ -193,7 +195,9 @@ public sealed class SandboxBashToolModule : IAgentToolModule
 
         if (IsEffectiveReadOnly)
         {
-            var (isAllowed, errorMsg) = ReadOnlyCommandValidator.ValidateCommand(command);
+            var (isAllowed, errorMsg) = _allowVerificationCommands
+                ? ReadOnlyCommandValidator.ValidateVerificationCommand(command)
+                : ReadOnlyCommandValidator.ValidateCommand(command);
             if (!isAllowed)
             {
                 _logger.LogWarning("CanonicalTools.bash: Read-only command violation: '{Command}'. Reason: {Error}", _secretRedactor.Redact(command), errorMsg);

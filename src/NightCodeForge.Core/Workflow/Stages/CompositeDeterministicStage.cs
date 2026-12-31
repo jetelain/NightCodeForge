@@ -90,9 +90,58 @@ public class CompositeDeterministicStage : IWorkflowStage
         context.DataBag.Remove(PipelineDataBagKeys.StageCommands(StageId));
 
         var convId = context.CurrentConversation?.Id;
+        var buildFailed = false;
 
         foreach (var key in stageKeys)
         {
+            var normalizedKey = key.Trim().ToLowerInvariant();
+            if (!Config.FailOnError && buildFailed &&
+                (normalizedKey == DeterministicStageConstants.TestSubStage ||
+                 normalizedKey == DeterministicStageConstants.TestWithCoverageSubStage))
+            {
+                var skippedMessage = DeterministicStageConstants.SkippedDueToBuildFailureMessage;
+                commandList.Add(new StageCommandExecution(skippedMessage, skippedMessage, key, false, 0));
+                context.DataBag.Set(PipelineDataBagKeys.TestFailureReason, skippedMessage);
+
+                if (convId.HasValue)
+                {
+                    try
+                    {
+                        await _taskRepository.AddConversationTurnAsync(
+                            convId.Value,
+                            StageTurnRole.ToolResult,
+                            content: skippedMessage,
+                            toolName: $"{StageId}-{key}",
+                            toolArguments: skippedMessage,
+                            toolResult: skippedMessage,
+                            durationMs: 0,
+                            isError: true,
+                            cancellationToken: cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed recording skipped ToolResult turn for {SubStage} in conversation #{ConvId}", key, convId.Value);
+                    }
+                }
+
+                try
+                {
+                    await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                    {
+                        TaskId = context.ForgeTask.Id,
+                        Level = LogLevel.Warning,
+                        Message = $"[Deterministic] Sub-stage '{key}': {skippedMessage}",
+                        Timestamp = DateTime.UtcNow
+                    }, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Failed recording skipped execution log for {SubStage} in task #{TaskId}", key, context.ForgeTask.Id);
+                }
+
+                continue;
+            }
+
             var subStage = ResolveSubStage(key);
             var toolStageName = !string.IsNullOrWhiteSpace(key) ? $"{StageId}-{key}" : StageId;
             var initialCmd = ResolveInitialCommand(subStage, key, context);
@@ -233,6 +282,11 @@ public class CompositeDeterministicStage : IWorkflowStage
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Failed broadcasting ToolCompleted for {ToolName} in task #{TaskId}", toolStageName, context.ForgeTask.Id);
+            }
+
+            if (!result.IsSuccess && normalizedKey == DeterministicStageConstants.BuildSubStage)
+            {
+                buildFailed = true;
             }
 
             if (!result.IsSuccess && Config.FailOnError)

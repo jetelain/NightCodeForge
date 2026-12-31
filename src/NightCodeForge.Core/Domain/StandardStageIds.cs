@@ -14,4 +14,6 @@ public static class StandardStageIds
     public const string Triage = "triage";
     public const string Merge = "merge";
     public const string Ideation = "ideation";
+    public const string EpicIntegratedBaseline = "epic-integrated-baseline";
+    public const string EpicGoalAudit = "epic-goal-audit";
 }

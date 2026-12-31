@@ -1,5 +1,6 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
@@ -92,6 +93,7 @@ public class TaskOrchestrator : ITaskOrchestrator
         CohortExitReason cohortExitReason = CohortExitReason.Aborted;
         var lockAcquired = false;
         int? parentEpicIdToReevaluate = null;
+        ForgeTask? verifiedEpicToCascade = null;
 
         try
         {
@@ -251,12 +253,14 @@ public class TaskOrchestrator : ITaskOrchestrator
 
             // Resolve workflow pipeline before GitHub issue claim so non-task-review initial stages still trigger first-run claim.
             var pipeline = await _mergeAndCascadeCoordinator.GetPipelineAsync(task, cancellationToken);
+            var isVerifyOnBaseBranch = pipeline.ExecutionMode == WorkflowExecutionMode.VerifyOnBaseBranch;
 
             var isGitHubLinkedTask = string.Equals(task.ExternalSource, GitHubSyncConstants.ExternalSourceGitHub, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrWhiteSpace(task.ExternalReferenceId);
             var canAutoCreateGitHubIssue = workspace.GitHubSettings is { Enabled: true, TaskMirroringEnabled: true, CreateGitHubIssuesForLocalTasks: true }
                 && string.IsNullOrWhiteSpace(task.ExternalReferenceId);
-            if (!task.HasExecutionRun
+            if (!isVerifyOnBaseBranch
+                && !task.HasExecutionRun
                 && (string.IsNullOrWhiteSpace(task.CurrentStageId) || string.Equals(task.CurrentStageId, pipeline.InitialStage?.StageId, StringComparison.OrdinalIgnoreCase))
                 && (isGitHubLinkedTask || canAutoCreateGitHubIssue))
             {
@@ -278,19 +282,30 @@ public class TaskOrchestrator : ITaskOrchestrator
             // 3. Branch & Environment Setup
             try
             {
-                await _workspacePreparer.PrepareTaskBranchAndMirrorAsync(
-                    workspace,
-                    task,
-                    async (previousBaseBranch, resolvedBaseBranch, ct) =>
-                    {
-                        await _taskRepository.UpdateWithHistoryAsync(
-                            task,
-                            dependsOn: null,
-                            changedBy: AuditActors.TaskOrchestrator,
-                            reason: $"Resolved BaseBranch from \"{previousBaseBranch}\" to workspace default \"{resolvedBaseBranch}\"",
-                            cancellationToken: ct);
-                    },
-                    cancellationToken);
+                Task OnBaseBranchResolvedAsync(string previousBaseBranch, string resolvedBaseBranch, CancellationToken ct) =>
+                    _taskRepository.UpdateWithHistoryAsync(
+                        task,
+                        dependsOn: null,
+                        changedBy: AuditActors.TaskOrchestrator,
+                        reason: $"Resolved BaseBranch from \"{previousBaseBranch}\" to workspace default \"{resolvedBaseBranch}\"",
+                        cancellationToken: ct);
+
+                if (isVerifyOnBaseBranch)
+                {
+                    await _workspacePreparer.PrepareVerificationCheckoutAsync(
+                        workspace,
+                        task,
+                        OnBaseBranchResolvedAsync,
+                        cancellationToken);
+                }
+                else
+                {
+                    await _workspacePreparer.PrepareTaskBranchAndMirrorAsync(
+                        workspace,
+                        task,
+                        OnBaseBranchResolvedAsync,
+                        cancellationToken);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -667,7 +682,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                                     if (string.IsNullOrEmpty(resumeMemory))
                                     {
                                         IEnumerable<Conversation>? latestStageConvs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
-                                        latestStageConvs ??= task.Conversations;
+                                        latestStageConvs ??= task.Conversations?.Where(c => c.ConversationType == ConversationType.StageRun);
                                         if (_lifecycleMutationCoordinator.CanRestoreCheckpointMemory(latestStageConvs, lastCheckpoint, stage.StageId))
                                         {
                                             resumeMemory = lastCheckpoint!.SerializedMemory;
@@ -675,11 +690,17 @@ public class TaskOrchestrator : ITaskOrchestrator
                                     }
 
                                     var reviewDiffStat = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.ReviewDiffStat);
-                                    if (string.IsNullOrWhiteSpace(reviewDiffStat) &&
+                                    if (!isVerifyOnBaseBranch &&
+                                        string.IsNullOrWhiteSpace(reviewDiffStat) &&
                                         (IsReviewStage(stage) || IsPostReviewDeterministicStage(pipeline, stage)))
                                     {
                                         await _workspacePreparer.PopulateReviewDiffsAsync(workspace, task, pipelineContext, cancellationToken);
                                         reviewDiffStat = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.ReviewDiffStat);
+                                    }
+
+                                    if (isVerifyOnBaseBranch)
+                                    {
+                                        await PopulateEpicVerificationContextAsync(task, workspace, pipelineContext.DataBag, cancellationToken);
                                     }
 
                                     SyntheticPrimingExecution? syntheticPriming = null;
@@ -1138,12 +1159,19 @@ public class TaskOrchestrator : ITaskOrchestrator
                 var isStageCancelledOrPaused = result.IsCancelled || (cancellationToken.IsCancellationRequested && !result.IsSuccess);
 
                 // Auto-persist any backlog proposals emitted by triage or discovery agents (propose_tasks)
+                IReadOnlyList<int> createdProposalIds = Array.Empty<int>();
                 var pendingProposals = !isStageCancelledOrPaused
                     ? pipelineContext.DataBag.Get<List<TaskProposal>>(PipelineDataBagKeys.PendingProposals)
                     : null;
                 if (pendingProposals != null && pendingProposals.Count > 0)
                 {
-                    await PersistPendingProposalsAsync(pendingProposals, workspace, task, stage, cancellationToken);
+                    createdProposalIds = await PersistPendingProposalsAsync(
+                        pendingProposals,
+                        workspace,
+                        task,
+                        stage,
+                        isVerifyOnBaseBranch,
+                        cancellationToken);
                     pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingProposals);
                 }
 
@@ -1152,7 +1180,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                 var hasAuthoritativeDiskSync = false;
 
                 // Read back all disk modifications to tasks using single authority (TaskMarkdownSyncService)
-                if (!isStageCancelledOrPaused && !string.IsNullOrWhiteSpace(targetSyncPath) && Directory.Exists(targetSyncPath))
+                if (!isVerifyOnBaseBranch && !isStageCancelledOrPaused && !string.IsNullOrWhiteSpace(targetSyncPath) && Directory.Exists(targetSyncPath))
                 {
                     var stageReason = result.NeedsClarification
                         ? $"Stage '{stage.StageId}' pausing for human clarification"
@@ -1419,7 +1447,8 @@ public class TaskOrchestrator : ITaskOrchestrator
                 }
 
                 // Non-empty diff artifact gate: a stage requiring repository changes that "succeeds" with an empty diff is a false completion.
-                if (stage.RequiresNonEmptyDiff &&
+                if (!isVerifyOnBaseBranch &&
+                    stage.RequiresNonEmptyDiff &&
                     result.IsSuccess && !isStageCancelledOrPaused && !result.NeedsClarification &&
                     pipelineContext.DataBag.Get<List<string>>(PipelineDataBagKeys.ConflictFiles) is not { Count: > 0 })
                 {
@@ -1633,18 +1662,21 @@ public class TaskOrchestrator : ITaskOrchestrator
                     var summaryPrompt = string.Join("; ", result.ClarificationQuestions.Select(q => q.Prompt));
 
                     string commitHash = string.Empty;
-                    try
+                    if (!isVerifyOnBaseBranch)
                     {
-                        commitHash = await _workspacePreparer.CreateWipCheckpointAsync(
-                            workspace,
-                            task.Id,
-                            stage.StageId,
-                            $"WIP checkpoint before human clarification ({result.ClarificationQuestions.Count} question(s)): {summaryPrompt}",
-                            cancellationToken);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        _logger.LogWarning(ex, "Failed creating WIP checkpoint commit for task #{TaskId}", task.Id);
+                        try
+                        {
+                            commitHash = await _workspacePreparer.CreateWipCheckpointAsync(
+                                workspace,
+                                task.Id,
+                                stage.StageId,
+                                $"WIP checkpoint before human clarification ({result.ClarificationQuestions.Count} question(s)): {summaryPrompt}",
+                                cancellationToken);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            _logger.LogWarning(ex, "Failed creating WIP checkpoint commit for task #{TaskId}", task.Id);
+                        }
                     }
 
                     var checkpoint = new StageCheckpoint
@@ -1671,7 +1703,14 @@ public class TaskOrchestrator : ITaskOrchestrator
                     await _taskRepository.UpdateAsync(task, cancellationToken: cancellationToken);
                     await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, cancellationToken);
                     await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, true, cancellationToken);
-                    await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+                    if (isVerifyOnBaseBranch)
+                    {
+                        await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+                    }
+                    else
+                    {
+                        await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+                    }
                     await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
 
                     await _taskRepository.AddExecutionLogAsync(new ExecutionLog
@@ -1841,18 +1880,21 @@ public class TaskOrchestrator : ITaskOrchestrator
                     }
 
                     string commitHash = string.Empty;
-                    try
+                    if (!isVerifyOnBaseBranch)
                     {
-                        commitHash = await _workspacePreparer.CreateWipCheckpointAsync(
-                            workspace,
-                            task.Id,
-                            stage.StageId,
-                            $"Completed stage '{stage.StageId}'",
-                            cancellationToken);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        _logger.LogWarning(ex, "Failed creating stage completion checkpoint commit for task #{TaskId}", task.Id);
+                        try
+                        {
+                            commitHash = await _workspacePreparer.CreateWipCheckpointAsync(
+                                workspace,
+                                task.Id,
+                                stage.StageId,
+                                $"Completed stage '{stage.StageId}'",
+                                cancellationToken);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            _logger.LogWarning(ex, "Failed creating stage completion checkpoint commit for task #{TaskId}", task.Id);
+                        }
                     }
 
                     var checkpoint = new StageCheckpoint
@@ -1876,7 +1918,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                         pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
                     }
 
-                    if (IsConflictTargetStage(pipeline, stage))
+                    if (!isVerifyOnBaseBranch && IsConflictTargetStage(pipeline, stage))
                     {
                         await _workspacePreparer.PopulateReviewDiffsAsync(workspace, task, pipelineContext, cancellationToken);
                     }
@@ -1913,7 +1955,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                         currentExecutingStage = nextStage;
                         currentExecutingProfile = null;
 
-                        if (IsReviewStage(nextStage) || IsPostReviewDeterministicStage(pipeline, nextStage))
+                        if (!isVerifyOnBaseBranch && (IsReviewStage(nextStage) || IsPostReviewDeterministicStage(pipeline, nextStage)))
                         {
                             await _workspacePreparer.PopulateReviewDiffsAsync(workspace, task, pipelineContext, cancellationToken);
                         }
@@ -1926,7 +1968,14 @@ public class TaskOrchestrator : ITaskOrchestrator
                             reason: $"Stage '{stage.StageId}' completed. Advanced to '{nextStage.StageId}'. Status: {task.Status}",
                             cancellationToken: cancellationToken);
                         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, cancellationToken);
-                        await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+                        if (isVerifyOnBaseBranch)
+                        {
+                            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+                        }
+                        else
+                        {
+                            await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+                        }
 
                         bool isSameCohort = IsSameCohort(stage.QueueTier, nextStage.QueueTier);
                         if (isSameCohort)
@@ -1949,6 +1998,21 @@ public class TaskOrchestrator : ITaskOrchestrator
                     }
                     else
                     {
+                        if (isVerifyOnBaseBranch)
+                        {
+                            verifiedEpicToCascade = await HandleVerifyOnBaseBranchTerminalCompletionAsync(
+                                task,
+                                workspace,
+                                pipeline,
+                                pipelineContext,
+                                stage,
+                                currentExecutingProfile?.ModelName,
+                                createdProposalIds,
+                                cancellationToken);
+                            cohortExitReason = CohortExitReason.CohortCompleted;
+                            return;
+                        }
+
                         // Gate 2: Pre-Review / Ready Gate Verification
                         var gate2Outcome = await _mergeAndCascadeCoordinator.CheckAndSyncGate2MergeabilityAsync(
                             task,
@@ -2439,6 +2503,19 @@ public class TaskOrchestrator : ITaskOrchestrator
                     _logger.LogWarning(epicEx, "Failed re-evaluating parent Epic #{EpicId} after task #{TaskId} exited.", parentEpicIdToReevaluate.Value, taskId);
                 }
             }
+
+            // Cascade unblock dependents of a directly-closed verified Epic strictly AFTER releasing locks.
+            if (verifiedEpicToCascade != null)
+            {
+                try
+                {
+                    await _mergeAndCascadeCoordinator.CascadeUnblockDependentsAsync(verifiedEpicToCascade, CancellationToken.None);
+                }
+                catch (Exception cascadeEx)
+                {
+                    _logger.LogWarning(cascadeEx, "Failed cascade-unblocking dependents after verified Epic #{EpicId} closed.", verifiedEpicToCascade.Id);
+                }
+            }
         }
     }
 
@@ -2481,6 +2558,9 @@ public class TaskOrchestrator : ITaskOrchestrator
         _lifecycleMutationCoordinator.CancelExecution(taskId);
         return _mergeAndCascadeCoordinator.CloseExternallyMergedTaskAsync(taskId, AuditActors.User, cancellationToken);
     }
+
+    public Task<CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment = null, CancellationToken cancellationToken = default) =>
+        _mergeAndCascadeCoordinator.ApproveAndCloseEpicAsync(epicTaskId, reviewComment, cancellationToken);
 
     public Task<bool> RestartTaskPipelineAsync(
         int taskId,
@@ -3168,7 +3248,14 @@ public class TaskOrchestrator : ITaskOrchestrator
             cancellationToken: cancellationToken);
         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Failed, cancellationToken);
         await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
-        await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+        if (pipelineContext.Pipeline?.ExecutionMode == WorkflowExecutionMode.VerifyOnBaseBranch)
+        {
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+        }
+        else
+        {
+            await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+        }
         await _taskRepository.AddExecutionLogAsync(new ExecutionLog
         {
             TaskId = task.Id,
@@ -4074,13 +4161,230 @@ public class TaskOrchestrator : ITaskOrchestrator
         }
     }
 
-    private async Task PersistPendingProposalsAsync(
+    private async Task PopulateEpicVerificationContextAsync(
+        ForgeTask epic,
+        Workspace workspace,
+        PipelineDataBag dataBag,
+        CancellationToken cancellationToken)
+    {
+        var ledger = await EpicVerificationContextBuilder.BuildChildLedgerAsync(
+            epic,
+            workspace,
+            _taskRepository,
+            _workspacePreparer.GetCommitDiffSafeAsync,
+            _logger,
+            cancellationToken);
+
+        EpicVerificationContextBuilder.PopulateDataBag(dataBag, ledger);
+    }
+
+    private async Task<ForgeTask?> HandleVerifyOnBaseBranchTerminalCompletionAsync(
+        ForgeTask task,
+        Workspace workspace,
+        IWorkflowPipeline pipeline,
+        PipelineContext pipelineContext,
+        IWorkflowStage stage,
+        string? modelId,
+        IReadOnlyList<int> createdProposalIds,
+        CancellationToken cancellationToken)
+    {
+        var bag = pipelineContext.DataBag;
+        var reportBody = bag.Get<string>(PipelineDataBagKeys.StageSummary(stage.StageId))
+            ?? bag.Get<string>(PipelineDataBagKeys.EpicBaselineSummary)
+            ?? "Epic business-goal verification completed.";
+
+        var roundRecord = EpicVerificationContextBuilder.BuildRoundRecord(
+            bag,
+            stage.StageId,
+            modelId,
+            reportBody,
+            createdProposalIds);
+
+        var rounds = bag.Get<List<EpicVerificationRoundRecord>>(PipelineDataBagKeys.EpicVerificationRounds)
+            ?? new List<EpicVerificationRoundRecord>();
+        rounds.Add(roundRecord);
+        bag.Set(PipelineDataBagKeys.EpicVerificationRounds, rounds);
+
+        await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, "epic-verification-completed", cancellationToken);
+        await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, "epic-verification-completed", CancellationToken.None);
+
+        if (roundRecord.Verdict == EpicVerificationVerdict.GapsFound)
+        {
+            var initialStageId = pipeline.InitialStage?.StageId
+                ?? throw new WorkflowValidationException($"Workflow does not define an initial stage for Epic #{task.Id}.");
+
+            var proposedIdsSummary = string.Join(", ", roundRecord.ProposedTaskIds.Select(id => $"#{id}"));
+            var nextRound = roundRecord.RoundIndex + 1;
+            var gapsReason =
+                $"Epic verification round #{roundRecord.RoundIndex} found gaps ({proposedIdsSummary}). Verdict: GapsFound. Re-gated in Open for round #{nextRound}.";
+
+            bag.Set(PipelineDataBagKeys.EpicVerificationRound, nextRound);
+            ClearTransientVerificationRoundKeys(bag, stage.StageId);
+            pipelineContext.RetryCount = 0;
+            pipelineContext.StageRetries.Clear();
+
+            task.Status = TaskOverallStatus.Open;
+            task.CurrentStageId = initialStageId;
+            task.HasExecutionRun = false;
+            task.MaxExecutedStageOrder = 0;
+            task.LastHangfireJobId = null;
+            task.IsWaitingForHuman = false;
+            task.InterruptedStageId = null;
+            task.InterruptedAgentProfileId = null;
+            task.PipelineDataJson = bag.ToJson();
+
+            await _taskRepository.UpdateWithHistoryAsync(
+                task,
+                dependsOn: null,
+                changedBy: AuditActors.TaskOrchestrator,
+                reason: gapsReason,
+                cancellationToken: cancellationToken);
+            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Open, cancellationToken);
+            await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+            await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+            {
+                TaskId = task.Id,
+                StageId = stage.StageId,
+                Level = LogLevel.Information,
+                Source = AuditActors.TaskOrchestrator,
+                Message = gapsReason,
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
+            return null;
+        }
+
+        var passedReason =
+            $"Epic verification round #{roundRecord.RoundIndex} passed (0 follow-up proposals; build={(roundRecord.BuildSucceeded ? "succeeded" : "failed")}, tests={roundRecord.TestsPassed}/{roundRecord.TestsTotal}).";
+
+        if (task.MergeMode == MergeMode.Automatic)
+        {
+            var stageRunConversations = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken)
+                ?? Array.Empty<Conversation>();
+            foreach (var conversation in stageRunConversations.Where(c =>
+                c.ConversationType == ConversationType.StageRun
+                && c.Status is StageExecutionStatus.Running or StageExecutionStatus.WaitingForHuman or StageExecutionStatus.Interrupted or StageExecutionStatus.Pending))
+            {
+                await _taskRepository.CompleteConversationAsync(
+                    conversation.Id,
+                    StageExecutionStatus.Completed,
+                    summary: passedReason,
+                    cancellationToken: cancellationToken);
+            }
+
+            task.LastHangfireJobId = null;
+            TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Closed, clearCurrentStageId: true);
+            pipelineContext.SyncDataBagToTask();
+
+            await _taskRepository.UpdateWithHistoryAsync(
+                task,
+                dependsOn: null,
+                changedBy: AuditActors.TaskOrchestrator,
+                reason: $"{passedReason} Auto-closed without Git merge (MergeMode.Automatic).",
+                cancellationToken: cancellationToken);
+            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Closed, cancellationToken);
+            await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+            await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, task, cancellationToken);
+            await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+            {
+                TaskId = task.Id,
+                StageId = stage.StageId,
+                Level = LogLevel.Information,
+                Source = AuditActors.TaskOrchestrator,
+                Message = $"{passedReason} Auto-closed without Git merge.",
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
+            return task;
+        }
+
+        task.Status = TaskOverallStatus.Ready;
+        task.LastHangfireJobId = null;
+        pipelineContext.SyncDataBagToTask();
+
+        await _taskRepository.UpdateWithHistoryAsync(
+            task,
+            dependsOn: null,
+            changedBy: AuditActors.TaskOrchestrator,
+            reason: $"{passedReason} Awaiting maintainer sign-off in Ready.",
+            cancellationToken: cancellationToken);
+        await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Ready, cancellationToken);
+        await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, task, cancellationToken);
+        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+        {
+            TaskId = task.Id,
+            StageId = stage.StageId,
+            Level = LogLevel.Information,
+            Source = AuditActors.TaskOrchestrator,
+            Message = $"{passedReason} Awaiting maintainer approval to close Epic #{task.Id}.",
+            Timestamp = DateTime.UtcNow
+        }, cancellationToken);
+
+        return null;
+    }
+
+    private static void ClearTransientVerificationRoundKeys(PipelineDataBag bag, string terminalStageId)
+    {
+        bag.Remove(PipelineDataBagKeys.StageSummary(terminalStageId));
+        bag.Remove(PipelineDataBagKeys.StageCommand(terminalStageId));
+        bag.Remove(PipelineDataBagKeys.StageCommands(terminalStageId));
+        bag.Remove(PipelineDataBagKeys.StageOutput(terminalStageId));
+        bag.Remove(PipelineDataBagKeys.StageToolResultMetadata(terminalStageId));
+        bag.Remove(PipelineDataBagKeys.StageSummary(StandardStageIds.EpicIntegratedBaseline));
+        bag.Remove(PipelineDataBagKeys.StageSummary(StandardStageIds.EpicGoalAudit));
+        bag.Remove(PipelineDataBagKeys.StageCommand(StandardStageIds.EpicIntegratedBaseline));
+        bag.Remove(PipelineDataBagKeys.StageCommands(StandardStageIds.EpicIntegratedBaseline));
+        bag.Remove(PipelineDataBagKeys.StageOutput(StandardStageIds.EpicIntegratedBaseline));
+        bag.Remove(PipelineDataBagKeys.StageToolResultMetadata(StandardStageIds.EpicIntegratedBaseline));
+        bag.Remove(PipelineDataBagKeys.StageCommand(StandardStageIds.EpicGoalAudit));
+        bag.Remove(PipelineDataBagKeys.StageCommands(StandardStageIds.EpicGoalAudit));
+        bag.Remove(PipelineDataBagKeys.StageOutput(StandardStageIds.EpicGoalAudit));
+        bag.Remove(PipelineDataBagKeys.StageToolResultMetadata(StandardStageIds.EpicGoalAudit));
+        bag.Remove(PipelineDataBagKeys.CompilerErrors);
+        bag.Remove(PipelineDataBagKeys.FailedTests);
+        bag.Remove(PipelineDataBagKeys.FailedTestsTruncated);
+        bag.Remove(PipelineDataBagKeys.TestsCurrentTotal);
+        bag.Remove(PipelineDataBagKeys.TestsCurrentPassed);
+        bag.Remove(PipelineDataBagKeys.TestsCurrentFailed);
+        bag.Remove(PipelineDataBagKeys.TestsCurrentDurationMs);
+        bag.Remove(PipelineDataBagKeys.TestsTotal);
+        bag.Remove(PipelineDataBagKeys.TestsPassed);
+        bag.Remove(PipelineDataBagKeys.TestsFailed);
+        bag.Remove(PipelineDataBagKeys.TestsDurationMs);
+        bag.Remove(PipelineDataBagKeys.BuildFailureReason);
+        bag.Remove(PipelineDataBagKeys.TestFailureReason);
+        bag.Remove(PipelineDataBagKeys.RetryCount);
+        bag.Remove(PipelineDataBagKeys.StageRetries);
+        bag.Remove(PipelineDataBagKeys.LoopBackId);
+        bag.Remove(PipelineDataBagKeys.LastHumanAnswer);
+        bag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
+        bag.Remove(PipelineDataBagKeys.ReviewerFeedback);
+        bag.Remove(PipelineDataBagKeys.EpicBaselineSummary);
+        bag.Remove(PipelineDataBagKeys.EpicBaselineBuildSucceeded);
+        bag.Remove(PipelineDataBagKeys.EpicChildLedger);
+        bag.Remove(PipelineDataBagKeys.EpicVerificationContext);
+        bag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+        bag.Remove(PipelineDataBagKeys.SerializedMemory);
+        bag.Remove(PipelineDataBagKeys.RecoveredSerializedMemory);
+    }
+
+    private async Task<IReadOnlyList<int>> PersistPendingProposalsAsync(
         IReadOnlyList<TaskProposal> pendingProposals,
         Workspace workspace,
         ForgeTask parentStageTask,
         IWorkflowStage stage,
+        bool isVerifyOnBaseBranch,
         CancellationToken cancellationToken)
     {
+        var createdIds = new List<int>(pendingProposals.Count);
         var prepared = new List<(
             int OriginalIndex,
             TaskProposal Proposal,
@@ -4093,6 +4397,15 @@ public class TaskOrchestrator : ITaskOrchestrator
             var p = pendingProposals[i];
             var kind = TaskHierarchyValidator.ParseKind(p.Kind) ?? TaskKind.Task;
 
+            // Default follow-up tasks proposed during an Epic's VerifyOnBaseBranch run to the Epic as parent.
+            if (isVerifyOnBaseBranch &&
+                kind != TaskKind.Epic &&
+                !p.ParentTaskId.HasValue &&
+                string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                p = p with { ParentTaskId = parentStageTask.Id };
+            }
+
             if (kind == TaskKind.Epic && (p.ParentTaskId.HasValue || !string.IsNullOrWhiteSpace(p.ParentRef)))
             {
                 throw new TaskHierarchyValidationException(
@@ -4100,10 +4413,14 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             int? resolvedWorkflowId = null;
-            if (!string.IsNullOrWhiteSpace(p.Workflow))
+            var requestedWorkflow = !string.IsNullOrWhiteSpace(p.Workflow)
+                ? p.Workflow
+                : (isVerifyOnBaseBranch && kind != TaskKind.Epic ? StandardWorkflowDefinitions.Standard3AgentCode : null);
+
+            if (!string.IsNullOrWhiteSpace(requestedWorkflow))
             {
                 resolvedWorkflowId = await _lifecycleMutationCoordinator.ResolveWorkflowIdByCodeAsync(
-                    p.Workflow,
+                    requestedWorkflow,
                     workspace.Id,
                     cancellationToken);
             }
@@ -4115,7 +4432,17 @@ public class TaskOrchestrator : ITaskOrchestrator
                 Kind = kind,
                 WorkflowId = resolvedWorkflowId
             };
-            await _mergeAndCascadeCoordinator.GetPipelineAsync(probeTask, cancellationToken);
+            var probePipeline = await _mergeAndCascadeCoordinator.GetPipelineAsync(probeTask, cancellationToken);
+            if (kind == TaskKind.Epic && probePipeline.ExecutionMode != WorkflowExecutionMode.VerifyOnBaseBranch)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Proposed Epic '{p.Title}' requires a workflow with ExecutionMode '{WorkflowExecutionMode.VerifyOnBaseBranch}', but resolved workflow uses '{probePipeline.ExecutionMode}'.");
+            }
+            if (kind != TaskKind.Epic && probePipeline.ExecutionMode == WorkflowExecutionMode.VerifyOnBaseBranch)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Proposed task '{p.Title}' (kind '{kind}') cannot use a '{WorkflowExecutionMode.VerifyOnBaseBranch}' workflow.");
+            }
             resolvedWorkflowId = probeTask.WorkflowId;
 
             var resolvedAttachmentIds = await ResolveExistingWorkspaceAttachmentIdsAsync(
@@ -4127,13 +4454,18 @@ public class TaskOrchestrator : ITaskOrchestrator
             prepared.Add((i, p, kind, resolvedWorkflowId, resolvedAttachmentIds));
         }
 
-        // Load existing workspace tasks for external parent reference resolution only if needed.
-        var needsParentLookup = prepared.Any(x => x.Proposal.ParentTaskId.HasValue || !string.IsNullOrWhiteSpace(x.Proposal.ParentRef));
-        IReadOnlyList<ForgeTask> existingTasks = needsParentLookup
+        // Load existing workspace tasks for parent or dependency resolution when needed.
+        var needsWorkspaceLookup = prepared.Any(x =>
+            x.Proposal.ParentTaskId.HasValue ||
+            !string.IsNullOrWhiteSpace(x.Proposal.ParentRef) ||
+            x.Proposal.DependsOnTitles is { Count: > 0 } ||
+            x.Proposal.DependsOnIds is { Count: > 0 });
+        IReadOnlyList<ForgeTask> existingTasks = needsWorkspaceLookup
             ? await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken) ?? Array.Empty<ForgeTask>()
             : Array.Empty<ForgeTask>();
 
         var createdById = new Dictionary<int, ForgeTask>();
+        var createdByOriginalIndex = new Dictionary<int, ForgeTask>();
         var createdBySlug = new Dictionary<string, ForgeTask>(StringComparer.OrdinalIgnoreCase);
         var createdByTitle = new Dictionary<string, ForgeTask>(StringComparer.OrdinalIgnoreCase);
         var existingById = existingTasks.ToDictionary(t => t.Id);
@@ -4280,6 +4612,10 @@ public class TaskOrchestrator : ITaskOrchestrator
                 $"Parent reference '{rawRef}' for proposed task '{p.Title}' does not match any task in the proposal batch or workspace #{workspace.Id}.");
         }
 
+        // Pre-validate full in-memory dependency graph (existing tasks, intra-batch titles/slugs,
+        // resolved parent-Epic deadlock prevention, self-dependencies, and cycles) BEFORE inserting any task.
+        ValidateProposalDependencyGraph(prepared, existingTasks, existingById, isVerifyOnBaseBranch, parentStageTask, workspace.Id);
+
         // 2-pass creation: Epics first so intra-batch children can resolve their parent database IDs.
         var ordered = prepared
             .OrderBy(x => x.Kind == TaskKind.Epic ? 0 : 1)
@@ -4307,6 +4643,7 @@ public class TaskOrchestrator : ITaskOrchestrator
                 Status = TaskOverallStatus.Suggested,
                 Kind = entry.Kind,
                 ParentTaskId = resolvedParentId,
+                Origin = isVerifyOnBaseBranch ? TaskOrigin.Ideation : TaskOrigin.Manual,
                 MergeMode = MergeMode.ManualReviewRequired,
                 Difficulty = Services.TaskMarkdownSyncService.ParseDifficultyOrDefault(p.Difficulty),
                 BaseBranch = workspace.DefaultBaseBranch ?? WorkflowDefaults.DefaultBaseBranch,
@@ -4324,7 +4661,9 @@ public class TaskOrchestrator : ITaskOrchestrator
                 cancellationToken: cancellationToken);
             await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(suggestedTask.Id, suggestedTask.Status, cancellationToken);
 
+            createdIds.Add(suggestedTask.Id);
             createdById[suggestedTask.Id] = suggestedTask;
+            createdByOriginalIndex[entry.OriginalIndex] = suggestedTask;
             if (!string.IsNullOrWhiteSpace(suggestedTask.Title))
             {
                 createdByTitle.TryAdd(suggestedTask.Title.Trim(), suggestedTask);
@@ -4343,7 +4682,307 @@ public class TaskOrchestrator : ITaskOrchestrator
             }
 
             _logger.LogInformation("Triage/Discovery created suggested {Kind} #{NewTaskId}: {Title}", suggestedTask.Kind, suggestedTask.Id, suggestedTask.Title);
-            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, suggestedTask, cancellationToken);
         }
+
+        // Pass 2: resolve dependencies AFTER all batch tasks have database IDs so forward intra-batch references work.
+        foreach (var entry in ordered)
+        {
+            var p = entry.Proposal;
+            if (p.DependsOnIds is not { Count: > 0 } && p.DependsOnTitles is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            if (!createdByOriginalIndex.TryGetValue(entry.OriginalIndex, out var createdTask))
+            {
+                continue;
+            }
+
+            var resolvedDependsOn = ResolveProposalDependencies(p, existingTasks, createdById.Values);
+            if (resolvedDependsOn is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            if (resolvedDependsOn.Contains(createdTask.Id))
+            {
+                throw new CircularDependencyException(
+                    $"Proposed task '{createdTask.Title}' (#{createdTask.Id}) cannot depend on itself.");
+            }
+
+            if (createdTask.ParentTaskId.HasValue && resolvedDependsOn.Contains(createdTask.ParentTaskId.Value))
+            {
+                throw new CircularDependencyException(
+                    $"Proposed child task '{createdTask.Title}' (#{createdTask.Id}) cannot depend on its own parent Epic #{createdTask.ParentTaskId.Value}.");
+            }
+
+            if (isVerifyOnBaseBranch && createdTask.Kind != TaskKind.Epic && resolvedDependsOn.Contains(parentStageTask.Id))
+            {
+                throw new CircularDependencyException(
+                    $"Proposed child task '{createdTask.Title}' (#{createdTask.Id}) cannot depend on its own parent Epic #{parentStageTask.Id}.");
+            }
+
+            await _taskRepository.UpdateAsync(createdTask, dependsOn: resolvedDependsOn, cancellationToken: cancellationToken);
+            await _mergeAndCascadeCoordinator.SetTaskDependenciesAsync(workspace.Id, createdTask.Id, resolvedDependsOn, cancellationToken);
+        }
+
+        foreach (var createdTask in createdById.Values)
+        {
+            await _workspacePreparer.SyncMarkdownTaskSafeAsync(workspace, createdTask, cancellationToken);
+        }
+
+        return createdIds;
+    }
+
+    private static void ValidateProposalDependencyGraph(
+        IReadOnlyList<(int OriginalIndex, TaskProposal Proposal, TaskKind Kind, int? WorkflowId, IReadOnlyList<int> AttachmentIds)> prepared,
+        IReadOnlyList<ForgeTask> existingTasks,
+        IReadOnlyDictionary<int, ForgeTask> existingById,
+        bool isVerifyOnBaseBranch,
+        ForgeTask parentStageTask,
+        int workspaceId)
+    {
+        // Map each proposed item to a synthetic negative node id (-1 - OriginalIndex) so we can run unified cycle detection.
+        int BatchNodeId(int originalIndex) => -(originalIndex + 1);
+
+        var batchByTitle = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var batchBySlug = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in prepared)
+        {
+            var title = entry.Proposal.Title?.Trim();
+            if (!string.IsNullOrEmpty(title))
+            {
+                batchByTitle.TryAdd(title, BatchNodeId(entry.OriginalIndex));
+                var slug = Services.TaskMarkdownSyncService.GenerateSlug(title);
+                if (!string.IsNullOrEmpty(slug))
+                {
+                    batchBySlug.TryAdd(slug, BatchNodeId(entry.OriginalIndex));
+                }
+            }
+        }
+
+        int? ResolveParentNodeId(TaskProposal p)
+        {
+            if (p.ParentTaskId.HasValue)
+            {
+                return p.ParentTaskId.Value;
+            }
+            if (string.IsNullOrWhiteSpace(p.ParentRef))
+            {
+                return null;
+            }
+
+            var rawRef = p.ParentRef.Trim();
+            if (TaskHierarchyValidator.TryParseNumericTaskId(rawRef, out var numParentId))
+            {
+                return numParentId;
+            }
+            if (batchByTitle.TryGetValue(rawRef, out var batchParent))
+            {
+                return batchParent;
+            }
+            var slug = Services.TaskMarkdownSyncService.NormalizeDependencyKey(rawRef);
+            if (!string.IsNullOrEmpty(slug) && batchBySlug.TryGetValue(slug, out var batchParentBySlug))
+            {
+                return batchParentBySlug;
+            }
+
+            var existingParent = existingTasks.FirstOrDefault(t =>
+                string.Equals(t.Title?.Trim(), rawRef, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(slug) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), slug, StringComparison.OrdinalIgnoreCase)));
+            return existingParent?.Id;
+        }
+
+        var adjacency = new Dictionary<int, List<int>>();
+        foreach (var existing in existingTasks)
+        {
+            if (existing.Dependencies is { Count: > 0 })
+            {
+                adjacency[existing.Id] = existing.Dependencies.Select(d => d.DependsOnTaskId).ToList();
+            }
+        }
+
+        foreach (var entry in prepared)
+        {
+            var p = entry.Proposal;
+            var nodeId = BatchNodeId(entry.OriginalIndex);
+            var resolvedParentNodeId = ResolveParentNodeId(p);
+            var deps = new List<int>();
+
+            if (p.DependsOnIds is { Count: > 0 })
+            {
+                foreach (var depId in p.DependsOnIds)
+                {
+                    if (depId <= 0 || !existingById.TryGetValue(depId, out var depTask) || depTask.WorkspaceId != workspaceId)
+                    {
+                        throw new TaskNotFoundException(
+                            depId,
+                            $"Dependency task #{depId} for proposed task '{p.Title}' was not found in workspace #{workspaceId}.");
+                    }
+                    deps.Add(depId);
+                }
+            }
+
+            if (p.DependsOnTitles is { Count: > 0 })
+            {
+                var candidates = existingTasks
+                    .Where(t => t.Status is not (TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected or TaskOverallStatus.Triage))
+                    .ToList();
+
+                foreach (var rawDep in p.DependsOnTitles)
+                {
+                    if (string.IsNullOrWhiteSpace(rawDep))
+                    {
+                        continue;
+                    }
+
+                    var trimmed = rawDep.Trim();
+                    if (TaskHierarchyValidator.TryParseNumericTaskId(trimmed, out var numericDepId))
+                    {
+                        if (!existingById.TryGetValue(numericDepId, out var depTask) || depTask.WorkspaceId != workspaceId)
+                        {
+                            throw new TaskNotFoundException(
+                                numericDepId,
+                                $"Dependency task #{numericDepId} for proposed task '{p.Title}' was not found in workspace #{workspaceId}.");
+                        }
+                        deps.Add(numericDepId);
+                        continue;
+                    }
+
+                    if (batchByTitle.TryGetValue(trimmed, out var batchTarget))
+                    {
+                        deps.Add(batchTarget);
+                        continue;
+                    }
+
+                    var slug = Services.TaskMarkdownSyncService.NormalizeDependencyKey(trimmed);
+                    if (!string.IsNullOrEmpty(slug) && batchBySlug.TryGetValue(slug, out var batchSlugTarget))
+                    {
+                        deps.Add(batchSlugTarget);
+                        continue;
+                    }
+
+                    var existingMatch = candidates.FirstOrDefault(t =>
+                        string.Equals(t.Title?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrEmpty(slug) && string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), slug, StringComparison.OrdinalIgnoreCase)));
+                    if (existingMatch != null)
+                    {
+                        deps.Add(existingMatch.Id);
+                    }
+                }
+            }
+
+            foreach (var dep in deps)
+            {
+                if (dep == nodeId)
+                {
+                    throw new CircularDependencyException(
+                        $"Proposed task '{p.Title}' cannot depend on itself.");
+                }
+
+                if (resolvedParentNodeId.HasValue && dep == resolvedParentNodeId.Value)
+                {
+                    throw new CircularDependencyException(
+                        $"Proposed child task '{p.Title}' cannot depend on its own parent Epic.");
+                }
+
+                if (isVerifyOnBaseBranch && entry.Kind != TaskKind.Epic && dep == parentStageTask.Id)
+                {
+                    throw new CircularDependencyException(
+                        $"Proposed child task '{p.Title}' cannot depend on its own parent Epic #{parentStageTask.Id}.");
+                }
+            }
+
+            if (deps.Count > 0)
+            {
+                adjacency[nodeId] = deps.Distinct().ToList();
+            }
+        }
+
+        // Standard 3-color DFS cycle detection across proposed nodes + existing workspace dependencies.
+        var color = new Dictionary<int, int>(); // 0 = unvisited, 1 = visiting, 2 = visited
+
+        void Dfs(int current)
+        {
+            color[current] = 1;
+            if (adjacency.TryGetValue(current, out var neighbors))
+            {
+                foreach (var next in neighbors)
+                {
+                    var state = color.GetValueOrDefault(next, 0);
+                    if (state == 1)
+                    {
+                        throw new CircularDependencyException(
+                            "Proposed task batch introduces a circular dependency.");
+                    }
+                    if (state == 0)
+                    {
+                        Dfs(next);
+                    }
+                }
+            }
+            color[current] = 2;
+        }
+
+        foreach (var entry in prepared)
+        {
+            var nodeId = BatchNodeId(entry.OriginalIndex);
+            if (color.GetValueOrDefault(nodeId, 0) == 0)
+            {
+                Dfs(nodeId);
+            }
+        }
+    }
+
+    private static IReadOnlyList<int>? ResolveProposalDependencies(
+        TaskProposal proposal,
+        IReadOnlyList<ForgeTask> existingTasks,
+        IEnumerable<ForgeTask> createdBatchTasks)
+    {
+        var deps = new List<int>();
+        if (proposal.DependsOnIds is { Count: > 0 })
+        {
+            deps.AddRange(proposal.DependsOnIds.Where(id => id > 0));
+        }
+
+        if (proposal.DependsOnTitles is { Count: > 0 })
+        {
+            var candidates = createdBatchTasks
+                .Concat(existingTasks.Where(t => t.Status is not (TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected or TaskOverallStatus.Triage)))
+                .ToList();
+
+            foreach (var rawTitle in proposal.DependsOnTitles)
+            {
+                if (string.IsNullOrWhiteSpace(rawTitle))
+                {
+                    continue;
+                }
+
+                var trimmed = rawTitle.Trim();
+                if (TaskHierarchyValidator.TryParseNumericTaskId(trimmed, out var parsedId) && parsedId > 0)
+                {
+                    deps.Add(parsedId);
+                    continue;
+                }
+
+                var exact = candidates.FirstOrDefault(t => string.Equals(t.Title?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+                if (exact != null)
+                {
+                    deps.Add(exact.Id);
+                    continue;
+                }
+
+                var normalizedKey = Services.TaskMarkdownSyncService.NormalizeDependencyKey(trimmed);
+                var bySlug = !string.IsNullOrEmpty(normalizedKey)
+                    ? candidates.FirstOrDefault(t => string.Equals(Services.TaskMarkdownSyncService.GenerateSlug(t.Title ?? string.Empty), normalizedKey, StringComparison.OrdinalIgnoreCase))
+                    : null;
+                if (bySlug != null)
+                {
+                    deps.Add(bySlug.Id);
+                }
+            }
+        }
+
+        return deps.Count > 0 ? deps.Distinct().OrderBy(id => id).ToList() : null;
     }
 }

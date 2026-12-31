@@ -45,7 +45,7 @@ public class EfCoreTaskRepository : ITaskRepository
             .Include(i => i.Checkpoints)
             .Include(i => i.ExecutionRecords)
             .Include(i => i.ExecutionLogs)
-            .Include(i => i.Conversations)
+            .Include(i => i.Conversations.Where(c => c.ConversationType == ConversationType.StageRun))
             .Include(i => i.History)
             .Include(i => i.AttachmentLinks)
                 .ThenInclude(l => l.TaskAttachment)
@@ -817,7 +817,7 @@ public class EfCoreTaskRepository : ITaskRepository
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         return await context.Conversations
             .AsNoTracking()
-            .Where(c => c.TaskId == taskId)
+            .Where(c => c.TaskId == taskId && c.ConversationType == ConversationType.StageRun)
             .OrderBy(c => c.StartedAt)
             .ThenBy(c => c.AttemptIndex)
             .ToListAsync(cancellationToken);
@@ -843,7 +843,10 @@ public class EfCoreTaskRepository : ITaskRepository
         return await context.Conversations
             .AsNoTracking()
             .Include(c => c.Turns.OrderBy(t => t.TurnIndex))
-            .Where(c => c.TaskId == taskId && c.StageId == stageId && c.Status == StageExecutionStatus.WaitingForHuman)
+            .Where(c => c.TaskId == taskId
+                     && c.ConversationType == ConversationType.StageRun
+                     && c.StageId == stageId
+                     && c.Status == StageExecutionStatus.WaitingForHuman)
             .OrderByDescending(c => c.StartedAt)
             .ThenByDescending(c => c.Id)
             .FirstOrDefaultAsync(cancellationToken);
@@ -859,6 +862,7 @@ public class EfCoreTaskRepository : ITaskRepository
             .AsNoTracking()
             .Include(c => c.Turns.OrderBy(t => t.TurnIndex))
             .Where(c => c.TaskId == taskId
+                     && c.ConversationType == ConversationType.StageRun
                      && c.StageId == stageId
                      && (c.Status == StageExecutionStatus.WaitingForHuman || c.Status == StageExecutionStatus.Interrupted))
             .OrderByDescending(c => c.AttemptIndex)
@@ -926,15 +930,32 @@ public class EfCoreTaskRepository : ITaskRepository
         }
     }
 
-    public Task<Conversation> StartIdeationConversationAsync(
+    public async Task<Conversation> StartIdeationConversationAsync(
         int workspaceId,
         string? title = null,
         string? modelName = null,
         string? agentProfileId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
-        return StartConversationAsync(
-            taskId: null,
+        if (taskId.HasValue)
+        {
+            await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+            var task = await context.Tasks
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == taskId.Value && t.WorkspaceId == workspaceId, cancellationToken)
+                ?? throw new TaskNotFoundException(taskId.Value, $"Epic task #{taskId.Value} was not found in workspace #{workspaceId}.");
+
+            if (task.Kind != TaskKind.Epic)
+            {
+                throw new TaskHierarchyValidationException(
+                    $"Ideation sessions can only be linked to Epic tasks, but task #{taskId.Value} has kind '{task.Kind}'.",
+                    taskId: taskId.Value);
+            }
+        }
+
+        return await StartConversationAsync(
+            taskId: taskId,
             stageId: StandardStageIds.Ideation,
             stageKind: WorkflowStageKind.Agentic,
             attemptIndex: 1,
@@ -949,12 +970,15 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task<IReadOnlyList<Conversation>> GetIdeationConversationsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         return await context.Conversations
             .AsNoTracking()
-            .Where(c => c.WorkspaceId == workspaceId && c.ConversationType == ConversationType.Ideation)
+            .Where(c => c.WorkspaceId == workspaceId
+                     && c.ConversationType == ConversationType.Ideation
+                     && (taskId.HasValue ? c.TaskId == taskId.Value : c.TaskId == null))
             .OrderByDescending(c => c.StartedAt)
             .ThenByDescending(c => c.Id)
             .ToListAsync(cancellationToken);
@@ -962,7 +986,8 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task<Conversation?> GetActiveIdeationConversationAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         return await context.Conversations
@@ -970,7 +995,8 @@ public class EfCoreTaskRepository : ITaskRepository
             .Include(c => c.Turns.OrderBy(t => t.TurnIndex))
             .Where(c => c.WorkspaceId == workspaceId
                      && c.ConversationType == ConversationType.Ideation
-                     && c.Status == StageExecutionStatus.Running)
+                     && c.Status == StageExecutionStatus.Running
+                     && (taskId.HasValue ? c.TaskId == taskId.Value : c.TaskId == null))
             .OrderByDescending(c => c.StartedAt)
             .ThenByDescending(c => c.Id)
             .FirstOrDefaultAsync(cancellationToken);
@@ -978,12 +1004,15 @@ public class EfCoreTaskRepository : ITaskRepository
 
     public async Task<IReadOnlyDictionary<int, int>> GetIdeationConversationTurnCountsAsync(
         int workspaceId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? taskId = null)
     {
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         return await context.Conversations
             .AsNoTracking()
-            .Where(c => c.WorkspaceId == workspaceId && c.ConversationType == ConversationType.Ideation)
+            .Where(c => c.WorkspaceId == workspaceId
+                     && c.ConversationType == ConversationType.Ideation
+                     && (taskId.HasValue ? c.TaskId == taskId.Value : c.TaskId == null))
             .Select(c => new { c.Id, TurnCount = c.Turns.Count })
             .ToDictionaryAsync(x => x.Id, x => x.TurnCount, cancellationToken);
     }

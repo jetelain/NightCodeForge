@@ -243,4 +243,66 @@ public static class StandardWorkflowDefinitions
 
         return workflow;
     }
+
+    /// <summary>
+    /// Creates the canonical Epic business-goal verification workflow executing directly on the base branch.
+    /// </summary>
+    public static WorkflowDefinition CreateEpicVerificationWorkflow()
+    {
+        var workflow = new WorkflowDefinition
+        {
+            Name = "Epic Verification",
+            Code = EpicVerificationCode,
+            Icon = "🧭",
+            Description = "Automated Epic business-goal verification pipeline on base branch: Integrated Baseline (build + test) -> Business-Goal Audit.",
+            IsDefault = false,
+            WorkspaceId = null,
+            ExecutionMode = WorkflowExecutionMode.VerifyOnBaseBranch,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+            Stages = new List<StageDefinition>
+            {
+                new StageDefinition
+                {
+                    StageId = StandardStageIds.EpicIntegratedBaseline,
+                    DisplayName = "Integrated Baseline",
+                    Icon = "🧪",
+                    SequenceOrder = 1,
+                    QueueTier = StageQueueTier.Implementation,
+                    Kind = WorkflowStageKind.Deterministic,
+                    CsharpImplementationType = StageImplementationTypes.DeterministicComposite,
+                    ConfigurationJson = """{"Action": "CompositeBaseline", "FailOnError": false, "TimeoutSeconds": 900, "ExtraParameters": {"Stages": "build,test"}}"""
+                },
+                new StageDefinition
+                {
+                    StageId = StandardStageIds.EpicGoalAudit,
+                    DisplayName = "Business-Goal Audit",
+                    Icon = "🧭",
+                    SequenceOrder = 2,
+                    QueueTier = StageQueueTier.CodeReview,
+                    Kind = WorkflowStageKind.Agentic,
+                    CsharpImplementationType = StageImplementationTypes.Agentic,
+                    IsConflictResolutionTarget = false,
+                    RequiresNonEmptyDiff = false,
+                    ConfigurationJson = """
+                    {
+                      "AgentProfileId": null,
+                      "RequiredMode": 0,
+                      "MaxRetries": 4,
+                      "TimeoutMinutes": 45,
+                      "StageDirective": "You are a Principal Product & Systems Auditor verifying an Epic's end-to-end business objective on the integrated base branch.\n1. You are running in a clean detached verification checkout of the base branch. Do NOT attempt to edit files, write files, commit, or push branches.\n2. Audit the integrated codebase using 'read' and targeted 'bash' verification commands against the Epic specification, the child task ledger, the integrated baseline build/test results, and any prior verification round reports.\n3. Verify that all merged child tasks integrate cleanly together with no missed wiring, regressions, or unmet business criteria.\n4. OUTCOME A — GOAL ACHIEVED: If every business objective and acceptance criterion is satisfied and the integrated baseline passes, write a clear Verification Report citing verified files and test runs, and finish WITHOUT calling 'propose_tasks'.\n5. OUTCOME B — GAPS OR FAILURES FOUND: If any business criterion is unmet, wiring is missing, or integrated build/tests failed, invoke 'propose_tasks' to propose concrete, PR-sized follow-up tasks (with depends_on_ids/dependsOnTitles, workflow, affectedFiles, and acceptanceCriteria) addressing each gap. Explain every finding and proposed task clearly in your final Verification Report. Every proposed task enters human review as 'Suggested' and re-gates this Epic until resolved.\n6. If a genuine business ambiguity blocks verification, invoke 'ask' instead of guessing.",
+                      "PromptTemplate": "Execute Epic verification round #{{ context.verification_round }} ('{{ stage.display_name }}') for Epic #{{ task.id }}: {{ task.title }}\nBase branch verification checkout: {{ task.base_branch }}\n\n[Epic Specification]:\n{{ task.description }}\n{{- if context.epic_ledger }}\n\n[Child Task Ledger]:\n{{ context.epic_ledger }}\n{{- end }}\n{{- if context.baseline_results }}\n\n[Stage 1 Integrated Baseline Results]:\n{{ context.baseline_results }}\n{{- end }}\n{{- if context.prior_verification_rounds }}\n\n[Prior Verification Rounds History]:\n{{ context.prior_verification_rounds }}\n{{- end }}\n{{- if context.answered_questions }}\n\n[Human Clarifications & Answers]:\n{{ for qa in context.answered_questions }}\nQ: {{ qa.prompt }}\nA: {{ qa.answer }}\n{{ end }}\n{{- end }}"
+                    }
+                    """
+                }
+            }
+        };
+
+        foreach (var stage in workflow.Stages)
+        {
+            stage.Workflow = workflow;
+        }
+
+        return workflow;
+    }
 }
