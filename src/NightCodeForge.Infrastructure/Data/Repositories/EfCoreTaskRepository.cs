@@ -1001,6 +1001,41 @@ public class EfCoreTaskRepository : ITaskRepository
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<IdeationConversationSummary>> GetAllIdeationConversationSummariesAsync(
+        int workspaceId,
+        int? taskId = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        var query = context.Conversations
+            .AsNoTracking()
+            .Where(c => c.WorkspaceId == workspaceId
+                     && c.ConversationType == ConversationType.Ideation);
+
+        if (taskId.HasValue)
+        {
+            query = query.Where(c => c.TaskId == taskId.Value);
+        }
+
+        var rows = await query
+            .Select(c => new
+            {
+                Conversation = c,
+                LatestTurnTimestamp = c.Turns
+                    .Select(t => (DateTime?)t.Timestamp)
+                    .Max()
+            })
+            .ToListAsync(cancellationToken);
+
+        return rows
+            .Select(r => new IdeationConversationSummary(
+                r.Conversation,
+                r.LatestTurnTimestamp ?? r.Conversation.StartedAt))
+            .OrderByDescending(s => s.UpdatedAt)
+            .ThenByDescending(s => s.Conversation.Id)
+            .ToList();
+    }
+
     public async Task<Conversation?> GetActiveIdeationConversationAsync(
         int workspaceId,
         CancellationToken cancellationToken = default,

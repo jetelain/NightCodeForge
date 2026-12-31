@@ -132,4 +132,9 @@ public static class ControlPlaneErrorCodes
     public const string MemoryNotFound = "MEMORY_NOT_FOUND";
     public const string MemoryValidationError = "MEMORY_VALIDATION_ERROR";
     public const string KeyringUnavailable = "KEYRING_UNAVAILABLE";
+    public const string SessionNotFound = "SESSION_NOT_FOUND";
+    public const string SessionTurnInProgress = "SESSION_TURN_IN_PROGRESS";
+    public const string TriageRunNotFound = "TRIAGE_RUN_NOT_FOUND";
+    public const string ProposalNotFound = "PROPOSAL_NOT_FOUND";
+    public const string ProposalConflict = "PROPOSAL_CONFLICT";
 }

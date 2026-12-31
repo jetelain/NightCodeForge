@@ -5,6 +5,13 @@ using NightCodeForge.Core.Interfaces;
 namespace NightCodeForge.Core.Repositories;
 
 /// <summary>
+/// Summary projection of a workspace ideation conversation paired with its effective last-updated timestamp.
+/// </summary>
+public sealed record IdeationConversationSummary(
+    Conversation Conversation,
+    DateTime UpdatedAt);
+
+/// <summary>
 /// Repository interface for task persistence and dependency querying.
 /// </summary>
 public interface ITaskRepository
@@ -138,6 +145,16 @@ public interface ITaskRepository
         int workspaceId,
         CancellationToken cancellationToken = default,
         int? taskId = null);
+
+    /// <summary>
+    /// Returns all <see cref="ConversationType.Ideation"/> conversations for <paramref name="workspaceId"/>
+    /// (both general sessions and Epic-linked sessions) with their latest turn timestamp
+    /// (falling back to <see cref="Conversation.StartedAt"/>). Filters to <paramref name="taskId"/> when provided.
+    /// </summary>
+    Task<IReadOnlyList<IdeationConversationSummary>> GetAllIdeationConversationSummariesAsync(
+        int workspaceId,
+        int? taskId = null,
+        CancellationToken cancellationToken = default);
 
     Task<Conversation?> GetActiveIdeationConversationAsync(
         int workspaceId,
@@ -1031,6 +1048,34 @@ public class InMemoryTaskRepository : ITaskRepository
                 .ThenByDescending(c => c.Id)
                 .ToList();
             return Task.FromResult<IReadOnlyList<Conversation>>(list);
+        }
+    }
+
+    public Task<IReadOnlyList<IdeationConversationSummary>> GetAllIdeationConversationSummariesAsync(
+        int workspaceId,
+        int? taskId = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_lock)
+        {
+            var list = _conversations.Values
+                .Where(c => c.WorkspaceId == workspaceId
+                         && c.ConversationType == ConversationType.Ideation
+                         && (!taskId.HasValue || c.TaskId == taskId.Value))
+                .Select(c =>
+                {
+                    var latestTurn = _turns
+                        .Where(t => t.ConversationId == c.Id)
+                        .Select(t => (DateTime?)t.Timestamp)
+                        .Max();
+                    var updatedAt = latestTurn ?? c.StartedAt;
+                    return new IdeationConversationSummary(c, updatedAt);
+                })
+                .OrderByDescending(s => s.UpdatedAt)
+                .ThenByDescending(s => s.Conversation.Id)
+                .ToList();
+            return Task.FromResult<IReadOnlyList<IdeationConversationSummary>>(list);
         }
     }
 

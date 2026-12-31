@@ -167,6 +167,53 @@ public static class Program
                 return await memoryCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
+            if (firstArg.Equals("triage", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintTriageHelp();
+                    return 0;
+                }
+
+                var options = TriageCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintTriageHelp();
+                    return 2;
+                }
+
+                var triageCommand = new TriageCommand();
+                return await triageCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("ideate", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintIdeateHelp();
+                    return 0;
+                }
+
+                var options = IdeateCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintIdeateHelp();
+                    return 2;
+                }
+
+                var ideateCommand = new IdeateCommand();
+                return await ideateCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
             if (firstArg.Equals("doctor", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
@@ -1392,6 +1439,8 @@ COMMANDS:
   workspace <subcommand> [options] List, show, probe, add, update, or remove workspaces via /api/v1/workspaces
   config <subcommand> [options]    Show, set, export, or declaratively apply settings via /api/v1/settings
   memory <subcommand> [options]    List, show, set, or delete workspace memory via /api/v1/workspaces/{id}/memory
+  triage [options]                 Run or cancel Stage 0 untrusted triage via /api/v1/workspaces/{id}/triage
+  ideate [options]                 Run headless or interactive ideation sessions via /api/v1/ideation/sessions
   task <subcommand> [options]      Inspect & mutate tasks via /api/v1/tasks
   env <subcommand> [options]       Remediate locks, containers & router affinity via /api/v1/remediation
   ops <pause|resume> [options]     Pause or resume global queue admission via /api/v1/operations
@@ -1649,6 +1698,36 @@ SECURITY:
   ncf memory show [--scope shared|local] <path|fileName> [--workspace <id|name>] [--json]
   ncf memory set <fileName> (--body ""..."" | -f|--file <path> | --stdin) [--workspace <id|name>] [--as user|agent] [--json]
   ncf memory delete <fileName> [--workspace <id|name>] --confirm [--as user|agent] [--json]
+");
+    }
+
+    private static void PrintTriageHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf triage [--workspace <id|name>] (-f|--file <report.md> | --stdin) [--title ""...""] [--base-branch <branch>] [--wait] [--stream] [--cancel-on-interrupt] [--as user|agent] [--json]
+  ncf triage cancel <runId> [--as user|agent] [--json]
+
+NOTES:
+  Ctrl+C during --stream detaches cleanly by default without cancelling the background triage run.
+  Pass --cancel-on-interrupt to explicitly cancel the run on Ctrl+C.
+");
+    }
+
+    private static void PrintIdeateHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf ideate [--workspace <id|name>] [--session <id>] [--task <id>] [--title ""...""] [--model <id>] [--prompt ""..."" | -f|--file <path> | --stdin] [--as user|agent] [--json]
+  ncf ideate list [--workspace <id|name>] [--task <id>] [--json]
+  ncf ideate delete <sessionId> --confirm [--as user|agent] [--json]
+
+REPL COMMANDS (interactive TTY with no prompt flags):
+  /sessions [id]                List or switch workspace ideation sessions
+  /proposals                    List Draft proposals with numeric indices
+  /accept <n> [--promote]       Accept proposal <n> (optionally promote to Open)
+  /reject <n>                   Discard/purge Draft proposal <n>
+  /answer                       Answer active pending question(s)
+  /cancel                       Cancel the active turn
+  /exit                         Leave REPL cleanly (session remains persisted)
 ");
     }
 

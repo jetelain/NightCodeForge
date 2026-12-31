@@ -152,6 +152,8 @@ try
     builder.Services.AddScoped<ControlPlaneSecuritySettingsFacade>();
     builder.Services.AddScoped<IControlPlaneSettingsService, ControlPlaneSettingsService>();
     builder.Services.AddScoped<IControlPlaneMemoryService, ControlPlaneMemoryService>();
+    builder.Services.AddSingleton<IControlPlaneTriageService, ControlPlaneTriageService>();
+    builder.Services.AddScoped<IControlPlaneIdeationService, ControlPlaneIdeationService>();
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<ISandboxToolchainManagementService, SandboxToolchainManagementService>();
     builder.Services.AddScoped<ISandboxCustomizationUiService, SandboxCustomizationUiService>();

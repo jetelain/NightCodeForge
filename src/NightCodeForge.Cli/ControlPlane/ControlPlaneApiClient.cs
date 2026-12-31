@@ -26,6 +26,50 @@ public sealed record ControlPlaneApiResult<T>(
 }
 
 /// <summary>
+/// Active SSE HTTP response wrapper returned by streaming methods on <see cref="ControlPlaneApiClient"/>.
+/// Callers must dispose this object when finished reading events.
+/// </summary>
+public sealed class ControlPlaneSseStreamResult : IDisposable
+{
+    private readonly HttpResponseMessage? _response;
+    private readonly Stream? _stream;
+
+    private ControlPlaneSseStreamResult(
+        bool isSuccess,
+        HttpResponseMessage? response,
+        Stream? stream,
+        HttpStatusCode? statusCode,
+        string? errorMessage,
+        string? errorCode)
+    {
+        IsSuccess = isSuccess;
+        _response = response;
+        _stream = stream;
+        StatusCode = statusCode;
+        ErrorMessage = errorMessage;
+        ErrorCode = errorCode;
+    }
+
+    public bool IsSuccess { get; }
+    public Stream Stream => _stream ?? throw new InvalidOperationException("SSE stream is not available for a failed response.");
+    public HttpStatusCode? StatusCode { get; }
+    public string? ErrorMessage { get; }
+    public string? ErrorCode { get; }
+
+    public static ControlPlaneSseStreamResult Ok(HttpResponseMessage response, Stream stream) =>
+        new(true, response, stream, response.StatusCode, null, null);
+
+    public static ControlPlaneSseStreamResult Fail(HttpStatusCode? statusCode, string message, string? code = null) =>
+        new(false, null, null, statusCode, message, code);
+
+    public void Dispose()
+    {
+        _stream?.Dispose();
+        _response?.Dispose();
+    }
+}
+
+/// <summary>
 /// Strictly HTTP-only client for the <c>/api/v1/*</c> local control-plane API,
 /// using <see cref="ControlPlaneJsonContext"/> source generation.
 /// </summary>
@@ -34,26 +78,30 @@ public sealed class ControlPlaneApiClient : IDisposable
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _httpClient;
+    private readonly HttpClient _streamingHttpClient;
     private readonly bool _ownsHttpClient;
+    private readonly bool _ownsStreamingHttpClient;
     private readonly string _baseUrl;
     private readonly string? _actorHeader;
 
     public ControlPlaneApiClient(string baseUrl, string apiKey)
-        : this(new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, DefaultTimeout, actorHeader: null)
+        : this(new HttpClient(), new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, ownsStreamingHttpClient: true, DefaultTimeout, actorHeader: null)
     {
     }
 
     public ControlPlaneApiClient(string baseUrl, string apiKey, string? actorHeader)
-        : this(new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, DefaultTimeout, actorHeader)
+        : this(new HttpClient(), new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, ownsStreamingHttpClient: true, DefaultTimeout, actorHeader)
     {
     }
 
     public ControlPlaneApiClient(string baseUrl, string apiKey, HttpMessageHandler innerHandler)
         : this(
             new HttpClient(innerHandler ?? throw new ArgumentNullException(nameof(innerHandler)), disposeHandler: false),
+            new HttpClient(innerHandler, disposeHandler: false),
             baseUrl,
             apiKey,
             ownsHttpClient: true,
+            ownsStreamingHttpClient: true,
             DefaultTimeout,
             actorHeader: null)
     {
@@ -62,9 +110,11 @@ public sealed class ControlPlaneApiClient : IDisposable
     public ControlPlaneApiClient(string baseUrl, string apiKey, HttpMessageHandler innerHandler, string? actorHeader)
         : this(
             new HttpClient(innerHandler ?? throw new ArgumentNullException(nameof(innerHandler)), disposeHandler: false),
+            new HttpClient(innerHandler, disposeHandler: false),
             baseUrl,
             apiKey,
             ownsHttpClient: true,
+            ownsStreamingHttpClient: true,
             DefaultTimeout,
             actorHeader)
     {
@@ -73,27 +123,39 @@ public sealed class ControlPlaneApiClient : IDisposable
     public ControlPlaneApiClient(string baseUrl, string apiKey, HttpMessageHandler innerHandler, TimeSpan timeout)
         : this(
             new HttpClient(innerHandler ?? throw new ArgumentNullException(nameof(innerHandler)), disposeHandler: false),
+            new HttpClient(innerHandler, disposeHandler: false),
             baseUrl,
             apiKey,
             ownsHttpClient: true,
+            ownsStreamingHttpClient: true,
             timeout,
             actorHeader: null)
     {
     }
 
     public ControlPlaneApiClient(HttpClient httpClient, string baseUrl, string apiKey)
-        : this(httpClient, baseUrl, apiKey, ownsHttpClient: false, httpClient?.Timeout ?? DefaultTimeout, actorHeader: null)
+        : this(httpClient, httpClient, baseUrl, apiKey, ownsHttpClient: false, ownsStreamingHttpClient: false, httpClient?.Timeout ?? DefaultTimeout, actorHeader: null)
     {
     }
 
-    private ControlPlaneApiClient(HttpClient httpClient, string baseUrl, string apiKey, bool ownsHttpClient, TimeSpan timeout, string? actorHeader)
+    private ControlPlaneApiClient(
+        HttpClient httpClient,
+        HttpClient streamingHttpClient,
+        string baseUrl,
+        string apiKey,
+        bool ownsHttpClient,
+        bool ownsStreamingHttpClient,
+        TimeSpan timeout,
+        string? actorHeader)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+        _streamingHttpClient = streamingHttpClient ?? throw new ArgumentNullException(nameof(streamingHttpClient));
         ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
         ArgumentException.ThrowIfNullOrWhiteSpace(apiKey);
 
         _baseUrl = baseUrl.Trim().TrimEnd('/');
         _ownsHttpClient = ownsHttpClient;
+        _ownsStreamingHttpClient = ownsStreamingHttpClient;
         _actorHeader = string.IsNullOrWhiteSpace(actorHeader) ? null : actorHeader.Trim();
         if (_ownsHttpClient)
         {
@@ -101,8 +163,19 @@ public sealed class ControlPlaneApiClient : IDisposable
             _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         }
 
+        if (_ownsStreamingHttpClient)
+        {
+            _streamingHttpClient.Timeout = Timeout.InfiniteTimeSpan;
+        }
+
         _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (!ReferenceEquals(_streamingHttpClient, _httpClient))
+        {
+            _streamingHttpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
     }
+
+    public TimeSpan StreamingTimeout => _streamingHttpClient.Timeout;
 
     public string BaseUrl => _baseUrl;
 
@@ -675,11 +748,240 @@ public sealed class ControlPlaneApiClient : IDisposable
         };
     }
 
+    // ---- Step 12.68D Triage & Ideation Methods ----
+
+    public Task<ControlPlaneApiResult<StartTriageResponseDto>> StartTriageAsync(
+        int workspaceId,
+        StartTriageRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"/api/v1/workspaces/{workspaceId}/triage",
+            request,
+            ControlPlaneJsonContext.Default.StartTriageRequestDto,
+            ControlPlaneJsonContext.Default.StartTriageResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TriageRunStatusDto>> GetTriageRunAsync(
+        int runId,
+        CancellationToken cancellationToken) =>
+        GetAsync(
+            $"/api/v1/triage/{runId}",
+            ControlPlaneJsonContext.Default.TriageRunStatusDto,
+            cancellationToken);
+
+    public Task<ControlPlaneSseStreamResult> StreamTriageRunAsync(
+        int runId,
+        CancellationToken cancellationToken) =>
+        OpenSseStreamAsync(HttpMethod.Get, $"/api/v1/triage/{runId}/stream", jsonBody: null, cancellationToken);
+
+    public Task<ControlPlaneApiResult<TriageRunStatusDto>> CancelTriageRunAsync(
+        int runId,
+        CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Post,
+            $"/api/v1/triage/{runId}/cancel",
+            ControlPlaneJsonContext.Default.TriageRunStatusDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<IdeationSessionsResponseDto>> ListIdeationSessionsAsync(
+        int workspaceId,
+        int? taskId,
+        CancellationToken cancellationToken)
+    {
+        var path = taskId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId}/ideation/sessions?taskId={taskId.Value}"
+            : $"/api/v1/workspaces/{workspaceId}/ideation/sessions";
+        return GetAsync(path, ControlPlaneJsonContext.Default.IdeationSessionsResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<IdeationSessionDetailDto>> CreateIdeationSessionAsync(
+        int workspaceId,
+        CreateIdeationSessionRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"/api/v1/workspaces/{workspaceId}/ideation/sessions",
+            request,
+            ControlPlaneJsonContext.Default.CreateIdeationSessionRequestDto,
+            ControlPlaneJsonContext.Default.IdeationSessionDetailDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<IdeationSessionDetailDto>> GetIdeationSessionAsync(
+        int sessionId,
+        CancellationToken cancellationToken) =>
+        GetAsync(
+            $"/api/v1/ideation/sessions/{sessionId}",
+            ControlPlaneJsonContext.Default.IdeationSessionDetailDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<DeleteIdeationSessionResponseDto>> DeleteIdeationSessionAsync(
+        int sessionId,
+        CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Delete,
+            $"/api/v1/ideation/sessions/{sessionId}",
+            ControlPlaneJsonContext.Default.DeleteIdeationSessionResponseDto,
+            cancellationToken);
+
+    public async Task<ControlPlaneApiResult<IdeationTurnResponseDto>> SendIdeationMessageJsonAsync(
+        int sessionId,
+        SendIdeationMessageRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var relativePath = $"/api/v1/ideation/sessions/{sessionId}/messages";
+        var url = $"{_baseUrl}{relativePath}";
+        var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.SendIdeationMessageRequestDto);
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+        };
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (!string.IsNullOrWhiteSpace(_actorHeader))
+        {
+            httpRequest.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _streamingHttpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            return ControlPlaneApiResult<IdeationTurnResponseDto>.Fail(
+                null,
+                $"Unable to reach NightCodeForge server at '{_baseUrl}' ({ex.Message}). Run 'ncf server start' or check '--url'.");
+        }
+
+        return await ReadResponseAsync(
+            response,
+            relativePath,
+            ControlPlaneJsonContext.Default.IdeationTurnResponseDto,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<ControlPlaneSseStreamResult> StreamIdeationMessageAsync(
+        int sessionId,
+        SendIdeationMessageRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.SendIdeationMessageRequestDto);
+        return OpenSseStreamAsync(
+            HttpMethod.Post,
+            $"/api/v1/ideation/sessions/{sessionId}/messages",
+            jsonBody,
+            cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<AnswerQuestionResponseDto>> AnswerIdeationQuestionAsync(
+        int sessionId,
+        Guid questionGroupId,
+        AnswerQuestionRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"/api/v1/ideation/sessions/{sessionId}/questions/{questionGroupId}/answer",
+            request,
+            ControlPlaneJsonContext.Default.AnswerQuestionRequestDto,
+            ControlPlaneJsonContext.Default.AnswerQuestionResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<CancelIdeationTurnResponseDto>> CancelIdeationTurnAsync(
+        int sessionId,
+        CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Post,
+            $"/api/v1/ideation/sessions/{sessionId}/cancel",
+            ControlPlaneJsonContext.Default.CancelIdeationTurnResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<AcceptProposalResponseDto>> AcceptIdeationProposalAsync(
+        int sessionId,
+        int proposalId,
+        AcceptProposalRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            $"/api/v1/ideation/sessions/{sessionId}/proposals/{proposalId}/accept",
+            request,
+            ControlPlaneJsonContext.Default.AcceptProposalRequestDto,
+            ControlPlaneJsonContext.Default.AcceptProposalResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<RejectProposalResponseDto>> RejectIdeationProposalAsync(
+        int sessionId,
+        int proposalId,
+        CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Post,
+            $"/api/v1/ideation/sessions/{sessionId}/proposals/{proposalId}/reject",
+            ControlPlaneJsonContext.Default.RejectProposalResponseDto,
+            cancellationToken);
+
+    private async Task<ControlPlaneSseStreamResult> OpenSseStreamAsync(
+        HttpMethod method,
+        string relativePath,
+        string? jsonBody,
+        CancellationToken cancellationToken)
+    {
+        var url = $"{_baseUrl}{relativePath}";
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        if (jsonBody != null)
+        {
+            request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        }
+        if (!string.IsNullOrWhiteSpace(_actorHeader))
+        {
+            request.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _streamingHttpClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            return ControlPlaneSseStreamResult.Fail(
+                null,
+                $"Unable to reach NightCodeForge server at '{_baseUrl}' ({ex.Message}). Run 'ncf server start' or check '--url'.");
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            using (response)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                var err = BuildErrorResult<object>(response.StatusCode, body);
+                return ControlPlaneSseStreamResult.Fail(response.StatusCode, err.ErrorMessage ?? $"HTTP {(int)response.StatusCode}", err.ErrorCode);
+            }
+        }
+
+        var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        return ControlPlaneSseStreamResult.Ok(response, stream);
+    }
+
     public void Dispose()
     {
         if (_ownsHttpClient)
         {
             _httpClient.Dispose();
+        }
+        if (_ownsStreamingHttpClient && !ReferenceEquals(_streamingHttpClient, _httpClient))
+        {
+            _streamingHttpClient.Dispose();
         }
     }
 }

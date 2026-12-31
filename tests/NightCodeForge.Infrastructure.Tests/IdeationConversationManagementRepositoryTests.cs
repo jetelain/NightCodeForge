@@ -87,6 +87,53 @@ public class IdeationConversationManagementRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task GetAllIdeationConversationSummariesAsync_ReturnsGeneralAndEpicSessionsWithLatestTurnTimestamp()
+    {
+        var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());
+        var ws = await SeedWorkspaceAsync("AllSummariesWs");
+        var epic = await repo.CreateAsync(new ForgeTask
+        {
+            WorkspaceId = ws.Id,
+            Title = "Epic Summary Test",
+            Kind = TaskKind.Epic,
+            Status = TaskOverallStatus.Open,
+            BaseBranch = "main"
+        });
+
+        var general = await repo.StartIdeationConversationAsync(ws.Id, "General", modelName: "qwen3-coder:30b");
+        var epicConv = await repo.StartIdeationConversationAsync(ws.Id, "Epic Chat", taskId: epic.Id);
+        var turn = await repo.AddConversationTurnAsync(general.Id, StageTurnRole.User, content: "Hello");
+        await repo.StartConversationAsync(
+            taskId: epic.Id,
+            stageId: StandardStageIds.Implementation,
+            stageKind: WorkflowStageKind.Agentic,
+            attemptIndex: 1,
+            workspaceId: ws.Id,
+            conversationType: ConversationType.StageRun,
+            title: "Stage Run");
+
+        var all = await repo.GetAllIdeationConversationSummariesAsync(ws.Id);
+        Assert.Equal(2, all.Count);
+        var generalSummary = Assert.Single(all, s => s.Conversation.Id == general.Id);
+        Assert.Equal(turn.Timestamp, generalSummary.UpdatedAt);
+        Assert.Equal("qwen3-coder:30b", generalSummary.Conversation.ModelName);
+
+        var epicSummary = Assert.Single(all, s => s.Conversation.Id == epicConv.Id);
+        Assert.Equal(epic.Id, epicSummary.Conversation.TaskId);
+        Assert.Equal(epicConv.StartedAt, epicSummary.UpdatedAt);
+
+        // Filtered by Epic taskId
+        var filtered = await repo.GetAllIdeationConversationSummariesAsync(ws.Id, taskId: epic.Id);
+        Assert.Single(filtered);
+        Assert.Equal(epicConv.Id, filtered[0].Conversation.Id);
+
+        // Existing StageRun isolation unchanged
+        var stageOnly = await repo.GetConversationsAsync(epic.Id);
+        Assert.Single(stageOnly);
+        Assert.Equal(ConversationType.StageRun, stageOnly[0].ConversationType);
+    }
+
+    [Fact]
     public async Task RenameIdeationConversationAsync_TrimsPersistsAndValidatesBounds()
     {
         var repo = new EfCoreTaskRepository(new AppDbContextFactory(_options), SecretRedactor.CreatePatternOnly());

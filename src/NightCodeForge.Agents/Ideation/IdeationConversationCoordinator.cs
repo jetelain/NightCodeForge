@@ -350,6 +350,7 @@ public sealed class IdeationConversationCoordinator : IIdeationConversationCoord
                         ? $"Epic #{taskId.Value} Maturation #{_timeProvider.GetUtcNow():MMdd-HHmm}"
                         : $"Discovery Chat #{_timeProvider.GetUtcNow():MMdd-HHmm}")
                     : title,
+                modelName: options?.ModelOverride,
                 cancellationToken: cancellationToken,
                 taskId: taskId).ConfigureAwait(false);
         }
