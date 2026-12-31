@@ -214,4 +214,76 @@ public sealed class ContainerAndroidSdkProvisionerTests
         Assert.Contains("licenses", result.DiagnosticMessage);
         Assert.Contains("platforms;android-36", result.DiagnosticMessage);
     }
+
+    [Fact]
+    public void ProbeScript_ChecksBothSdkmanagerAndAndroidBinaries()
+    {
+        var script = ContainerAndroidSdkProvisioner.ProbeScript;
+        Assert.Contains(
+            "if [ -x \"$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager\" ] || [ -x \"$SDK_ROOT/cmdline-tools/latest/bin/android\" ]; then echo 'HAS_CMDLINE=1'; else echo 'HAS_CMDLINE=0'; fi",
+            script);
+    }
+
+    [Fact]
+    public async Task EnsureAndroidSdkProvisionedAsync_TransientPreBootstrapProbeFailure_RetriesOnceWithoutBootstrapping()
+    {
+        var probeCount = 0;
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList!.Contains("inspect")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, DateTime.UtcNow.ToString("O"), string.Empty));
+        runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList!.Contains("run")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (spec.ArgumentList!.Any(a => a.EndsWith(":/opt/android-sdk:ro", StringComparison.Ordinal)))
+                {
+                    probeCount++;
+                    return probeCount == 1
+                        ? new ProcessExecutionResult(124, string.Empty, "probe timed out")
+                        : new ProcessExecutionResult(0, "HAS_CMDLINE=1\nHAS_PLATFORM_TOOLS=1\nHAS_LICENSES=1\nPLATFORM=android-36\n", string.Empty);
+                }
+
+                throw new InvalidOperationException("Bootstrap container must not run when retry probe succeeds.");
+            });
+
+        var result = await CreateSut(runner)
+            .EnsureAndroidSdkProvisionedAsync(
+                LinuxAmd64, false, null, "wsl.exe", null, ["android-36"], "ncf-stack-abc:v7", airGappedMode: false);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(2, probeCount);
+        Assert.True(result.Status.IsReady);
+        runner.Verify(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList!.Any(a => a.EndsWith(":/opt/android-sdk:rw", StringComparison.Ordinal))), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task EnsureAndroidSdkProvisionedAsync_PostBootstrapProbeFailure_SurfacesProbeDiagnosticAndBootstrapOutput()
+    {
+        var probeCount = 0;
+        var runner = new Mock<IProcessRunner>();
+        runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList!.Contains("inspect")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, DateTime.UtcNow.ToString("O"), string.Empty));
+        runner.Setup(r => r.RunAsync(It.Is<ProcessStartSpec>(s => s.ArgumentList!.Contains("run")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                if (spec.ArgumentList!.Any(a => a.EndsWith(":/opt/android-sdk:ro", StringComparison.Ordinal)))
+                {
+                    probeCount++;
+                    return probeCount == 1
+                        ? new ProcessExecutionResult(0, "HAS_CMDLINE=0\nHAS_PLATFORM_TOOLS=0\nHAS_LICENSES=0\n", string.Empty)
+                        : new ProcessExecutionResult(124, string.Empty, "post-bootstrap probe timed out");
+                }
+
+                return new ProcessExecutionResult(0, "bootstrap stdout ok", string.Empty);
+            });
+
+        var result = await CreateSut(runner)
+            .EnsureAndroidSdkProvisionedAsync(
+                LinuxAmd64, false, null, "wsl.exe", null, ["android-36"], "ncf-stack-abc:v7", airGappedMode: false);
+
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.Status.DiagnosticMessage);
+        Assert.Contains(result.Status.DiagnosticMessage, result.DiagnosticMessage);
+        Assert.Contains("post-bootstrap probe timed out", result.DiagnosticMessage);
+        Assert.Contains("bootstrap stdout ok", result.DiagnosticMessage);
+    }
 }

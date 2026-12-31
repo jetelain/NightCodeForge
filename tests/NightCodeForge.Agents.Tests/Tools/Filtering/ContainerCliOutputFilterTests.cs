@@ -3,6 +3,7 @@ using NightCodeForge.Core.Security;
 using System.Text;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Agents.Tools;
 using NightCodeForge.Core.Domain;
@@ -24,6 +25,8 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
     private readonly string _containerName;
     private readonly bool _useWsl;
     private readonly SystemProcessRunner _processRunner = new(NullLogger<SystemProcessRunner>.Instance);
+    private string? _wslDistribution;
+    private string? _wslUserName;
 
     private NightCodeForgeContainerExecutor? _executor;
     private SandboxBashToolModule? _bashModule;
@@ -54,8 +57,21 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
+        if (_useWsl)
+        {
+            var wslMetadata = new WslMetadataService(
+                _processRunner,
+                Options.Create(new ExecutionEnvironmentProviderOptions()),
+                NullLogger<WslMetadataService>.Instance);
+            _wslDistribution = wslMetadata.GetDefaultDistributionName();
+            _wslUserName = wslMetadata.GetDefaultUserName(_wslDistribution);
+        }
+
         var identityResolver = new HostUserIdentityResolver(_processRunner, NullLogger<HostUserIdentityResolver>.Instance);
-        var uidGid = identityResolver.ResolveUserIdentity(_useWsl, wslDistribution: null, wslExecutable: "wsl.exe");
+        var uidGid = identityResolver.ResolveUserIdentity(
+            _useWsl,
+            wslDistribution: _wslDistribution,
+            wslExecutable: ContainerRuntimeDetector.DefaultWslExecutable);
 
         var workspace = new Workspace
         {
@@ -88,6 +104,8 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
             DefaultWorkingDirectory = "/workspace",
             DefaultTimeoutSeconds = 180,
             UseWsl = _useWsl,
+            WslDistribution = _wslDistribution,
+            WslUserName = _wslUserName,
             AutoStartContainer = true,
             ProtectCloneWorkingTree = false,
             ExtraPathDirectories = ["/usr/share/dotnet"],
@@ -138,7 +156,9 @@ public sealed class ContainerCliOutputFilterTests : IAsyncLifetime
                 new ContainerExecutorOptions
                 {
                     ContainerNameOrId = _containerName,
-                    UseWsl = _useWsl
+                    UseWsl = _useWsl,
+                    WslDistribution = _wslDistribution,
+                    WslUserName = _wslUserName
                 },
                 ["rm", "-f", _containerName],
                 timeoutSeconds: 15);

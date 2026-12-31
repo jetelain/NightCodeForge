@@ -139,7 +139,9 @@ public class AutonomousFeatureLifecycleTests : IAsyncLifetime
 
         // Step 1.4: Execution Environment (Container Sandbox - Recommended Default)
         await _page.WaitForSelectorAsync(".execution-modes-grid", new PageWaitForSelectorOptions { Timeout = 10000 });
-        await _page.ClickAsync(".mode-card:has-text('Container Sandbox')");
+        await _page.ClickAsync(".mode-card:has-text('Container Sandbox') .mode-card-header");
+        await Assertions.Expect(_page.Locator("#wizard-cap-playwright")).Not.ToBeCheckedAsync();
+        await Assertions.Expect(_page.Locator("#wizard-cap-android")).Not.ToBeCheckedAsync();
         await _page.ClickAsync("button:has-text('Provision Workspace')");
 
         // Step 1.5: Finish provisioning & activate workspace

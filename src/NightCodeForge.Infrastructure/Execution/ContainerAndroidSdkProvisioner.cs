@@ -22,17 +22,19 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
     public const string CmdlineToolsDownloadBaseUrl = "https://dl.google.com/android/repository";
     public const string JvmBootstrapImageTag = $"ncf-agent-{CodeStack.Jvm}:{ContainerStackImageBuilder.StackImageVersionTag}";
 
-    private const int ProbeTimeoutSeconds = 20;
+    private const int ProbeTimeoutSeconds = 60;
     private const int ProvisionTimeoutSeconds = 600;
     private const string ScriptContainerDir = "/tmp/ncf-android-script";
     private const string ScriptFileName = "run.sh";
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-    private const string ProbeScript =
+    internal const string ProbeScript =
         $"SDK_ROOT={ContainerMountPath}\n" +
-        "[ -x \"$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager\" ] && echo 'HAS_CMDLINE=1' || echo 'HAS_CMDLINE=0'\n" +
+        "if [ -x \"$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager\" ] || [ -x \"$SDK_ROOT/cmdline-tools/latest/bin/android\" ]; then echo 'HAS_CMDLINE=1'; else echo 'HAS_CMDLINE=0'; fi\n" +
         "[ -x \"$SDK_ROOT/platform-tools/adb\" ] && echo 'HAS_PLATFORM_TOOLS=1' || echo 'HAS_PLATFORM_TOOLS=0'\n" +
         "if [ -d \"$SDK_ROOT/licenses\" ] && [ -n \"$(ls -A \"$SDK_ROOT/licenses\" 2>/dev/null)\" ]; then echo 'HAS_LICENSES=1'; else echo 'HAS_LICENSES=0'; fi\n" +
         "if [ -d \"$SDK_ROOT/platforms\" ]; then for p in \"$SDK_ROOT/platforms\"/android-*; do [ -d \"$p\" ] && echo \"PLATFORM=$(basename \"$p\")\"; done; fi\n";
+
+    private sealed record ProbeOutcome(ContainerAndroidSdkStatus Status, bool ProbeFailed);
 
     private readonly IProcessRunner _processRunner;
     private readonly IContainerStackImageBuilder _stackImageBuilder;
@@ -85,8 +87,9 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
                 DiagnosticMessage: $"Base image '{probeImage}' is not built locally; probe skipped.");
         }
 
-        return await RunProbeContainerAsync(targetOptions, runtime, volumeName, probeImage, platform, cancellationToken)
+        var probeOutcome = await RunProbeContainerAsync(targetOptions, runtime, volumeName, probeImage, platform, cancellationToken)
             .ConfigureAwait(false);
+        return probeOutcome.Status;
     }
 
     public async Task<ContainerAndroidSdkProvisionResult> EnsureAndroidSdkProvisionedAsync(
@@ -117,8 +120,19 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
             ContainerAndroidSdkStatus currentStatus;
             if (!string.IsNullOrWhiteSpace(probeImage))
             {
-                currentStatus = await RunProbeContainerAsync(targetOptions, runtime, volumeName, probeImage, platform, cancellationToken)
+                var probeOutcome = await RunProbeContainerAsync(targetOptions, runtime, volumeName, probeImage, platform, cancellationToken)
                     .ConfigureAwait(false);
+                if (probeOutcome.ProbeFailed)
+                {
+                    _logger.LogWarning(
+                        "Android SDK pre-bootstrap probe failed for volume '{VolumeName}' ({Diagnostic}); retrying once before bootstrapping.",
+                        volumeName,
+                        probeOutcome.Status.DiagnosticMessage);
+                    probeOutcome = await RunProbeContainerAsync(targetOptions, runtime, volumeName, probeImage, platform, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+
+                currentStatus = probeOutcome.Status;
             }
             else
             {
@@ -252,13 +266,14 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
                         DiagnosticMessage: $"Failed to bootstrap Android SDK volume '{volumeName}' (exit code {result?.ExitCode ?? -1}): {details}");
                 }
 
-                var postStatus = await RunProbeContainerAsync(
+                var postOutcome = await RunProbeContainerAsync(
                     targetOptions,
                     runtime,
                     volumeName,
                     effectiveBootstrapImage,
                     platform,
                     cancellationToken).ConfigureAwait(false);
+                var postStatus = postOutcome.Status;
 
                 if (!HasRequiredComponents(postStatus, normalizedApiLevels))
                 {
@@ -267,6 +282,7 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
                     var stderr = (result.StandardError ?? string.Empty).Trim();
                     var extra = CombineOutput(stderr, stdout);
                     var msg = $"Android SDK bootstrap completed for '{volumeName}' but volume is still incomplete ({missingSummary})." +
+                              (string.IsNullOrWhiteSpace(postStatus.DiagnosticMessage) ? string.Empty : $" Probe diagnostic: {postStatus.DiagnosticMessage}") +
                               (string.IsNullOrWhiteSpace(extra) ? string.Empty : $" Output: {extra}");
                     return new ContainerAndroidSdkProvisionResult(
                         Succeeded: false,
@@ -492,7 +508,7 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
         return null;
     }
 
-    private async Task<ContainerAndroidSdkStatus> RunProbeContainerAsync(
+    private async Task<ProbeOutcome> RunProbeContainerAsync(
         ContainerExecutorOptions targetOptions,
         ContainerRuntimeCapabilities runtime,
         string volumeName,
@@ -525,16 +541,18 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
                 if (result is not { ExitCode: 0 })
                 {
                     var err = CombineOutput(result?.StandardError, result?.StandardOutput);
-                    return new ContainerAndroidSdkStatus(
-                        IsReady: false,
-                        HasCmdlineTools: false,
-                        HasPlatformTools: false,
-                        HasAcceptedLicenses: false,
-                        InstalledPlatforms: [],
-                        DiagnosticMessage: $"Android SDK probe failed for '{volumeName}' (exit code {result?.ExitCode ?? -1}): {err}");
+                    return new ProbeOutcome(
+                        new ContainerAndroidSdkStatus(
+                            IsReady: false,
+                            HasCmdlineTools: false,
+                            HasPlatformTools: false,
+                            HasAcceptedLicenses: false,
+                            InstalledPlatforms: [],
+                            DiagnosticMessage: $"Android SDK probe failed for '{volumeName}' (exit code {result?.ExitCode ?? -1}): {err}"),
+                        ProbeFailed: true);
                 }
 
-                return ParseProbeOutput(result.StandardOutput);
+                return new ProbeOutcome(ParseProbeOutput(result.StandardOutput), ProbeFailed: false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -543,13 +561,15 @@ public sealed class ContainerAndroidSdkProvisioner : IContainerAndroidSdkProvisi
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Failed to probe Android SDK volume '{VolumeName}'.", volumeName);
-                return new ContainerAndroidSdkStatus(
-                    IsReady: false,
-                    HasCmdlineTools: false,
-                    HasPlatformTools: false,
-                    HasAcceptedLicenses: false,
-                    InstalledPlatforms: [],
-                    DiagnosticMessage: ex.Message);
+                return new ProbeOutcome(
+                    new ContainerAndroidSdkStatus(
+                        IsReady: false,
+                        HasCmdlineTools: false,
+                        HasPlatformTools: false,
+                        HasAcceptedLicenses: false,
+                        InstalledPlatforms: [],
+                        DiagnosticMessage: ex.Message),
+                    ProbeFailed: true);
             }
         }
         finally
