@@ -133,7 +133,7 @@ public sealed class AuthCommand
                 ? "/"
                 : options.ReturnUrl.Trim();
 
-            var issued = await _otpClient.TryIssueOtpAsync(
+            var otpResult = await _otpClient.TryIssueOtpAsync(
                 instance.ConfigDirectory,
                 baseUrl,
                 new CompanionOtpIssueRequest(
@@ -143,14 +143,16 @@ public sealed class AuthCommand
                     KeyNamePrefix: DefaultKeyNamePrefix),
                 cancellationToken).ConfigureAwait(false);
 
-            if (issued is null || string.IsNullOrWhiteSpace(issued.ExchangePath))
+            if (!otpResult.IsSuccess || string.IsNullOrWhiteSpace(otpResult.Response?.ExchangePath))
             {
-                writeError(
-                    $"[ncf] Failed to mint pairing OTP from {baseUrl}. Ensure '{Path.Combine(instance.ConfigDirectory, "default-key.dat")}' exists and is readable by the current user.");
+                var reason = !string.IsNullOrWhiteSpace(otpResult.ErrorMessage)
+                    ? otpResult.ErrorMessage
+                    : $"Ensure '{Path.Combine(instance.ConfigDirectory, "default-key.dat")}' exists and is readable by the current user.";
+                writeError($"[ncf] Failed to mint pairing OTP from {baseUrl}. {reason}");
                 return WebConstants.ExitCodeFailure;
             }
 
-            var pairingUrl = $"{baseUrl.TrimEnd('/')}{issued.ExchangePath}";
+            var pairingUrl = $"{baseUrl.TrimEnd('/')}{otpResult.Response.ExchangePath}";
             writeLine(pairingUrl);
 
             if (options.NoOpen)

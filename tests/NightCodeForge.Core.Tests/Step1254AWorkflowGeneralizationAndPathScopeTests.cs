@@ -591,6 +591,87 @@ public class Step1254AWorkflowGeneralizationAndPathScopeTests
         return (stage, ctx, events);
     }
 
+    [Theory]
+    [InlineData("feature/$(id)", "git -c core.quotepath=false diff --name-status 'feature/$(id)...HEAD'")]
+    [InlineData("feature/`whoami`", "git -c core.quotepath=false diff --name-status 'feature/`whoami`...HEAD'")]
+    [InlineData("feature/$VAR", "git -c core.quotepath=false diff --name-status 'feature/$VAR...HEAD'")]
+    [InlineData("feature/it's", "git -c core.quotepath=false diff --name-status 'feature/it'\\''s...HEAD'")]
+    public void DeterministicPathScopeStage_BuildDiffCommand_PosixQuotesShellMetacharacters(
+        string baseBranch,
+        string expectedCommand)
+    {
+        var command = DeterministicPathScopeStage.BuildDiffCommand(baseBranch);
+        Assert.Equal(expectedCommand, command);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("-c")]
+    [InlineData("--output=/tmp/pwn")]
+    [InlineData("main\nrm -rf /")]
+    [InlineData("main\tevil")]
+    [InlineData("main foo")]
+    [InlineData("branch\\")]
+    [InlineData("a..b")]
+    [InlineData("main@{0}")]
+    [InlineData("/refs/heads/main")]
+    [InlineData("main/")]
+    [InlineData("main.")]
+    [InlineData("main.lock")]
+    public void DeterministicPathScopeStage_BuildDiffCommand_RejectsMalformedOrOptionInjectingRefs(string invalidRef)
+    {
+        Assert.Throws<WorkflowValidationException>(() => DeterministicPathScopeStage.BuildDiffCommand(invalidRef));
+    }
+
+    [Fact]
+    public async Task DeterministicPathScopeStage_ExecuteAsync_RejectsInjectedBaseBranchBeforeExecuting()
+    {
+        var executed = false;
+        var envMock = new Mock<IExecutionEnvironment>();
+        envMock
+            .Setup(e => e.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<int>(),
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback(() => executed = true)
+            .ReturnsAsync(new CommandResult(0, string.Empty, string.Empty, TimeSpan.FromMilliseconds(5)));
+
+        var envProviderMock = new Mock<IExecutionEnvironmentProvider>();
+        envProviderMock
+            .Setup(p => p.GetEnvironmentAsync(It.IsAny<Workspace>(), It.IsAny<SandboxSecurityTier>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(envMock.Object);
+
+        var config = new DeterministicStageConfig
+        {
+            Action = "PathScope",
+            LoopBackStageId = StandardStageIds.Implementation,
+            FailOnError = true,
+            TimeoutSeconds = 120,
+            ExtraParameters = new Dictionary<string, string>
+            {
+                [DeterministicPathScopeStage.AllowPatternsParam] = "docs/**"
+            }
+        };
+
+        var stage = new DeterministicPathScopeStage(
+            envProviderMock.Object,
+            Mock.Of<IAgentActivityStreamer>(),
+            NullLogger<DeterministicPathScopeStage>.Instance,
+            config,
+            StandardWorkflowDefinitions.ScopeGuardStageId,
+            "Path-Scope Guardrail");
+
+        var ctx = new PipelineContext(
+            new ForgeTask { Id = 99, Title = "Bad ref", BaseBranch = "--output=/tmp/evil" },
+            new Workspace { Id = 1, Name = "Repo", RepositoryPath = "." });
+
+        await Assert.ThrowsAsync<WorkflowValidationException>(() => stage.ExecuteAsync(ctx));
+        Assert.False(executed);
+    }
+
     private static GenericAgenticStage CreateStubAgenticStage(
         string stageId,
         StageQueueTier tier,

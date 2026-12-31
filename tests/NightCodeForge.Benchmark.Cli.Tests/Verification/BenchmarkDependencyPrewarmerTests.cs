@@ -49,7 +49,7 @@ public sealed class BenchmarkDependencyPrewarmerTests : IDisposable
         File.WriteAllText(Path.Combine(ws, "yarn.lock"), "");
         File.WriteAllText(Path.Combine(ws, "package.json"), """{"devDependencies":{"jest":"^29.0.0"}}""");
 
-        var cmd = BenchmarkDependencyPrewarmer.BuildNodePrewarmCommand(ws, "/workspace/task-1", customTestCommand: null);
+        var cmd = BenchmarkDependencyPrewarmer.BuildNodePrewarmCommand(ws, "/workspace/task-1", customTestCommand: null, NullLogger.Instance);
 
         Assert.Contains("'/workspace/task-1/node_modules/.ncf-bench-pm'", cmd);
         Assert.Contains("yarn install --frozen-lockfile", cmd);
@@ -417,6 +417,45 @@ public sealed class BenchmarkDependencyPrewarmerTests : IDisposable
         Assert.Equal("C:/cache/nuget", BenchmarkDependencyPrewarmer.NormalizeNuGetCacheLockKey("C:/cache/nuget/"));
         Assert.Equal("/cache/nuget", BenchmarkDependencyPrewarmer.NormalizeNuGetCacheLockKey("/cache/nuget/"));
         Assert.Equal("/", BenchmarkDependencyPrewarmer.NormalizeNuGetCacheLockKey("/"));
+    }
+
+    [Fact]
+    public void BuildNodePrewarmCommand_LogsWarning_WhenPackageJsonReadFails()
+    {
+        var ws = Path.Combine(_tempRoot, "node-unreadable-pkg");
+        Directory.CreateDirectory(ws);
+        // Creating a directory named package.json makes File.Exists return false on Windows/Linux?
+        // Actually use an exclusive FileShare.None lock so File.ReadAllText throws IOException!
+        var pkgPath = Path.Combine(ws, "package.json");
+        File.WriteAllText(pkgPath, """{"devDependencies":{"jest":"^29.0.0"}}""");
+
+        var logged = new List<(Microsoft.Extensions.Logging.LogLevel Level, string Message, Exception? Ex)>();
+        var logger = new RecordingLogger(logged);
+
+        using (new FileStream(pkgPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var cmd = BenchmarkDependencyPrewarmer.BuildNodePrewarmCommand(ws, "/workspace/task-1", customTestCommand: null, logger);
+            Assert.NotNull(cmd);
+        }
+
+        Assert.Contains(logged, entry =>
+            entry.Level == Microsoft.Extensions.Logging.LogLevel.Warning &&
+            entry.Ex is IOException or UnauthorizedAccessException &&
+            entry.Message.Contains("package.json", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class RecordingLogger(List<(Microsoft.Extensions.Logging.LogLevel Level, string Message, Exception? Ex)> entries)
+        : Microsoft.Extensions.Logging.ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private static BenchmarkInstance CreateDotNetInstance(string instanceId, string repo) =>

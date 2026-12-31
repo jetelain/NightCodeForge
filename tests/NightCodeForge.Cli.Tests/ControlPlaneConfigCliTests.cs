@@ -334,6 +334,90 @@ settings:
         Assert.Equal("12345", envVars[1].GetProperty("value").GetString());
     }
 
+    [Fact]
+    public async Task ConfigExport_WithJsonFlag_EmitsStructuredJson()
+    {
+        var handler = new RecordingHandler(req =>
+        {
+            var path = req.RequestUri!.PathAndQuery;
+            if (path == "/api/v1/workspaces")
+            {
+                return Task.FromResult(JsonResponse("""{"workspaces":[]}"""));
+            }
+            return Task.FromResult(JsonResponse("""{"section":"other","settings":{}}"""));
+        });
+
+        var outFile = Path.Combine(_tempDir, "exported-json.yaml");
+        var cmd = CreateCommand(handler, _ => null);
+        var opts = ConfigCommand.ParseOptions(["export", "-o", outFile, "--url", "http://127.0.0.1:5000", "--api-key-stdin", "--json"], out var err);
+        Assert.Null(err);
+
+        var outLines = new List<string>();
+        var exit = await cmd.ExecuteAsync(opts!, outLines.Add, _ => { }, CancellationToken.None);
+        Assert.Equal(ControlPlaneExitCodes.Success, exit);
+        Assert.Single(outLines);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(outLines[0]);
+        Assert.True(doc.RootElement.GetProperty("exported").GetBoolean());
+        Assert.Equal(Path.GetFullPath(outFile), doc.RootElement.GetProperty("path").GetString());
+    }
+
+    [Fact]
+    public void ComputeDiff_RedactsNestedApiKeyAndSecretEnvVarValues()
+    {
+        var manifest = new ConfigManifest
+        {
+            Settings = new Dictionary<string, Dictionary<string, object?>>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["llm"] = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["openAiCompatible"] = new Dictionary<object, object>
+                    {
+                        ["endpoint"] = "https://api.example.com",
+                        ["apiKey"] = "sk-super-secret-new"
+                    }
+                },
+                ["sandbox"] = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["envVars"] = new List<object>
+                    {
+                        new Dictionary<object, object>
+                        {
+                            ["key"] = "SECRET_TOKEN",
+                            ["isSecret"] = true,
+                            ["value"] = "top-secret-val"
+                        },
+                        new Dictionary<object, object>
+                        {
+                            ["key"] = "PUBLIC_FLAG",
+                            ["isSecret"] = false,
+                            ["value"] = "visible-val"
+                        }
+                    }
+                }
+            }
+        };
+
+        using var llmDoc = System.Text.Json.JsonDocument.Parse("""{"openAiCompatible":{"endpoint":"https://old.example.com","apiKey":"sk-old-secret"}}""");
+        using var sandboxDoc = System.Text.Json.JsonDocument.Parse("""{"envVars":[{"key":"SECRET_TOKEN","isSecret":true,"value":"old-secret-val"},{"key":"PUBLIC_FLAG","isSecret":false,"value":"old-visible"}]}""");
+
+        var currentGlobal = new Dictionary<string, System.Text.Json.JsonElement>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["llm"] = llmDoc.RootElement.Clone(),
+            ["sandbox"] = sandboxDoc.RootElement.Clone()
+        };
+
+        var diff = ConfigManifestProcessor.ComputeDiff(manifest, currentGlobal, [], containsResolvedSecrets: true);
+        var joined = string.Join("\n", diff.Select(d => d.Detail));
+
+        Assert.DoesNotContain("sk-super-secret-new", joined, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk-old-secret", joined, StringComparison.Ordinal);
+        Assert.DoesNotContain("top-secret-val", joined, StringComparison.Ordinal);
+        Assert.DoesNotContain("old-secret-val", joined, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", joined, StringComparison.Ordinal);
+        Assert.Contains("visible-val", joined, StringComparison.Ordinal);
+    }
+
     private static ConfigCommand CreateCommand(HttpMessageHandler handler, Func<string, string?> getEnv) =>
         new(
             (target, conn) => new ControlPlaneApiClient(target.BaseUrl!, target.ApiKey!, handler, conn.ActorHeader),

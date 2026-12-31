@@ -533,4 +533,84 @@ public sealed class ContainerStackImageBuilderTests : IDisposable
         Assert.DoesNotContain("ncf-dotnet-stage", dockerfile);
         Assert.DoesNotContain("dotnet workload install", dockerfile);
     }
+
+    [Fact]
+    public void ResolveStackImage_CustomDockerfileSymlinkEscapingWorkspace_ThrowsArgumentException()
+    {
+        var wks = Path.Combine(_tempDir, "symlink-wks");
+        var outsideDir = Path.Combine(_tempDir, "outside");
+        var cfgDir = Path.Combine(wks, ".nightcodeforge");
+        Directory.CreateDirectory(cfgDir);
+        Directory.CreateDirectory(outsideDir);
+        var outsideDockerfile = Path.Combine(outsideDir, "Dockerfile");
+        File.WriteAllText(outsideDockerfile, "FROM alpine:3.20\n");
+        var linkPath = Path.Combine(cfgDir, "Dockerfile");
+
+        try
+        {
+            File.CreateSymbolicLink(linkPath, outsideDockerfile);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Host OS policy disallows unprivileged symlink creation.
+            return;
+        }
+
+        var scope = SandboxScopeDescriptor.ForWorkspace(new Workspace { Id = 13, RepositoryPath = wks });
+        var exThrown = Assert.Throws<ArgumentException>(() => CreateBuilder().ResolveStackImage(scope, LinuxAmd64));
+        Assert.Contains("symlink", exThrown.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ResolveStackImage_CustomDockerfileViaDirectorySymlinkEscapingWorkspace_ThrowsArgumentException()
+    {
+        var wks = Path.Combine(_tempDir, "dir-symlink-wks");
+        var outsideDir = Path.Combine(_tempDir, "outside-dir");
+        Directory.CreateDirectory(wks);
+        Directory.CreateDirectory(outsideDir);
+        File.WriteAllText(Path.Combine(outsideDir, "Dockerfile"), "FROM alpine:3.20\n");
+        var cfgLink = Path.Combine(wks, ".nightcodeforge");
+
+        try
+        {
+            Directory.CreateSymbolicLink(cfgLink, outsideDir);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Host OS policy disallows unprivileged symlink creation.
+            return;
+        }
+
+        var scope = SandboxScopeDescriptor.ForWorkspace(new Workspace { Id = 14, RepositoryPath = wks });
+        var exThrown = Assert.Throws<ArgumentException>(() => CreateBuilder().ResolveStackImage(scope, LinuxAmd64));
+        Assert.Contains("symlink", exThrown.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ResolveStackImage_SymlinkedCsprojEscapingWorkspace_IsSkippedDuringMarkerDetection()
+    {
+        var wks = Path.Combine(_tempDir, "marker-symlink-wks");
+        var outsideDir = Path.Combine(_tempDir, "marker-outside");
+        Directory.CreateDirectory(wks);
+        Directory.CreateDirectory(outsideDir);
+        var outsideCsproj = Path.Combine(outsideDir, "Maui.csproj");
+        File.WriteAllText(outsideCsproj, "<Project><PropertyGroup><UseMaui>true</UseMaui></PropertyGroup></Project>");
+        var linkCsproj = Path.Combine(wks, "Maui.csproj");
+
+        try
+        {
+            File.CreateSymbolicLink(linkCsproj, outsideCsproj);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Host OS policy disallows unprivileged symlink creation.
+            return;
+        }
+
+        var scope = SandboxScopeDescriptor.ForWorkspace(new Workspace { Id = 15, RepositoryPath = wks });
+        var spec = CreateBuilder().ResolveStackImage(scope, LinuxAmd64);
+
+        Assert.False(spec.IncludeAndroidSdk);
+        Assert.DoesNotContain("maui-android", spec.DotnetWorkloads);
+    }
 }

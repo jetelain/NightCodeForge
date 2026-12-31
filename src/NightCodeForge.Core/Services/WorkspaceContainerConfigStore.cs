@@ -395,8 +395,7 @@ public static partial class WorkspaceContainerConfigStore
             var customRel = !string.IsNullOrWhiteSpace(containerConfig?.CustomDockerfile)
                 ? containerConfig!.CustomDockerfile!.Trim()
                 : Path.Combine(ConfigDirectoryName, CustomDockerfileFileName);
-            var candidate = Path.Combine(repositoryPath, customRel);
-            hasCustomDockerfile = File.Exists(candidate);
+            hasCustomDockerfile = HasContainedCustomDockerfile(repositoryPath, customRel);
             DetectAndroidMarkersForPreview(repositoryPath, out hasDotnetMauiOrAndroid, out requiresMauiWorkload, out hasJvmAndroid);
         }
 
@@ -481,6 +480,95 @@ public static partial class WorkspaceContainerConfigStore
             IsCustomDockerfile: false,
             Summary: $"Composed stack image ({string.Join(" · ", extras)})",
             Stacks: stacks);
+    }
+
+    private static bool HasContainedCustomDockerfile(string repositoryPath, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
+        {
+            return false;
+        }
+
+        var fullRepoRoot = Path.GetFullPath(repositoryPath);
+        if (!fullRepoRoot.EndsWith(Path.DirectorySeparatorChar))
+        {
+            fullRepoRoot += Path.DirectorySeparatorChar;
+        }
+
+        var candidate = Path.GetFullPath(Path.Combine(fullRepoRoot, relativePath));
+        var pathComparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        if (!candidate.StartsWith(fullRepoRoot, pathComparison) || !File.Exists(candidate))
+        {
+            return false;
+        }
+
+        try
+        {
+            var fileInfo = new FileInfo(candidate);
+            if (!IsContainedFileSystemEntry(fileInfo, fullRepoRoot, pathComparison, requireDirectorySeparator: false))
+            {
+                return false;
+            }
+
+            var currentDir = fileInfo.Directory;
+            while (currentDir != null)
+            {
+                var currentFull = Path.GetFullPath(currentDir.FullName);
+                if (!currentFull.EndsWith(Path.DirectorySeparatorChar))
+                {
+                    currentFull += Path.DirectorySeparatorChar;
+                }
+
+                if (string.Equals(currentFull, fullRepoRoot, pathComparison) ||
+                    !currentFull.StartsWith(fullRepoRoot, pathComparison))
+                {
+                    break;
+                }
+
+                if (!IsContainedFileSystemEntry(currentDir, fullRepoRoot, pathComparison, requireDirectorySeparator: true))
+                {
+                    return false;
+                }
+
+                currentDir = currentDir.Parent;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsContainedFileSystemEntry(
+        FileSystemInfo entry,
+        string fullRepoRoot,
+        StringComparison pathComparison,
+        bool requireDirectorySeparator)
+    {
+        var isLinkOrReparse = entry.LinkTarget != null || entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        if (!isLinkOrReparse)
+        {
+            return true;
+        }
+
+        var resolvedTarget = entry.ResolveLinkTarget(returnFinalTarget: true);
+        if (resolvedTarget == null)
+        {
+            return false;
+        }
+
+        var resolvedFull = Path.GetFullPath(resolvedTarget.FullName);
+        if (requireDirectorySeparator && !resolvedFull.EndsWith(Path.DirectorySeparatorChar))
+        {
+            resolvedFull += Path.DirectorySeparatorChar;
+        }
+
+        return resolvedFull.StartsWith(fullRepoRoot, pathComparison);
     }
 
     private static List<string> ResolvePreviewStacks(string? repositoryPath, WorkspaceContainerConfig? containerConfig, bool hasJvmAndroid)

@@ -676,7 +676,17 @@ public sealed partial class BenchmarkCacheIsolationService : IBenchmarkCacheIsol
         return resolved ?? trimmed;
     }
 
-    internal static bool HasIntermediateReparsePoint(string targetPath, string cacheRootPath)
+    internal static bool HasIntermediateReparsePoint(string targetPath, string cacheRootPath) =>
+        HasIntermediateReparsePoint(targetPath, cacheRootPath, IsSegmentReparsePoint, logger: null);
+
+    internal static bool HasIntermediateReparsePoint(string targetPath, string cacheRootPath, ILogger? logger) =>
+        HasIntermediateReparsePoint(targetPath, cacheRootPath, IsSegmentReparsePoint, logger);
+
+    internal static bool HasIntermediateReparsePoint(
+        string targetPath,
+        string cacheRootPath,
+        Func<string, bool> inspectSegment,
+        ILogger? logger)
     {
         var normTarget = targetPath.Trim().TrimEnd('/', '\\');
         var normRoot = cacheRootPath.Trim().TrimEnd('/', '\\');
@@ -687,27 +697,19 @@ public sealed partial class BenchmarkCacheIsolationService : IBenchmarkCacheIsol
         {
             try
             {
-                if (Directory.Exists(current) || File.Exists(current))
+                if (inspectSegment(current))
                 {
-                    var attrs = File.GetAttributes(current);
-                    if ((attrs & FileAttributes.ReparsePoint) != 0)
-                    {
-                        return true;
-                    }
-
-                    var info = Directory.Exists(current)
-                        ? (FileSystemInfo)new DirectoryInfo(current)
-                        : new FileInfo(current);
-                    if (info.LinkTarget != null)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
-                // Cannot verify safety of path segment; treat as unsafe only on the target itself?
-                // Let the delete fail gracefully if inaccessible.
+                logger?.LogWarning(
+                    ex,
+                    "Failed to inspect cache path segment '{Segment}' under root '{Root}' for reparse points; failing closed.",
+                    current,
+                    normRoot);
+                return true;
             }
 
             if (string.Equals(current.TrimEnd('/', '\\'), normRoot, comparison))
@@ -727,6 +729,25 @@ public sealed partial class BenchmarkCacheIsolationService : IBenchmarkCacheIsol
         return false;
     }
 
+    private static bool IsSegmentReparsePoint(string segmentPath)
+    {
+        if (!Directory.Exists(segmentPath) && !File.Exists(segmentPath))
+        {
+            return false;
+        }
+
+        var attrs = File.GetAttributes(segmentPath);
+        if ((attrs & FileAttributes.ReparsePoint) != 0)
+        {
+            return true;
+        }
+
+        var info = Directory.Exists(segmentPath)
+            ? (FileSystemInfo)new DirectoryInfo(segmentPath)
+            : new FileInfo(segmentPath);
+        return info.LinkTarget != null;
+    }
+
     private bool DeleteEntrySafely(string targetPath, string cacheRootPath)
     {
         if (!IsSafeCacheCleanupTarget(targetPath, cacheRootPath))
@@ -735,7 +756,7 @@ public sealed partial class BenchmarkCacheIsolationService : IBenchmarkCacheIsol
             return false;
         }
 
-        if (HasIntermediateReparsePoint(targetPath, cacheRootPath))
+        if (HasIntermediateReparsePoint(targetPath, cacheRootPath, _logger))
         {
             _logger.LogWarning("Refused cache cleanup target '{Target}' because it or an ancestor under '{Root}' is a symlink/reparse point.", targetPath, cacheRootPath);
             return false;

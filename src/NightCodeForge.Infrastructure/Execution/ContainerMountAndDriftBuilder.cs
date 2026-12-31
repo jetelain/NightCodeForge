@@ -2887,7 +2887,7 @@ public partial class ContainerMountAndDriftBuilder
     public static bool ShouldUseOfflineNuGetRestore(ContainerExecutorOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return (options.DisableNetwork || options.AirGappedMode) &&
+        return IsNetworkNoneExpected(options) &&
                options.MountPackageCaches &&
                !options.IsRestrictedReadOnly &&
                options.Scope?.ScopeKind != SandboxScopeKind.SystemNightwatch;

@@ -118,6 +118,7 @@ namespace NightCodeForge.Cli.ControlPlane;
 [JsonSerializable(typeof(SandboxEnvUpsertRequestDto))]
 [JsonSerializable(typeof(SandboxRefAddRequestDto))]
 [JsonSerializable(typeof(SandboxActionResponseDto))]
+[JsonSerializable(typeof(ConfigExportResultDto))]
 internal sealed partial class ControlPlaneJsonContext : JsonSerializerContext
 {
 }

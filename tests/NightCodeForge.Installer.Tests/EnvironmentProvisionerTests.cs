@@ -357,14 +357,17 @@ public sealed class EnvironmentProvisionerTests : IDisposable
             c.FileName == InstallerConstants.SudoExecutable &&
             c.Args.Count >= 2 &&
             c.Args[0] == "-n" &&
-            c.Args[1] == InstallerConstants.BashExecutable);
+            c.Args[1] == InstallerConstants.ShExecutable);
 
         executedCommands.Clear();
         nonRootPlatform.Setup(p => p.GetEnvironmentVariable(InstallerConstants.EnvDisplayUnix)).Returns(":0");
         nonRootPlatform.Setup(p => p.IsCommandOnPath(InstallerConstants.PkexecExecutable)).Returns(true);
         var guiReport = await nonRootSut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, false, true, SkipDocker: false));
         Assert.Equal(ProvisioningStatus.Completed, guiReport.OverallStatus);
-        Assert.Contains(executedCommands, c => c.FileName == InstallerConstants.PkexecExecutable);
+        Assert.Contains(executedCommands, c =>
+            c.FileName == InstallerConstants.PkexecExecutable &&
+            c.Args.Count >= 1 &&
+            c.Args[0] == InstallerConstants.ShExecutable);
 
         executedCommands.Clear();
         var rootPlatform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Linux, InstallerConstants.RuntimeLinuxX64, _workspace.RootPath);
@@ -372,7 +375,7 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         var rootSut = new EnvironmentProvisioner(rootPlatform.Object, runner.Object);
         var rootReport = await rootSut.ProvisionAsync(new ProvisioningOptions("Ubuntu", false, false, true, SkipDocker: false));
         Assert.Equal(ProvisioningStatus.Completed, rootReport.OverallStatus);
-        Assert.Contains(executedCommands, c => c.FileName == "bash");
+        Assert.Contains(executedCommands, c => c.FileName == InstallerConstants.ShExecutable);
         Assert.DoesNotContain(executedCommands, c => c.FileName == "sudo");
     }
 
@@ -564,7 +567,7 @@ public sealed class EnvironmentProvisionerTests : IDisposable
                     return new ProcessExecutionResult(1, string.Empty, "not installed");
                 }
 
-                if (req.FileName == InstallerConstants.BashExecutable && req.Arguments.Count > 0 && File.Exists(req.Arguments[0]))
+                if (req.FileName == InstallerConstants.ShExecutable && req.Arguments.Count > 0 && File.Exists(req.Arguments[0]))
                 {
                     capturedScript = File.ReadAllText(req.Arguments[0]);
                     return new ProcessExecutionResult(0, "ok", string.Empty);
@@ -690,6 +693,27 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         Assert.DoesNotContain("usermod -aG docker \"$u\" || true", script, StringComparison.Ordinal);
         Assert.DoesNotContain("service docker start >/dev/null 2>&1 || true", script, StringComparison.Ordinal);
         Assert.Contains(InstallerConstants.WslRestartRequiredMarker, script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuildNativeLinuxMultiDistroScript_UsesPosixShWithoutBashismsAndIncludesDotNetFallbacks()
+    {
+        var script = EnvironmentProvisioner.BuildNativeLinuxMultiDistroScript(skipDocker: false, installDotNet: true);
+
+        Assert.StartsWith("#!/usr/bin/env sh\n", script, StringComparison.Ordinal);
+        Assert.Contains("set -eu\n", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("set -euo pipefail", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("#!/usr/bin/env bash", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("[[ ", script, StringComparison.Ordinal);
+        Assert.Contains("packages-microsoft-prod.deb", script, StringComparison.Ordinal);
+        Assert.Contains("[ -f /etc/os-release ] && . /etc/os-release 2>/dev/null", script, StringComparison.Ordinal);
+        Assert.Contains($"DISTRO_VERSION=\"{InstallerConstants.DefaultUbuntuFallbackVersion}\"", script, StringComparison.Ordinal);
+        Assert.Contains("install_dotnet_via_script", script, StringComparison.Ordinal);
+        Assert.Contains(InstallerConstants.DotNetInstallUnixScriptUrl, script, StringComparison.Ordinal);
+        Assert.Contains("if bash \"$DOTNET_SCRIPT_TMP\" --channel", script, StringComparison.Ordinal);
+        Assert.Contains("if sh \"$DOTNET_SCRIPT_TMP\" --channel", script, StringComparison.Ordinal);
+        Assert.Contains("zypper --non-interactive install dotnet-sdk-10.0", script, StringComparison.Ordinal);
+        Assert.Contains("apk add --no-cache dotnet10-sdk", script, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1426,7 +1450,9 @@ public sealed class EnvironmentProvisionerTests : IDisposable
         Assert.Contains("systemctl --user enable --now podman.socket", script, StringComparison.Ordinal);
         Assert.Contains("Skipping host .NET 10 SDK", script, StringComparison.Ordinal);
         Assert.DoesNotContain("docker-sdk-10.0", script, StringComparison.Ordinal);
-        Assert.Contains("set -euo pipefail", script, StringComparison.Ordinal);
+        Assert.Contains("#!/usr/bin/env sh", script, StringComparison.Ordinal);
+        Assert.Contains("set -eu", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("set -euo pipefail", script, StringComparison.Ordinal);
     }
 
     [Fact]

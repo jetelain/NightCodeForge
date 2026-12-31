@@ -49,6 +49,8 @@ public sealed record ConfigApplyPlan(
 
 public static partial class ConfigManifestProcessor
 {
+    private const string RedactedSecretValue = "[REDACTED]";
+
     private static readonly HashSet<string> GlobalSecretFieldPaths = new(StringComparer.OrdinalIgnoreCase)
     {
         "llm.apiKey",
@@ -205,15 +207,16 @@ public static partial class ConfigManifestProcessor
 
             foreach (var (key, desiredVal) in desiredValues.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
             {
-                if (IsWriteOnlySecretPropertyName(key) && desiredVal is not null)
+                var fieldPath = $"{section}.{key}";
+                if ((IsWriteOnlySecretPropertyName(key) || GlobalSecretFieldPaths.Contains(fieldPath)) && desiredVal is not null)
                 {
-                    changes.Add(new ConfigDiffEntry("set-secret", "global", $"{section}.{key}", "[REDACTED]"));
+                    changes.Add(new ConfigDiffEntry("set-secret", "global", fieldPath, RedactedSecretValue));
                     continue;
                 }
 
                 if (!TryGetJsonPropertyIgnoreCase(currentElement, key, out var currentVal))
                 {
-                    changes.Add(new ConfigDiffEntry("update-settings", "global", $"{section}.{key}", $"set -> {FormatValue(desiredVal)}"));
+                    changes.Add(new ConfigDiffEntry("update-settings", "global", fieldPath, $"set -> {FormatValue(desiredVal)}"));
                     continue;
                 }
 
@@ -224,7 +227,7 @@ public static partial class ConfigManifestProcessor
                     changes.Add(new ConfigDiffEntry(
                         "update-settings",
                         "global",
-                        $"{section}.{key}",
+                        fieldPath,
                         $"{FormatJsonNode(currentNode)} -> {FormatJsonNode(desiredNode)}"));
                 }
             }
@@ -482,8 +485,79 @@ public static partial class ConfigManifestProcessor
         }
     }
 
-    private static string FormatJsonNode(JsonNode? node) =>
-        node is null ? "null" : node.ToJsonString();
+    private static JsonNode? RedactSecretsForDisplay(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is JsonObject obj)
+        {
+            var redacted = new JsonObject();
+            var itemIsSecret = IsSecretFlagTrue(obj);
+
+            foreach (var (key, val) in obj)
+            {
+                if (val is not null &&
+                    (IsWriteOnlySecretPropertyName(key) ||
+                     (itemIsSecret && string.Equals(key, "value", StringComparison.OrdinalIgnoreCase))))
+                {
+                    redacted[key] = JsonValue.Create(RedactedSecretValue);
+                }
+                else
+                {
+                    redacted[key] = RedactSecretsForDisplay(val);
+                }
+            }
+
+            return redacted;
+        }
+
+        if (node is JsonArray arr)
+        {
+            var redactedArr = new JsonArray();
+            foreach (var item in arr)
+            {
+                redactedArr.Add(RedactSecretsForDisplay(item));
+            }
+            return redactedArr;
+        }
+
+        return node.DeepClone();
+    }
+
+    private static bool IsSecretFlagTrue(JsonObject obj)
+    {
+        foreach (var (key, val) in obj)
+        {
+            if (!string.Equals(key, "isSecret", StringComparison.OrdinalIgnoreCase) || val is null)
+            {
+                continue;
+            }
+
+            if (val is JsonValue jsonVal)
+            {
+                if (jsonVal.TryGetValue<bool>(out var boolVal))
+                {
+                    return boolVal;
+                }
+
+                if (string.Equals(jsonVal.ToString(), "true", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string FormatJsonNode(JsonNode? node)
+    {
+        var redacted = RedactSecretsForDisplay(node);
+        return redacted is null ? "null" : redacted.ToJsonString();
+    }
 
     private static string FormatValue(object? val) =>
         FormatJsonNode(ConvertPlainValueToJsonNode(val));

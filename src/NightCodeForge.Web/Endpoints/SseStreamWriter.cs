@@ -67,4 +67,47 @@ public static class SseStreamWriter
         await response.WriteAsync(KeepaliveComment, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
         await response.Body.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Waits for the next item signal produced by <paramref name="startNextWait"/>, writing periodic SSE keepalive
+    /// comments without re-invoking <paramref name="startNextWait"/> across idle ticks. Cancels and disposes the
+    /// linked heartbeat delay timer as soon as the pending wait completes.
+    /// </summary>
+    public static async Task<bool> WaitForNextOrKeepaliveAsync(
+        Func<Task<bool>> startNextWait,
+        HttpResponse response,
+        TimeSpan heartbeatInterval,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(startNextWait);
+        ArgumentNullException.ThrowIfNull(response);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(heartbeatInterval, TimeSpan.Zero);
+
+        Task<bool>? pending = null;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            pending ??= startNextWait();
+            if (pending.IsCompleted)
+            {
+                return await pending.ConfigureAwait(false);
+            }
+
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var delayTask = Task.Delay(heartbeatInterval, delayCts.Token);
+            var completed = await Task.WhenAny(pending, delayTask).ConfigureAwait(false);
+
+            if (completed == pending)
+            {
+                await delayCts.CancelAsync().ConfigureAwait(false);
+                return await pending.ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            await WriteKeepaliveAsync(response, cancellationToken).ConfigureAwait(false);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return false;
+    }
 }

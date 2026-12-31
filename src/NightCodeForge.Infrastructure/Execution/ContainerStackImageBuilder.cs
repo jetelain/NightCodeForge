@@ -1154,7 +1154,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             ExtraPathDirectories: [],
             StackEnvironmentVariables: new Dictionary<string, string>(StringComparer.Ordinal));
 
-    private static string? ResolveValidatedCustomDockerfilePath(string workspaceDir, string? configuredRelativePath)
+    internal static string? ResolveValidatedCustomDockerfilePath(string workspaceDir, string? configuredRelativePath)
     {
         var rootFull = Path.GetFullPath(workspaceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             + Path.DirectorySeparatorChar;
@@ -1177,7 +1177,92 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                 nameof(configuredRelativePath));
         }
 
+        EnsureNoSymlinkEscape(candidateFull, rootFull, workspaceDir, candidateRelative, nameof(configuredRelativePath), comparison);
+
         return File.Exists(candidateFull) ? candidateFull : null;
+    }
+
+    private static void EnsureNoSymlinkEscape(
+        string candidateFull,
+        string rootFull,
+        string workspaceDir,
+        string candidateRelative,
+        string paramName,
+        StringComparison comparison)
+    {
+        var relativeFromRoot = candidateFull[rootFull.Length..];
+        var segments = relativeFromRoot.Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
+            StringSplitOptions.RemoveEmptyEntries);
+
+        var current = rootFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            current = Path.Combine(current, segments[i]);
+            var isLast = i == segments.Length - 1;
+            var info = TryGetFileSystemInfo(current, expectDirectory: !isLast);
+            if (info is null || !IsReparsePoint(info))
+            {
+                continue;
+            }
+
+            FileSystemInfo? finalTarget;
+            try
+            {
+                finalTarget = info.ResolveLinkTarget(returnFinalTarget: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new ArgumentException(
+                    $"Custom Dockerfile path '{candidateRelative}' contains an unresolvable symlink inside workspace directory '{workspaceDir}'.",
+                    paramName,
+                    ex);
+            }
+
+            if (finalTarget is null)
+            {
+                throw new ArgumentException(
+                    $"Custom Dockerfile path '{candidateRelative}' contains a dangling or unresolvable symlink inside workspace directory '{workspaceDir}'.",
+                    paramName);
+            }
+
+            var targetFull = Path.GetFullPath(finalTarget.FullName);
+            if (finalTarget is DirectoryInfo && !targetFull.EndsWith(Path.DirectorySeparatorChar))
+            {
+                targetFull += Path.DirectorySeparatorChar;
+            }
+
+            if (!targetFull.StartsWith(rootFull, comparison))
+            {
+                throw new ArgumentException(
+                    $"Custom Dockerfile path '{candidateRelative}' resolves via symlink outside workspace directory '{workspaceDir}'.",
+                    paramName);
+            }
+        }
+    }
+
+    private static FileSystemInfo? TryGetFileSystemInfo(string path, bool expectDirectory)
+    {
+        FileSystemInfo info = expectDirectory ? new DirectoryInfo(path) : new FileInfo(path);
+        if (info.Exists || info.LinkTarget is not null)
+        {
+            return info;
+        }
+
+        // Handle case where an intermediate segment is a symlink to a file or final segment is a directory symlink.
+        FileSystemInfo alternate = expectDirectory ? new FileInfo(path) : new DirectoryInfo(path);
+        return alternate.Exists || alternate.LinkTarget is not null ? alternate : null;
+    }
+
+    private static bool IsReparsePoint(FileSystemInfo info)
+    {
+        if (info.LinkTarget is not null)
+        {
+            return true;
+        }
+
+        var attributes = info.Attributes;
+        return attributes != (FileAttributes)(-1) && (attributes & FileAttributes.ReparsePoint) != 0;
     }
 
     private static bool HasFromInstruction(string dockerfileContent) =>
@@ -1271,7 +1356,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         return null;
     }
 
-    private static void DetectMauiOrAndroidMarkers(
+    private void DetectMauiOrAndroidMarkers(
         string workspaceDir,
         out bool hasDotnetMauiOrAndroid,
         out bool requiresMauiWorkload,
@@ -1281,13 +1366,13 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         requiresMauiWorkload = false;
         hasJvmAndroid = false;
 
-        try
-        {
-            var msbuildFiles = EnumerateLimitedFiles(workspaceDir, "*.csproj")
-                .Concat(EnumerateLimitedFiles(workspaceDir, "Directory.Build.props"))
-                .Concat(EnumerateLimitedFiles(workspaceDir, "Directory.Packages.props"));
+        var msbuildFiles = EnumerateLimitedFiles(workspaceDir, "*.csproj")
+            .Concat(EnumerateLimitedFiles(workspaceDir, "Directory.Build.props"))
+            .Concat(EnumerateLimitedFiles(workspaceDir, "Directory.Packages.props"));
 
-            foreach (var file in msbuildFiles)
+        foreach (var file in msbuildFiles)
+        {
+            try
             {
                 var content = File.ReadAllText(file);
                 if (UseMauiRegex().IsMatch(content))
@@ -1300,14 +1385,21 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                     hasDotnetMauiOrAndroid = true;
                 }
             }
-
-            // Only treat AndroidManifest.xml as JVM/Gradle Android when the repo is not .NET MAUI/Android.
-            if (!hasDotnetMauiOrAndroid && EnumerateLimitedFiles(workspaceDir, "AndroidManifest.xml").Any())
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                hasJvmAndroid = true;
+                _logger.LogDebug(ex, "Skipping unreadable MSBuild file '{FilePath}' during stack marker detection.", file);
             }
+        }
 
-            foreach (var gradle in EnumerateLimitedFiles(workspaceDir, "build.gradle*"))
+        // Only treat AndroidManifest.xml as JVM/Gradle Android when the repo is not .NET MAUI/Android.
+        if (!hasDotnetMauiOrAndroid && EnumerateLimitedFiles(workspaceDir, "AndroidManifest.xml").Any())
+        {
+            hasJvmAndroid = true;
+        }
+
+        foreach (var gradle in EnumerateLimitedFiles(workspaceDir, "build.gradle*"))
+        {
+            try
             {
                 var content = File.ReadAllText(gradle);
                 if (content.Contains("com.android.application", StringComparison.OrdinalIgnoreCase) ||
@@ -1316,21 +1408,21 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                     hasJvmAndroid = true;
                 }
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Ignore unreadable project files during auto-detection
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug(ex, "Skipping unreadable Gradle file '{FilePath}' during stack marker detection.", gradle);
+            }
         }
     }
 
-    private static IEnumerable<string> EnumerateLimitedFiles(string rootDir, string pattern)
+    private IEnumerable<string> EnumerateLimitedFiles(string rootDir, string pattern)
     {
         var results = new List<string>();
         CollectFiles(rootDir, pattern, depth: 0, maxDepth: MarkerScanMaxDepth, results);
         return results;
     }
 
-    private static void CollectFiles(string dir, string pattern, int depth, int maxDepth, List<string> results)
+    private void CollectFiles(string dir, string pattern, int depth, int maxDepth, List<string> results)
     {
         if (depth > maxDepth)
         {
@@ -1339,7 +1431,17 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
 
         try
         {
-            results.AddRange(Directory.EnumerateFiles(dir, pattern));
+            foreach (var file in Directory.EnumerateFiles(dir, pattern))
+            {
+                if (IsReparsePoint(new FileInfo(file)))
+                {
+                    _logger.LogDebug("Skipping symlink/reparse file '{FilePath}' during stack marker detection.", file);
+                    continue;
+                }
+
+                results.Add(file);
+            }
+
             if (depth == maxDepth)
             {
                 return;
@@ -1356,12 +1458,18 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                     continue;
                 }
 
+                if (IsReparsePoint(new DirectoryInfo(sub)))
+                {
+                    _logger.LogDebug("Skipping symlink/reparse directory '{DirectoryPath}' during stack marker detection.", sub);
+                    continue;
+                }
+
                 CollectFiles(sub, pattern, depth + 1, maxDepth, results);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Skip inaccessible subdirectories
+            _logger.LogDebug(ex, "Skipping inaccessible directory '{DirectoryPath}' during stack marker detection.", dir);
         }
     }
 

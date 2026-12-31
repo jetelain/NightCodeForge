@@ -71,12 +71,24 @@ public sealed class LoginRateLimiter
     {
         var key = NormalizeKey(clientKey);
         var now = _timeProvider.GetUtcNow();
-        var bucket = _buckets.GetOrAdd(key, static _ => new AttemptBucket());
 
-        lock (bucket)
+        while (true)
         {
-            PruneBucketLocked(bucket, now);
-            bucket.Failures.Enqueue(now);
+            var bucket = _buckets.GetOrAdd(key, static _ => new AttemptBucket());
+
+            lock (bucket)
+            {
+                if (bucket.IsEvicted)
+                {
+                    ((ICollection<KeyValuePair<string, AttemptBucket>>)_buckets)
+                        .Remove(new KeyValuePair<string, AttemptBucket>(key, bucket));
+                    continue;
+                }
+
+                PruneBucketLocked(bucket, now);
+                bucket.Failures.Enqueue(now);
+                return;
+            }
         }
     }
 
@@ -91,16 +103,22 @@ public sealed class LoginRateLimiter
     internal int PruneIdleBuckets(DateTimeOffset now)
     {
         var removed = 0;
+        var entries = (ICollection<KeyValuePair<string, AttemptBucket>>)_buckets;
+
         foreach (var (key, bucket) in _buckets)
         {
-            bool isEmpty;
+            bool shouldRemove;
             lock (bucket)
             {
                 PruneBucketLocked(bucket, now);
-                isEmpty = bucket.Failures.Count == 0;
+                shouldRemove = bucket.Failures.Count == 0 && !bucket.IsEvicted;
+                if (shouldRemove)
+                {
+                    bucket.IsEvicted = true;
+                }
             }
 
-            if (isEmpty && _buckets.TryRemove(key, out _))
+            if (shouldRemove && entries.Remove(new KeyValuePair<string, AttemptBucket>(key, bucket)))
             {
                 removed++;
             }
@@ -124,5 +142,6 @@ public sealed class LoginRateLimiter
     private sealed class AttemptBucket
     {
         public Queue<DateTimeOffset> Failures { get; } = new();
+        public bool IsEvicted { get; set; }
     }
 }

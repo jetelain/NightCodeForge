@@ -710,4 +710,200 @@ public class TaskOrchestratorReturnToSuggestedTests
         Assert.Equal(TaskOverallStatus.Suggested, (await _taskRepo.GetByIdAsync(bareTask.Id))!.Status);
         Assert.False((await _taskRepo.GetByIdAsync(bareTask.Id))!.HasExecutionRun);
     }
+
+    [Fact]
+    public async Task CancelTaskAsync_AcquiresTaskLockAndRevalidatesRacingClosedTransition()
+    {
+        var task = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Racing cancel vs close",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(task.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var orchestrator = CreateOrchestrator();
+        using var heldLock = await _lockProvider.AcquireTaskLockAsync(_workspace.Id, task.Id);
+
+        var cancelTask = orchestrator.CancelTaskAsync(task.Id, "stop", AuditActors.User);
+        await Task.Delay(50);
+
+        Assert.False(cancelTask.IsCompleted);
+
+        task.Status = TaskOverallStatus.Closed;
+        task.SquashCommitSha = "deadbeef";
+        await _taskRepo.UpdateAsync(task);
+
+        heldLock.Dispose();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cancelTask);
+
+        var reloaded = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.Equal(TaskOverallStatus.Closed, reloaded!.Status);
+        Assert.Equal("deadbeef", reloaded.SquashCommitSha);
+    }
+
+    [Fact]
+    public async Task RejectTaskAsync_PreservesActiveEpicIdeationConversation()
+    {
+        var epic = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Epic reject",
+            Kind = TaskKind.Epic,
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(epic.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var stageConv = await _taskRepo.StartConversationAsync(epic.Id, StandardStageIds.Implementation, WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.StageRun);
+        var ideationConv = await _taskRepo.StartConversationAsync(epic.Id, "ideation", WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.Ideation);
+
+        var orchestrator = CreateOrchestrator();
+        await orchestrator.RejectTaskAsync(epic.Id, "not needed", AuditActors.User);
+
+        var loadedStage = await _taskRepo.GetConversationWithTurnsAsync(stageConv.Id);
+        var loadedIdeation = await _taskRepo.GetConversationWithTurnsAsync(ideationConv.Id);
+        Assert.Equal(StageExecutionStatus.Cancelled, loadedStage!.Status);
+        Assert.Equal(StageExecutionStatus.Running, loadedIdeation!.Status);
+    }
+
+    [Fact]
+    public async Task CancelTaskAsync_PreservesActiveEpicIdeationConversation()
+    {
+        var epic = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Epic cancel",
+            Kind = TaskKind.Epic,
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(epic.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var stageConv = await _taskRepo.StartConversationAsync(epic.Id, StandardStageIds.Implementation, WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.StageRun);
+        var ideationConv = await _taskRepo.StartConversationAsync(epic.Id, "ideation", WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.Ideation);
+
+        var orchestrator = CreateOrchestrator();
+        await orchestrator.CancelTaskAsync(epic.Id, "cancelled", AuditActors.User);
+
+        var loadedStage = await _taskRepo.GetConversationWithTurnsAsync(stageConv.Id);
+        var loadedIdeation = await _taskRepo.GetConversationWithTurnsAsync(ideationConv.Id);
+        Assert.Equal(StageExecutionStatus.Cancelled, loadedStage!.Status);
+        Assert.Equal(StageExecutionStatus.Running, loadedIdeation!.Status);
+    }
+
+    [Fact]
+    public async Task RestartCurrentStageAsync_AndRestartPipelineAsync_PreserveActiveEpicIdeationConversation()
+    {
+        var epic1 = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Epic restart stage",
+            Kind = TaskKind.Epic,
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(epic1.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var stageConv1 = await _taskRepo.StartConversationAsync(epic1.Id, StandardStageIds.Implementation, WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.StageRun);
+        var ideationConv1 = await _taskRepo.StartConversationAsync(epic1.Id, "ideation", WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.Ideation);
+
+        var epic2 = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Epic restart pipeline",
+            Kind = TaskKind.Epic,
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(epic2.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        var stageConv2 = await _taskRepo.StartConversationAsync(epic2.Id, StandardStageIds.Implementation, WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.StageRun);
+        var ideationConv2 = await _taskRepo.StartConversationAsync(epic2.Id, "ideation", WorkflowStageKind.Agentic, 1, workspaceId: _workspace.Id, conversationType: ConversationType.Ideation);
+
+        var orchestrator = CreateOrchestrator();
+        await orchestrator.RestartCurrentStageAsync(epic1.Id, new StageRestartOptions(AuditActors.User));
+        await orchestrator.RestartTaskPipelineAsync(epic2.Id, TaskRestartGitMode.PreserveWork, AuditActors.User, recoveryHint: null);
+
+        Assert.Equal(StageExecutionStatus.Superseded, (await _taskRepo.GetConversationWithTurnsAsync(stageConv1.Id))!.Status);
+        Assert.Equal(StageExecutionStatus.Running, (await _taskRepo.GetConversationWithTurnsAsync(ideationConv1.Id))!.Status);
+        Assert.Equal(StageExecutionStatus.Superseded, (await _taskRepo.GetConversationWithTurnsAsync(stageConv2.Id))!.Status);
+        Assert.Equal(StageExecutionStatus.Running, (await _taskRepo.GetConversationWithTurnsAsync(ideationConv2.Id))!.Status);
+    }
+
+    [Fact]
+    public async Task ReturnToSuggestedAsync_UnconfirmedWithLiveRegisteredRun_ThrowsWithoutCancelling()
+    {
+        var task = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Live registered run without HasExecutionRun",
+            Status = TaskOverallStatus.Open,
+            HasExecutionRun = false,
+            PullRequestNumber = null
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(task.Id, _workspace.Id, TaskOverallStatus.Open);
+
+        using var liveCts = _cancellationManager.Register(task.Id);
+        try
+        {
+            var orchestrator = CreateOrchestrator();
+            var ex = await Assert.ThrowsAsync<ReturnToSuggestedConfirmationRequiredException>(() =>
+                orchestrator.ReturnToSuggestedAsync(task.Id, "hold on", confirmDiscardWork: false, AuditActors.User));
+
+            Assert.Equal(task.Id, ex.TaskId);
+            Assert.True(ex.HasExecutionRun);
+            Assert.False(liveCts.IsCancellationRequested);
+            Assert.Equal(TaskOverallStatus.Open, (await _taskRepo.GetByIdAsync(task.Id))!.Status);
+        }
+        finally
+        {
+            _cancellationManager.Unregister(task.Id, liveCts);
+        }
+    }
+
+    [Theory]
+    [InlineData(TaskOverallStatus.Suggested)]
+    [InlineData(TaskOverallStatus.Draft)]
+    [InlineData(TaskOverallStatus.Rejected)]
+    [InlineData(TaskOverallStatus.Triage)]
+    [InlineData(TaskOverallStatus.Closed)]
+    public async Task RestartCurrentStageAsync_IneligibleStatuses_ThrowsTaskCannotBeModifiedException(
+        TaskOverallStatus status)
+    {
+        var task = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = $"Cannot retry {status}",
+            Status = status
+        }, null, AuditActors.User, "baseline");
+
+        var orchestrator = CreateOrchestrator();
+        await Assert.ThrowsAsync<TaskCannotBeModifiedException>(() =>
+            orchestrator.RestartCurrentStageAsync(task.Id, new StageRestartOptions(AuditActors.User)));
+    }
+
+    [Fact]
+    public async Task RestartCurrentStageAsync_FailedTaskWithSquashCommitSha_SucceedsAndPreservesSha()
+    {
+        var task = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            WorkspaceId = _workspace.Id,
+            Title = "Retry failed task with squash SHA",
+            Status = TaskOverallStatus.Failed,
+            CurrentStageId = StandardStageIds.Implementation,
+            SquashCommitSha = "abc1234"
+        }, null, AuditActors.User, "baseline");
+        _depStore.AddTask(task.Id, _workspace.Id, TaskOverallStatus.Failed);
+
+        var orchestrator = CreateOrchestrator();
+        var restarted = await orchestrator.RestartCurrentStageAsync(task.Id, new StageRestartOptions(AuditActors.User));
+
+        Assert.True(restarted);
+        var reloaded = await _taskRepo.GetByIdAsync(task.Id);
+        Assert.Equal(TaskOverallStatus.Open, reloaded!.Status);
+        Assert.Equal("abc1234", reloaded.SquashCommitSha);
+    }
 }

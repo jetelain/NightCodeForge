@@ -453,7 +453,9 @@ public sealed partial class ConfigCommand
         }
 
         await File.WriteAllTextAsync(fullOutputPath, yaml, cancellationToken).ConfigureAwait(false);
-        writeLine($"Exported non-secret configuration manifest to '{fullOutputPath}'.");
+        writeLine(options.Connection.Json
+            ? ControlPlaneOutputFormatter.FormatJson(new ConfigExportResultDto(Exported: true, Path: fullOutputPath))
+            : $"Exported non-secret configuration manifest to '{fullOutputPath}'.");
         return ControlPlaneExitCodes.Success;
     }
 

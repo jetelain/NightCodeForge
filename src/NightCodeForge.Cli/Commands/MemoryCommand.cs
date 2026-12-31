@@ -128,7 +128,7 @@ public sealed class MemoryCommand
                 continue;
             }
 
-            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--body", out var bodyVal, out error))
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--body", out var bodyVal, out error, allowLeadingDashValue: true))
             {
                 if (error != null) return null;
                 options.Body = bodyVal;
@@ -193,6 +193,11 @@ public sealed class MemoryCommand
             if (sources != 1)
             {
                 error = "Specify exactly one content source for 'ncf memory set': --body \"...\", -f|--file <path>, or --stdin.";
+                return null;
+            }
+            if (options.ReadFromStdin && options.Connection.ApiKeyStdin)
+            {
+                error = ControlPlaneConnectionOptions.ApiKeyStdinConflictMessage;
                 return null;
             }
         }

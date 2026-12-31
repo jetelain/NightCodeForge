@@ -271,4 +271,21 @@ public sealed class MarkdownFetchContainerMountAndDriftTests : IDisposable
             });
         return runner;
     }
+
+    [Fact]
+    public async Task ContainerNetworkSafetyConfigurator_Dispose_DisposesEnsureLock()
+    {
+        var safetyService = new MarkdownFetchSafetyService(_configPath, NullLogger<MarkdownFetchSafetyService>.Instance);
+        var egressSettingsMock = new Mock<IContainerEgressSettingsService>();
+        egressSettingsMock.Setup(s => s.GetConfig()).Returns(new ContainerEgressOptions());
+        var configurator = new ContainerNetworkSafetyConfigurator(
+            Options.Create(new SecurityOptions()),
+            safetyService,
+            egressSettingsMock.Object,
+            Mock.Of<IEnvoyEgressProxyManager>());
+
+        configurator.Dispose();
+
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => configurator.EnsureMdfetchSafetyConfigAsync());
+    }
 }

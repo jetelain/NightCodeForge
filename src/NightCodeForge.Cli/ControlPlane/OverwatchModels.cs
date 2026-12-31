@@ -274,3 +274,7 @@ public sealed record SandboxActionResponseDto(
     [property: JsonPropertyName("target")] string Target,
     [property: JsonPropertyName("workspaceId")] int? WorkspaceId,
     [property: JsonPropertyName("message")] string Message);
+
+public sealed record ConfigExportResultDto(
+    [property: JsonPropertyName("exported")] bool Exported,
+    [property: JsonPropertyName("path")] string Path);

@@ -1441,7 +1441,7 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             StringComparison.OrdinalIgnoreCase);
         if (isRoot)
         {
-            return new ProcessRunRequest { FileName = InstallerConstants.BashExecutable, Arguments = [tempScriptPath] };
+            return new ProcessRunRequest { FileName = InstallerConstants.ShExecutable, Arguments = [tempScriptPath] };
         }
 
         var hasGuiSession = !string.IsNullOrWhiteSpace(_platform.GetEnvironmentVariable(InstallerConstants.EnvDisplayUnix)) ||
@@ -1451,14 +1451,14 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
             return new ProcessRunRequest
             {
                 FileName = InstallerConstants.PkexecExecutable,
-                Arguments = [InstallerConstants.BashExecutable, tempScriptPath]
+                Arguments = [InstallerConstants.ShExecutable, tempScriptPath]
             };
         }
 
         return new ProcessRunRequest
         {
             FileName = InstallerConstants.SudoExecutable,
-            Arguments = ["-n", InstallerConstants.BashExecutable, tempScriptPath]
+            Arguments = ["-n", InstallerConstants.ShExecutable, tempScriptPath]
         };
     }
 
@@ -1766,11 +1766,11 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
         return false;
     }
 
-    private static string BuildNativeLinuxMultiDistroScript(bool skipDocker, bool installDotNet)
+    internal static string BuildNativeLinuxMultiDistroScript(bool skipDocker, bool installDotNet)
     {
         var sb = new StringBuilder();
-        sb.Append("#!/usr/bin/env bash\n");
-        sb.Append("set -euo pipefail\n\n");
+        sb.Append("#!/usr/bin/env sh\n");
+        sb.Append("set -eu\n\n");
         sb.Append("detect_pkg_mgr() {\n");
         sb.Append("    if [ -f /etc/os-release ]; then\n");
         sb.Append("        . /etc/os-release\n");
@@ -1827,15 +1827,75 @@ public sealed partial class EnvironmentProvisioner : IEnvironmentProvisioner
 
         if (installDotNet)
         {
+            var microsoftDebUrl = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                InstallerConstants.MicrosoftPackagesConfigDebUrlFormat,
+                "${DISTRO_ID}",
+                "${DISTRO_VERSION}");
+
+            sb.Append("install_dotnet_via_script() {\n");
+            sb.Append("    echo \"--> Falling back to Microsoft dotnet-install.sh (channel " + InstallerConstants.DotNet10Channel + ")...\"\n");
+            sb.Append("    DOTNET_SCRIPT_TMP=$(mktemp /tmp/dotnet-install.XXXXXX.sh)\n");
+            sb.Append($"    if curl -fsSL \"{InstallerConstants.DotNetInstallUnixScriptUrl}\" -o \"$DOTNET_SCRIPT_TMP\"; then\n");
+            sb.Append("        if command -v bash >/dev/null 2>&1; then\n");
+            sb.Append($"            if bash \"$DOTNET_SCRIPT_TMP\" --channel {InstallerConstants.DotNet10Channel} --install-dir /usr/share/dotnet; then\n");
+            sb.Append("                rm -f \"$DOTNET_SCRIPT_TMP\"\n");
+            sb.Append("            else\n");
+            sb.Append("                rm -f \"$DOTNET_SCRIPT_TMP\"\n");
+            sb.Append("                return 1\n");
+            sb.Append("            fi\n");
+            sb.Append("        else\n");
+            sb.Append($"            if sh \"$DOTNET_SCRIPT_TMP\" --channel {InstallerConstants.DotNet10Channel} --install-dir /usr/share/dotnet; then\n");
+            sb.Append("                rm -f \"$DOTNET_SCRIPT_TMP\"\n");
+            sb.Append("            else\n");
+            sb.Append("                rm -f \"$DOTNET_SCRIPT_TMP\"\n");
+            sb.Append("                return 1\n");
+            sb.Append("            fi\n");
+            sb.Append("        fi\n");
+            sb.Append("        ln -sf /usr/share/dotnet/dotnet /usr/bin/dotnet\n");
+            sb.Append("    else\n");
+            sb.Append("        rm -f \"$DOTNET_SCRIPT_TMP\"\n");
+            sb.Append("        echo \"Failed to download dotnet-install.sh.\" >&2\n");
+            sb.Append("        return 1\n");
+            sb.Append("    fi\n");
+            sb.Append("}\n\n");
             sb.Append($"if command -v dotnet >/dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -qE '{InstallerConstants.DotNet10PlusGrepPattern}'; then\n");
             sb.Append("    echo \"--> .NET 10+ SDK is already installed.\"\n");
             sb.Append("else\n");
             sb.Append("    echo \"--> Installing optional host .NET 10 SDK...\"\n");
             sb.Append("    case \"$PKG_MGR\" in\n");
-            sb.Append("        apt-get) apt-get install -y --no-install-recommends dotnet-sdk-10.0 ;;\n");
+            sb.Append("        apt-get)\n");
+            sb.Append("            if ! apt-get install -y --no-install-recommends dotnet-sdk-10.0; then\n");
+            sb.Append("                echo \"--> Registering Microsoft package feed...\"\n");
+            sb.Append("                DISTRO_ID=$([ -f /etc/os-release ] && . /etc/os-release 2>/dev/null && printf '%s' \"${ID:-ubuntu}\" || echo \"ubuntu\")\n");
+            sb.Append("                DISTRO_VERSION=$([ -f /etc/os-release ] && . /etc/os-release 2>/dev/null && printf '%s' \"${VERSION_ID:-}\" || true)\n");
+            sb.Append("                if [ -z \"$DISTRO_VERSION\" ] && command -v lsb_release >/dev/null 2>&1; then\n");
+            sb.Append("                    DISTRO_VERSION=$(lsb_release -rs 2>/dev/null || true)\n");
+            sb.Append("                fi\n");
+            sb.Append("                if [ -z \"$DISTRO_VERSION\" ]; then\n");
+            sb.Append($"                    DISTRO_VERSION=\"{InstallerConstants.DefaultUbuntuFallbackVersion}\"\n");
+            sb.Append("                fi\n");
+            sb.Append("                DEB_TMP=$(mktemp /tmp/packages-microsoft-prod.XXXXXX.deb)\n");
+            sb.Append($"                if curl -fsSL \"{microsoftDebUrl}\" -o \"$DEB_TMP\" && dpkg -i \"$DEB_TMP\"; then\n");
+            sb.Append("                    rm -f \"$DEB_TMP\"\n");
+            sb.Append("                    if apt-get update -y && apt-get install -y --no-install-recommends dotnet-sdk-10.0; then\n");
+            sb.Append("                        :\n");
+            sb.Append("                    else\n");
+            sb.Append("                        install_dotnet_via_script\n");
+            sb.Append("                    fi\n");
+            sb.Append("                else\n");
+            sb.Append("                    rm -f \"$DEB_TMP\"\n");
+            sb.Append("                    install_dotnet_via_script\n");
+            sb.Append("                fi\n");
+            sb.Append("            fi\n");
+            sb.Append("            ;;\n");
             sb.Append("        dnf) dnf install -y dotnet-sdk-10.0 ;;\n");
             sb.Append("        pacman) pacman -S --noconfirm --needed dotnet-sdk ;;\n");
-            sb.Append("        zypper) zypper --non-interactive install dotnet-sdk-10.0 ;;\n");
+            sb.Append("        zypper)\n");
+            sb.Append("            if ! zypper --non-interactive install dotnet-sdk-10.0; then\n");
+            sb.Append("                install_dotnet_via_script\n");
+            sb.Append("            fi\n");
+            sb.Append("            ;;\n");
             sb.Append("        apk) apk add --no-cache dotnet10-sdk ;;\n");
             sb.Append("    esac\n");
             sb.Append("fi\n\n");

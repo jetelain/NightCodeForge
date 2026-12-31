@@ -129,6 +129,8 @@ public sealed class ControlPlaneIdeationService : IControlPlaneIdeationService
     private readonly ISecretRedactor _secretRedactor;
     private readonly ILogger<ControlPlaneIdeationService> _logger;
 
+    internal TimeSpan HeartbeatInterval { get; set; } = SseStreamWriter.DefaultHeartbeatInterval;
+
     public ControlPlaneIdeationService(
         IWorkspaceRepository workspaceRepository,
         ITaskRepository taskRepository,
@@ -520,18 +522,11 @@ public sealed class ControlPlaneIdeationService : IControlPlaneIdeationService
         {
             while (!abortCancellationToken.IsCancellationRequested && !sawTerminal)
             {
-                var waitTask = channel.Reader.WaitToReadAsync(abortCancellationToken).AsTask();
-                var delayTask = Task.Delay(SseStreamWriter.DefaultHeartbeatInterval, abortCancellationToken);
-                var completed = await Task.WhenAny(waitTask, delayTask).ConfigureAwait(false);
-
-                if (completed == delayTask)
-                {
-                    abortCancellationToken.ThrowIfCancellationRequested();
-                    await SseStreamWriter.WriteKeepaliveAsync(response, abortCancellationToken).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (!await waitTask.ConfigureAwait(false))
+                if (!await SseStreamWriter.WaitForNextOrKeepaliveAsync(
+                    () => channel.Reader.WaitToReadAsync(abortCancellationToken).AsTask(),
+                    response,
+                    HeartbeatInterval,
+                    abortCancellationToken).ConfigureAwait(false))
                 {
                     break;
                 }

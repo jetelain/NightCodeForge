@@ -164,6 +164,7 @@ public static class InstallerConstants
     public const string RipgrepExecutable = "rg";
     public const string BrewRipgrepPackage = "ripgrep";
     public const string BashExecutable = "bash";
+    public const string ShExecutable = "sh";
     public const string SudoExecutable = "sudo";
     public const string PkexecExecutable = "pkexec";
     public const string BrewExecutable = "brew";
@@ -247,6 +248,10 @@ public static class InstallerConstants
     public const string WingetGitPackageId = "Git.Git";
     public const string GitForWindowsDownloadUrl = "https://git-scm.com/download/win";
     public const string DotNetInstallScriptUrl = "https://dot.net/v1/dotnet-install.ps1";
+    public const string DotNetInstallUnixScriptUrl = "https://dot.net/v1/dotnet-install.sh";
+    public const string DefaultUbuntuFallbackVersion = "24.04";
+    public const string MicrosoftPackagesConfigDebUrlFormat =
+        "https://packages.microsoft.com/config/{0}/{1}/packages-microsoft-prod.deb";
 
     public const int ExitCodeSuccess = 0;
     public const int ExitCodeError = 1;

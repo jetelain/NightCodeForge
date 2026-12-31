@@ -228,10 +228,10 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
 
         // 1. Desktop pauses, exports handoff bundle, and transitions to Standby
         await desktopPage.GotoAsync($"{desktop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await desktopPage.WaitForSelectorAsync("#export-readiness-gate-card");
+        await WaitForExportTabReadyAsync(desktopPage);
 
         await PauseAndEnsureExportReadyAsync(desktopPage, desktopErrors);
-        await desktopPage.ClickAsync("#export-execute-btn");
+        await ClickExportAndAwaitTransitionAsync(desktopPage);
 
         await desktopPage.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
         await Assertions.Expect(desktopPage.Locator("#global-standby-banner")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
@@ -274,9 +274,9 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
         });
 
         await laptopPage.GotoAsync($"{laptop.BaseUrl}/handoff", new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded });
-        await laptopPage.WaitForSelectorAsync("#export-readiness-gate-card");
+        await WaitForExportTabReadyAsync(laptopPage);
         await PauseAndEnsureExportReadyAsync(laptopPage, laptopErrors);
-        await laptopPage.ClickAsync("#export-execute-btn");
+        await ClickExportAndAwaitTransitionAsync(laptopPage);
 
         await laptopPage.WaitForSelectorAsync("#export-confirmation-card", new PageWaitForSelectorOptions { Timeout = 30000 });
         await Assertions.Expect(laptopPage.Locator("#global-standby-banner")).ToBeVisibleAsync(new LocatorAssertionsToBeVisibleOptions { Timeout = 15000 });
@@ -368,6 +368,83 @@ public sealed class HandoffLifecycleE2ETests : IAsyncLifetime
             .ToList();
 
         Assert.True(unexpected.Count == 0, $"Unexpected browser errors observed: {string.Join(" | ", unexpected)}");
+    }
+
+    private static async Task WaitForExportTabReadyAsync(IPage page)
+    {
+        try
+        {
+            await page.WaitForSelectorAsync("#export-readiness-gate-card", new PageWaitForSelectorOptions { Timeout = 15000 });
+            await page.WaitForTimeoutAsync(1200);
+        }
+        catch (TimeoutException ex)
+        {
+            var bodySnippet = await page.Locator("body").InnerTextAsync();
+            Assert.Fail($"#export-readiness-gate-card did not render at '{page.Url}'. Page text: {bodySnippet}. Original: {ex.Message}");
+        }
+    }
+
+    private static async Task ClickExportAndAwaitTransitionAsync(IPage page)
+    {
+        var exportBtn = page.Locator("#export-execute-btn");
+        var confirmationCard = page.Locator("#export-confirmation-card");
+        var errorBanner = page.Locator("#export-error-banner");
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (attempt > 0)
+            {
+                if (await confirmationCard.CountAsync() > 0 && await confirmationCard.First.IsVisibleAsync())
+                {
+                    return;
+                }
+
+                if (await errorBanner.CountAsync() > 0 && await errorBanner.First.IsVisibleAsync())
+                {
+                    var errorText = await errorBanner.First.InnerTextAsync();
+                    Assert.Fail($"Export failed with error banner: {errorText}");
+                }
+            }
+
+            await exportBtn.ClickAsync();
+
+            var transitionSw = Stopwatch.StartNew();
+            while (transitionSw.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                try
+                {
+                    if (await confirmationCard.CountAsync() > 0 && await confirmationCard.First.IsVisibleAsync())
+                    {
+                        return;
+                    }
+
+                    if (await errorBanner.CountAsync() > 0 && await errorBanner.First.IsVisibleAsync())
+                    {
+                        var errorText = await errorBanner.First.InnerTextAsync();
+                        Assert.Fail($"Export failed with error banner: {errorText}");
+                    }
+
+                    if (!await exportBtn.IsEnabledAsync())
+                    {
+                        return;
+                    }
+
+                    var btnText = await exportBtn.InnerTextAsync();
+                    if (btnText.Contains("Packaging Bundle", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                }
+                catch (PlaywrightException)
+                {
+                    // Transient DOM detach during Blazor interactive render/transition
+                }
+
+                await page.WaitForTimeoutAsync(150);
+            }
+        }
+
+        Assert.Fail("Clicking #export-execute-btn did not transition button state or show #export-confirmation-card.");
     }
 
     private static async Task WaitForImportTabReadyAsync(IPage page)

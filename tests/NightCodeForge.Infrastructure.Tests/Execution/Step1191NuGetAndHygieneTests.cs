@@ -344,6 +344,35 @@ public sealed class Step1191NuGetAndHygieneTests : IDisposable
     }
 
     [Fact]
+    public void ContainerMountAndDriftBuilder_ShouldUseOfflineNuGetRestore_CoversStrictAirGapped()
+    {
+        var strictAirGappedOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-strict-airgapped",
+            HostWorkspacePath = "/tmp/wks",
+            MountPackageCaches = true,
+            DisableNetwork = false,
+            AirGappedMode = false,
+            EgressFilteringEnabled = true,
+            EgressProfile = EgressProfile.StrictAirGapped
+        };
+
+        Assert.True(ContainerMountAndDriftBuilder.ShouldUseOfflineNuGetRestore(strictAirGappedOptions));
+
+        var strictReadOnlyOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = "ncf-strict-ro",
+            HostWorkspacePath = "/tmp/wks",
+            MountPackageCaches = true,
+            IsRestrictedReadOnly = true,
+            EgressFilteringEnabled = true,
+            EgressProfile = EgressProfile.StrictAirGapped
+        };
+
+        Assert.False(ContainerMountAndDriftBuilder.ShouldUseOfflineNuGetRestore(strictReadOnlyOptions));
+    }
+
+    [Fact]
     public async Task ContainerMountAndDriftBuilder_DetectsDriftWhenOfflineRestoreEnvMissing()
     {
         var options = new ContainerExecutorOptions

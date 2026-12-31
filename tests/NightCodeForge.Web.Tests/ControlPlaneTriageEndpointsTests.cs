@@ -303,6 +303,109 @@ public class ControlPlaneTriageEndpointsTests
         Assert.Contains("invalid persisted task ID", body, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task StreamRunAsync_MultipleIdleKeepalives_DoNotThrow_AndStillStreamsEvents()
+    {
+        var taskRepo = new InMemoryTaskRepository();
+        var workspaceRepo = new Mock<IWorkspaceRepository>();
+        var workspace = new Workspace { Id = 1, Name = "ws", DefaultBaseBranch = "main", RepositoryPath = Path.GetTempPath() };
+        workspaceRepo.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(workspace);
+
+        var redactor = SecretRedactor.CreatePatternOnly();
+        var streamer = new InMemoryAgentActivityStreamer(redactor);
+        var runGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var triageMock = new Mock<ITriageService>();
+        triageMock
+            .Setup(t => t.RunTriageSessionAsync(
+                It.IsAny<Workspace>(),
+                It.IsAny<TriageReportRequest>(),
+                It.IsAny<Action<int>>(),
+                It.IsAny<CancellationToken>()))
+            .Returns(async (Workspace ws, TriageReportRequest req, Action<int>? onCreated, CancellationToken ct) =>
+            {
+                var task = await taskRepo.CreateWithBaselineAsync(
+                    new ForgeTask
+                    {
+                        WorkspaceId = ws.Id,
+                        Title = req.Title,
+                        Description = req.Description,
+                        BaseBranch = req.BaseBranch ?? "main",
+                        Status = TaskOverallStatus.Triage,
+                        HasExecutionRun = true,
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    },
+                    dependsOn: null,
+                    createdBy: AuditActors.TriageAgent,
+                    reason: "test",
+                    cancellationToken: ct);
+                onCreated?.Invoke(task.Id);
+
+                await runGate.Task.WaitAsync(ct);
+
+                await streamer.BroadcastAsync(new AgentActivityEvent(
+                    SessionId: $"triage-{task.Id}",
+                    TaskId: task.Id,
+                    StageId: StandardStageIds.Triage,
+                    Kind: AgentActivityKind.MessageDelta,
+                    Content: "Triage after keepalives",
+                    Timestamp: DateTime.UtcNow), ct);
+
+                return new TriageSessionResult(task.Id, Array.Empty<ForgeTask>(), new HashSet<int>(), new HashSet<int>(), new HashSet<int>());
+            });
+
+        var services = new ServiceCollection();
+        services.AddSingleton(workspaceRepo.Object);
+        services.AddSingleton<ITaskRepository>(taskRepo);
+        services.AddSingleton(triageMock.Object);
+        await using var sp = services.BuildServiceProvider();
+
+        using var service = new ControlPlaneTriageService(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            streamer,
+            redactor,
+            TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ControlPlaneTriageService>.Instance)
+        {
+            HeartbeatInterval = TimeSpan.FromMilliseconds(25)
+        };
+
+        var started = await service.StartTriageAsync(
+            1,
+            new ControlPlaneStartTriageRequest("Report text", "Keepalive run"),
+            CancellationToken.None);
+
+        var pipe = new System.IO.Pipelines.Pipe();
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpContext.Response.Body = pipe.Writer.AsStream();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var streamTask = service.StreamRunAsync(started.RunId, httpContext.Response, cts.Token);
+
+        await using var readerStream = pipe.Reader.AsStream();
+        using var reader = new StreamReader(readerStream, Encoding.UTF8);
+
+        // Drain initial 'started' frame.
+        var firstEvent = await reader.ReadLineAsync(cts.Token);
+        Assert.Equal("event: started", firstEvent);
+        while (!string.IsNullOrEmpty(await reader.ReadLineAsync(cts.Token))) { }
+
+        // Verify multiple consecutive idle keepalive ticks do not throw InvalidOperationException.
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(": keepalive", await reader.ReadLineAsync(cts.Token));
+            Assert.Equal(string.Empty, await reader.ReadLineAsync(cts.Token));
+        }
+
+        runGate.SetResult();
+        Assert.True(await streamTask);
+        await pipe.Writer.CompleteAsync();
+
+        var remaining = await reader.ReadToEndAsync(cts.Token);
+        Assert.Contains("Triage after keepalives", remaining);
+        Assert.Contains("event: completed", remaining);
+    }
+
     private sealed class TriageTestHost : IAsyncDisposable
     {
         public string TempRoot { get; }

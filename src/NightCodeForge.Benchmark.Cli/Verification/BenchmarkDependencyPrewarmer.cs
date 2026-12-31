@@ -137,7 +137,7 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
 
             try
             {
-                var steps = BuildPrewarmSteps(instance, workspacePath, normalizedVirtualRoot, detectedStacks, extraPathDirs);
+                var steps = BuildPrewarmSteps(instance, workspacePath, normalizedVirtualRoot, detectedStacks, extraPathDirs, _logger);
                 foreach (var step in steps)
                 {
                     _logger.LogInformation(
@@ -385,7 +385,8 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
         string workspacePath,
         string virtualRootPath,
         WorkspaceDependencyStacks stacks,
-        List<string> extraPathDirs)
+        List<string> extraPathDirs,
+        ILogger? logger)
     {
         var steps = new List<PrewarmCommandStep>();
         var normalizedRoot = VirtualMountEntry.NormalizeVirtualPath(virtualRootPath);
@@ -411,7 +412,7 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
             extraPathDirs.Add(localBinDir);
             steps.Add(new PrewarmCommandStep(
                 "Node",
-                BuildNodePrewarmCommand(workspacePath, normalizedRoot, instance.CustomTestCommand),
+                BuildNodePrewarmCommand(workspacePath, normalizedRoot, instance.CustomTestCommand, logger),
                 EnvironmentVariables: null));
         }
 
@@ -485,7 +486,8 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
     internal static string BuildNodePrewarmCommand(
         string workspacePath,
         string virtualRootPath,
-        string? customTestCommand)
+        string? customTestCommand,
+        ILogger? logger)
     {
         var normalizedRoot = VirtualMountEntry.NormalizeVirtualPath(virtualRootPath);
         var pmPrefix = $"{normalizedRoot}/{BenchmarkTestCommandResolver.WorkspaceNodePmPrefixRelative}";
@@ -502,6 +504,10 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                logger?.LogWarning(
+                    ex,
+                    "Failed to read '{PackageJsonPath}' while building Node pre-warm command; continuing without package metadata.",
+                    pkgJsonPath);
                 pkgContent = string.Empty;
             }
         }
@@ -625,7 +631,7 @@ public sealed partial class BenchmarkDependencyPrewarmer : IBenchmarkDependencyP
         return normalized.Length == 0 ? "/" : normalized;
     }
 
-    private static SemaphoreSlim GetDotNetCacheLock(string? nugetPackageCachePath) =>
+    internal static SemaphoreSlim GetDotNetCacheLock(string? nugetPackageCachePath) =>
         DotNetCacheLocks.GetOrAdd(NormalizeNuGetCacheLockKey(nugetPackageCachePath), static _ => new SemaphoreSlim(1, 1));
 
     internal static string BoundDiagnosticOutput(string? output)

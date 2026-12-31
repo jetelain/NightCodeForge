@@ -171,7 +171,7 @@ public sealed class WebCommand
             }
 
             var launchUrl = finalUrl;
-            var issued = await _otpClient.TryIssueOtpAsync(
+            var otpResult = await _otpClient.TryIssueOtpAsync(
                 instance.ConfigDirectory,
                 baseUrl,
                 new CompanionOtpIssueRequest(
@@ -181,9 +181,13 @@ public sealed class WebCommand
                     KeyNamePrefix: "cli-ui"),
                 cancellationToken).ConfigureAwait(false);
 
-            if (issued is not null && !string.IsNullOrWhiteSpace(issued.ExchangePath) && issued.ExchangePath.StartsWith('/'))
+            if (otpResult.IsSuccess && !string.IsNullOrWhiteSpace(otpResult.Response?.ExchangePath) && otpResult.Response.ExchangePath.StartsWith('/'))
             {
-                launchUrl = $"{baseUrl.TrimEnd('/')}{issued.ExchangePath}";
+                launchUrl = $"{baseUrl.TrimEnd('/')}{otpResult.Response.ExchangePath}";
+            }
+            else if (otpResult.StatusCode.HasValue && !string.IsNullOrWhiteSpace(otpResult.ErrorMessage))
+            {
+                writeError($"[ncf] Warning: Could not mint pairing OTP ({otpResult.ErrorMessage}); opening plain URL.");
             }
 
             writeLine(finalUrl);

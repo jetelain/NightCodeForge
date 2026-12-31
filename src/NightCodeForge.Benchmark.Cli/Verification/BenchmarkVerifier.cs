@@ -504,14 +504,34 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 {
                     testRunStartedUtc = DateTime.UtcNow;
                     IReadOnlyDictionary<string, string>? environmentVariables = isCSharp
-                        ? new Dictionary<string, string> { [BenchmarkDefaults.DotNetRollForwardEnvVar] = BenchmarkDefaults.DotNetRollForwardLatestMajor }
+                        ? new Dictionary<string, string>
+                        {
+                            [BenchmarkDefaults.DotNetRollForwardEnvVar] = BenchmarkDefaults.DotNetRollForwardLatestMajor,
+                            [BenchmarkDefaults.NuGetAuditEnvVar] = BenchmarkDefaults.NuGetAuditFalseValue
+                        }
                         : null;
-                    cmdResult = await onlineEnv.ExecuteAsync(
-                        onlineCommand,
-                        workingDirectory: null,
-                        timeoutSeconds: BenchmarkDefaults.DefaultVerificationTimeoutSeconds,
-                        environmentVariables: environmentVariables,
-                        cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                    var nugetCacheLock = isCSharp
+                        ? BenchmarkDependencyPrewarmer.GetDotNetCacheLock(isolatedCaches.NugetPackageCachePath)
+                        : null;
+                    if (nugetCacheLock is not null)
+                    {
+                        await nugetCacheLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    try
+                    {
+                        cmdResult = await onlineEnv.ExecuteAsync(
+                            onlineCommand,
+                            workingDirectory: null,
+                            timeoutSeconds: BenchmarkDefaults.DefaultVerificationTimeoutSeconds,
+                            environmentVariables: environmentVariables,
+                            cancellationToken: cancellationToken).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        nugetCacheLock?.Release();
+                    }
 
                     var onlineAttemptOutput = BuildCombinedCommandOutput(cmdResult);
                     finalAttemptOutput = onlineAttemptOutput;
@@ -549,6 +569,16 @@ public sealed partial class BenchmarkVerifier : IBenchmarkVerifier
                 {
                     _logger.LogWarning(ex, "Failed to remove online fallback verification container '{ContainerName}' for '{InstanceId}'.",
                         onlineContainerName, instance.InstanceId);
+                }
+
+                try
+                {
+                    await _cacheIsolationService.ScrubTargetPackagesAsync(instance, workspacePath, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to scrub target packages from shared caches after online fallback verification for '{InstanceId}'.",
+                        instance.InstanceId);
                 }
             }
         }

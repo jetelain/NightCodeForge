@@ -10,7 +10,7 @@ namespace NightCodeForge.Infrastructure.Execution;
 /// <see cref="SecurityOptions"/>, atomic serialized <c>mdfetch-safety.json</c> materialization,
 /// and opt-in Envoy egress proxy sidecar management.
 /// </summary>
-public sealed class ContainerNetworkSafetyConfigurator : IContainerNetworkSafetyConfigurator
+public sealed class ContainerNetworkSafetyConfigurator : IContainerNetworkSafetyConfigurator, IDisposable
 {
     private readonly SecurityOptions _securityOptions;
     private readonly IMarkdownFetchSafetyService _markdownFetchSafetyService;
@@ -66,4 +66,6 @@ public sealed class ContainerNetworkSafetyConfigurator : IContainerNetworkSafety
             _ensureLock.Release();
         }
     }
+
+    public void Dispose() => _ensureLock.Dispose();
 }

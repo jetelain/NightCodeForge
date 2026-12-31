@@ -35,6 +35,7 @@ public interface IOwnerPassphraseService
 public sealed class OwnerPassphraseService : IOwnerPassphraseService
 {
     public const int MinimumPassphraseLength = 8;
+    public const int MinimumPbkdf2Iterations = 10_000;
     public const int Pbkdf2Iterations = 210_000;
     public const int SaltSizeBytes = 16;
     public const int HashSizeBytes = 64;
@@ -45,6 +46,7 @@ public sealed class OwnerPassphraseService : IOwnerPassphraseService
     public const string KeyringUsername = "owner-passphrase";
 
     public const string BackendKeyring = "OS Keyring (Pmad.KeySharp)";
+    public const string BackendKeyringUnavailable = "OS Keyring (temporarily unavailable)";
     public const string BackendPbkdf2File = "PBKDF2-SHA512 verifier file (config/owner-passphrase.json)";
     public const string BackendNone = "Not configured";
 
@@ -102,9 +104,13 @@ public sealed class OwnerPassphraseService : IOwnerPassphraseService
     {
         lock (_lock)
         {
-            if (IsKeyringAvailableLocked() && !string.IsNullOrEmpty(TryReadKeyringLocked()))
+            if (IsKeyringAvailableLocked())
             {
-                return true;
+                var (stored, _) = TryReadKeyringLocked();
+                if (!string.IsNullOrEmpty(stored))
+                {
+                    return true;
+                }
             }
 
             return File.Exists(_verifierFilePath);
@@ -115,12 +121,24 @@ public sealed class OwnerPassphraseService : IOwnerPassphraseService
     {
         lock (_lock)
         {
-            if (IsKeyringAvailableLocked() && !string.IsNullOrEmpty(TryReadKeyringLocked()))
+            var keyringReadFailed = false;
+            if (IsKeyringAvailableLocked())
             {
-                return BackendKeyring;
+                var (stored, readFailed) = TryReadKeyringLocked();
+                if (!string.IsNullOrEmpty(stored))
+                {
+                    return BackendKeyring;
+                }
+
+                keyringReadFailed = readFailed;
             }
 
-            return File.Exists(_verifierFilePath) ? BackendPbkdf2File : BackendNone;
+            if (File.Exists(_verifierFilePath))
+            {
+                return BackendPbkdf2File;
+            }
+
+            return keyringReadFailed ? BackendKeyringUnavailable : BackendNone;
         }
     }
 
@@ -216,7 +234,7 @@ public sealed class OwnerPassphraseService : IOwnerPassphraseService
         {
             if (IsKeyringAvailableLocked())
             {
-                var stored = TryReadKeyringLocked();
+                var (stored, _) = TryReadKeyringLocked();
                 if (!string.IsNullOrEmpty(stored))
                 {
                     var expectedBytes = Encoding.UTF8.GetBytes(stored);
@@ -236,7 +254,7 @@ public sealed class OwnerPassphraseService : IOwnerPassphraseService
                 var record = JsonSerializer.Deserialize<OwnerPassphraseRecord>(json);
                 if (record is null ||
                     !string.Equals(record.Algorithm, AlgorithmName, StringComparison.Ordinal) ||
-                    record.Iterations < 10_000)
+                    record.Iterations < MinimumPbkdf2Iterations)
                 {
                     return false;
                 }
@@ -288,16 +306,16 @@ public sealed class OwnerPassphraseService : IOwnerPassphraseService
 
     private bool IsKeyringAvailableLocked() => _keyringAvailableCache ??= _keyringProbe();
 
-    private string? TryReadKeyringLocked()
+    private (string? Value, bool ReadFailed) TryReadKeyringLocked()
     {
         try
         {
-            return _keyringRead();
+            return (_keyringRead(), false);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed reading owner passphrase from OS keyring.");
-            return null;
+            return (null, true);
         }
     }
 

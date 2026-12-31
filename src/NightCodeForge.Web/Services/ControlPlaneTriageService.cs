@@ -57,6 +57,8 @@ public sealed class ControlPlaneTriageService : IControlPlaneTriageService
     private readonly ConcurrentDictionary<int, ActiveTriageRun> _runs = new();
     private int _disposed;
 
+    internal TimeSpan HeartbeatInterval { get; set; } = SseStreamWriter.DefaultHeartbeatInterval;
+
     public ControlPlaneTriageService(
         IServiceScopeFactory scopeFactory,
         IAgentActivityStreamer activityStreamer,
@@ -652,18 +654,11 @@ public sealed class ControlPlaneTriageService : IControlPlaneTriageService
     {
         while (!observerCt.IsCancellationRequested)
         {
-            var waitTask = reader.WaitToReadAsync(observerCt).AsTask();
-            var delayTask = Task.Delay(SseStreamWriter.DefaultHeartbeatInterval, observerCt);
-            var completed = await Task.WhenAny(waitTask, delayTask).ConfigureAwait(false);
-
-            if (completed == delayTask)
-            {
-                observerCt.ThrowIfCancellationRequested();
-                await SseStreamWriter.WriteKeepaliveAsync(response, observerCt).ConfigureAwait(false);
-                continue;
-            }
-
-            if (!await waitTask.ConfigureAwait(false))
+            if (!await SseStreamWriter.WaitForNextOrKeepaliveAsync(
+                () => reader.WaitToReadAsync(observerCt).AsTask(),
+                response,
+                HeartbeatInterval,
+                observerCt).ConfigureAwait(false))
             {
                 return;
             }

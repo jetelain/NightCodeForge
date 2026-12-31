@@ -919,6 +919,14 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
     private static bool IsActiveOrPendingConversationStatus(StageExecutionStatus status) =>
         IsActiveConversationStatus(status) || status == StageExecutionStatus.Pending;
 
+    private static bool IsActiveStageRunConversation(Conversation conversation) =>
+        conversation.ConversationType == ConversationType.StageRun &&
+        IsActiveConversationStatus(conversation.Status);
+
+    private static bool IsActiveOrPendingStageRunConversation(Conversation conversation) =>
+        conversation.ConversationType == ConversationType.StageRun &&
+        IsActiveOrPendingConversationStatus(conversation.Status);
+
     public async Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default)
     {
         var effectiveActor = NormalizeActor(changedBy);
@@ -967,7 +975,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             : reason;
 
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
-        foreach (var c in convs.Where(c => IsActiveConversationStatus(c.Status)))
+        foreach (var c in convs.Where(IsActiveStageRunConversation))
         {
             await _taskRepository.CompleteConversationAsync(
                 c.Id,
@@ -1015,95 +1023,112 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
     public async Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default)
     {
         var effectiveActor = NormalizeActor(changedBy);
-        var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+        var initialTask = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
             ?? throw new TaskNotFoundException(taskId);
 
-        if (task.Status == TaskOverallStatus.Triage)
-        {
-            throw new TaskCannotBeModifiedException(taskId, "triage session records cannot be cancelled as pipeline tasks.");
-        }
-
-        if (task.Status is TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled)
-        {
-            throw new InvalidOperationException($"Task #{taskId} is already in a terminal state ({task.Status}).");
-        }
+        EnsureCancelTaskEligible(initialTask);
 
         try
         {
-            _cancellationManager.Cancel(task.Id);
+            _cancellationManager.Cancel(taskId);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to cancel active execution token for cancelled Task #{TaskId}", taskId);
         }
 
-        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
+        int? parentTaskIdToReevaluate;
+        using (var lockReleaser = await _workspacePreparer.AcquireTaskLockAsync(initialTask.WorkspaceId, taskId, cancellationToken))
         {
-            try
+            var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+                ?? throw new TaskNotFoundException(taskId);
+
+            EnsureCancelTaskEligible(task);
+
+            if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
             {
-                _jobQueue.Delete(task.LastHangfireJobId);
+                try
+                {
+                    _jobQueue.Delete(task.LastHangfireJobId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to cancel Hangfire job {JobId} for cancelled Task #{TaskId}", task.LastHangfireJobId, taskId);
+                }
+                task.LastHangfireJobId = null;
             }
-            catch (Exception ex)
+
+            var cancelReason = string.IsNullOrWhiteSpace(reason)
+                ? $"Task cancelled by {effectiveActor}."
+                : reason.Trim();
+
+            TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Cancelled);
+            task.IsWaitingForHuman = false;
+            foreach (var q in task.Questions.Where(q => q.Status == QuestionStatus.Pending))
             {
-                _logger.LogWarning(ex, "Failed to cancel Hangfire job {JobId} for cancelled Task #{TaskId}", task.LastHangfireJobId, taskId);
+                q.Status = QuestionStatus.Skipped;
             }
-            task.LastHangfireJobId = null;
-        }
 
-        var cancelReason = string.IsNullOrWhiteSpace(reason)
-            ? $"Task cancelled by {effectiveActor}."
-            : reason.Trim();
+            var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
+            foreach (var c in convs.Where(IsActiveStageRunConversation))
+            {
+                await _taskRepository.CompleteConversationAsync(
+                    c.Id,
+                    StageExecutionStatus.Cancelled,
+                    summary: cancelReason,
+                    cancellationToken: cancellationToken);
+            }
 
-        TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Cancelled);
-        task.IsWaitingForHuman = false;
-        foreach (var q in task.Questions.Where(q => q.Status == QuestionStatus.Pending))
-        {
-            q.Status = QuestionStatus.Skipped;
-        }
-
-        var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
-        foreach (var c in convs.Where(c => IsActiveConversationStatus(c.Status)))
-        {
-            await _taskRepository.CompleteConversationAsync(
-                c.Id,
-                StageExecutionStatus.Cancelled,
-                summary: cancelReason,
+            await _taskRepository.UpdateWithHistoryAsync(
+                task,
+                dependsOn: null,
+                changedBy: effectiveActor,
+                reason: cancelReason,
                 cancellationToken: cancellationToken);
+
+            await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Cancelled, cancellationToken);
+            await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
+            await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+            var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
+            if (workspace != null)
+            {
+                await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, "cancelled", cancellationToken);
+                await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, "cancelled", cancellationToken);
+                await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+                await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, task, cancellationToken);
+                await _workspacePreparer.MirrorTaskClosedAsync(task, workspace, cancellationToken);
+            }
+
+            await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+            {
+                TaskId = task.Id,
+                Level = LogLevel.Warning,
+                Source = effectiveActor,
+                Message = $"ForgeTask #{task.Id} was cancelled by {effectiveActor}. Reason: {cancelReason}",
+                Timestamp = DateTime.UtcNow
+            }, cancellationToken);
+
+            parentTaskIdToReevaluate = task.ParentTaskId;
         }
 
-        await _taskRepository.UpdateWithHistoryAsync(
-            task,
-            dependsOn: null,
-            changedBy: effectiveActor,
-            reason: cancelReason,
-            cancellationToken: cancellationToken);
-
-        await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Cancelled, cancellationToken);
-        await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
-        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
-
-        var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
-        if (workspace != null)
+        // Re-evaluate parent Epic strictly after releasing TaskLock(child) to prevent lock-ordering inversions.
+        if (parentTaskIdToReevaluate.HasValue && parentTaskIdToReevaluate.Value > 0)
         {
-            await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, "cancelled", cancellationToken);
-            await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, "cancelled", cancellationToken);
-            await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
-            await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, task, cancellationToken);
-            await _workspacePreparer.MirrorTaskClosedAsync(task, workspace, cancellationToken);
+            await _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(parentTaskIdToReevaluate.Value, cancellationToken);
+        }
+    }
+
+    private static void EnsureCancelTaskEligible(ForgeTask task)
+    {
+        if (task.Status == TaskOverallStatus.Triage)
+        {
+            throw new TaskCannotBeModifiedException(task.Id, "triage session records cannot be cancelled as pipeline tasks.");
         }
 
-        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+        if (task.Status is TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled)
         {
-            TaskId = task.Id,
-            Level = LogLevel.Warning,
-            Source = effectiveActor,
-            Message = $"ForgeTask #{task.Id} was cancelled by {effectiveActor}. Reason: {cancelReason}",
-            Timestamp = DateTime.UtcNow
-        }, cancellationToken);
-
-        if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
-        {
-            await _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(task.ParentTaskId.Value, cancellationToken);
+            throw new InvalidOperationException($"Task #{task.Id} is already in a terminal state ({task.Status}).");
         }
     }
 
@@ -1121,18 +1146,20 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         EnsureReturnToSuggestedEligible(initialTask);
 
+        var isLiveRunRegistered = _cancellationManager.IsRegistered(taskId);
+
         // Check confirmation BEFORE cancelling any active run so an unconfirmed request never disrupts an in-flight worker.
-        if ((initialTask.HasExecutionRun || initialTask.PullRequestNumber.HasValue) && !confirmDiscardWork)
+        if ((initialTask.HasExecutionRun || initialTask.PullRequestNumber.HasValue || isLiveRunRegistered) && !confirmDiscardWork)
         {
             var initialDependents = await GetOutgoingDependentIdsAsync(initialTask.WorkspaceId, initialTask.Id, cancellationToken);
             throw new ReturnToSuggestedConfirmationRequiredException(
                 initialTask.Id,
-                initialTask.HasExecutionRun,
+                initialTask.HasExecutionRun || isLiveRunRegistered,
                 initialTask.PullRequestNumber.HasValue,
                 initialDependents);
         }
 
-        if (_cancellationManager.IsRegistered(taskId))
+        if (confirmDiscardWork && isLiveRunRegistered)
         {
             try
             {
@@ -1161,11 +1188,12 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             var dependentTaskIds = await GetOutgoingDependentIdsAsync(task.WorkspaceId, task.Id, cancellationToken);
 
             // Atomic re-check under task lock before deleting Hangfire jobs or mutating any state.
-            if ((hadExecutionRun || previousPullRequestNumber.HasValue) && !confirmDiscardWork)
+            var liveRunUnderLock = _cancellationManager.IsRegistered(taskId);
+            if ((hadExecutionRun || previousPullRequestNumber.HasValue || liveRunUnderLock) && !confirmDiscardWork)
             {
                 throw new ReturnToSuggestedConfirmationRequiredException(
                     task.Id,
-                    hadExecutionRun,
+                    hadExecutionRun || liveRunUnderLock,
                     previousPullRequestNumber.HasValue,
                     dependentTaskIds);
             }
@@ -1222,9 +1250,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
                 : $"Returned task from {previousStatus} to Suggested by {effectiveActor}.";
 
             var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
-            foreach (var c in convs.Where(c =>
-                c.ConversationType == ConversationType.StageRun &&
-                IsActiveOrPendingConversationStatus(c.Status)))
+            foreach (var c in convs.Where(IsActiveOrPendingStageRunConversation))
             {
                 await _taskRepository.CompleteConversationAsync(
                     c.Id,
@@ -1324,6 +1350,36 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         }
     }
 
+    private static void EnsureRestartCurrentStageEligible(ForgeTask task)
+    {
+        if (task.Status == TaskOverallStatus.Triage)
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                "triage execution sessions are not pipeline tasks and cannot be retried.");
+        }
+
+        if (task.Status == TaskOverallStatus.Closed)
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                "cannot retry stage for closed task.");
+        }
+
+        if (task.Status is not (
+            TaskOverallStatus.Open or
+            TaskOverallStatus.Reviewed or
+            TaskOverallStatus.Implemented or
+            TaskOverallStatus.Ready or
+            TaskOverallStatus.Failed or
+            TaskOverallStatus.Cancelled))
+        {
+            throw new TaskCannotBeModifiedException(
+                task.Id,
+                $"cannot retry stage for task in status '{task.Status}'.");
+        }
+    }
+
     private async Task<IReadOnlyList<int>> GetOutgoingDependentIdsAsync(
         int workspaceId,
         int taskId,
@@ -1350,15 +1406,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         var initialTask = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
             ?? throw new TaskNotFoundException(taskId);
 
-        if (initialTask.Status == TaskOverallStatus.Triage)
-        {
-            throw new TaskCannotBeModifiedException(taskId, "triage execution sessions are not pipeline tasks and cannot be retried.");
-        }
-
-        if (initialTask.Status == TaskOverallStatus.Closed)
-        {
-            throw new InvalidOperationException($"Cannot retry stage for closed task #{taskId}.");
-        }
+        EnsureRestartCurrentStageEligible(initialTask);
 
         if (_cancellationManager.IsRegistered(taskId))
         {
@@ -1370,15 +1418,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
             ?? throw new TaskNotFoundException(taskId);
 
-        if (task.Status == TaskOverallStatus.Triage)
-        {
-            throw new TaskCannotBeModifiedException(taskId, "triage execution sessions are not pipeline tasks and cannot be retried.");
-        }
-
-        if (task.Status == TaskOverallStatus.Closed)
-        {
-            throw new InvalidOperationException($"Cannot retry stage for closed task #{taskId}.");
-        }
+        EnsureRestartCurrentStageEligible(task);
 
         var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken)
             ?? throw new WorkspaceNotFoundException(task.WorkspaceId);
@@ -1451,7 +1491,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         pipelineContext.SyncDataBagToTask();
 
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
-        foreach (var c in convs.Where(c => IsActiveOrPendingConversationStatus(c.Status)))
+        foreach (var c in convs.Where(IsActiveOrPendingStageRunConversation))
         {
             await _taskRepository.CompleteConversationAsync(
                 c.Id,
@@ -1670,9 +1710,9 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             }
         }
 
-        // 8. Stage Conversations - mark active, interrupted, or pending as Superseded
+        // 8. Stage Conversations - mark active, interrupted, or pending StageRun conversations as Superseded
         var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
-        foreach (var c in convs.Where(c => IsActiveOrPendingConversationStatus(c.Status)))
+        foreach (var c in convs.Where(IsActiveOrPendingStageRunConversation))
         {
             await _taskRepository.CompleteConversationAsync(c.Id, StageExecutionStatus.Superseded, summary: "Pipeline restarted; previous conversation superseded.", cancellationToken: cancellationToken);
         }

@@ -40,7 +40,7 @@ public static class ContainerEgressConstants
     public const int TransparentHttpsPort = 15002;
     public const int ExplicitProxyPort = 10001;
     public const string SidecarContainerPrefix = "ncf-envoy-";
-    public const string ExplicitProxyNetworkName = "ncf-sandbox-net";
+    public const string ExplicitProxyNetworkName = "ncf-sandbox-internal";
     public const string ExplicitProxyHostName = "ncf-egress-proxy";
     public const string ExplicitProxyUrl = "http://ncf-egress-proxy:10001";
     public const string EnvoyConfigContainerPath = "/etc/envoy/envoy.yaml";

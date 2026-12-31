@@ -112,7 +112,7 @@ public static class ReadOnlyCommandValidator
         PatternTimeout);
 
     public static readonly string[] VerificationNpmSubcommands =
-        ["test", "run", "ci", "--version"];
+        ["test", "--version"];
 
     public static readonly string[] VerificationNpmBlockedFlags =
         ["--script-shell", "--script-shell*", "--prefix", "--prefix*", "--userconfig", "--userconfig*", "--globalconfig", "--globalconfig*"];

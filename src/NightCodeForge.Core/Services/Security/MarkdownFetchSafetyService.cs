@@ -149,18 +149,29 @@ public sealed class MarkdownFetchSafetyService : IMarkdownFetchSafetyService
         }
     }
 
+    /// <inheritdoc />
     public async Task<bool> IsUrlAllowedAsync(string url, CancellationToken ct = default)
     {
         var result = await EvaluateUrlAsync(url, ct).ConfigureAwait(false);
         return result.IsAllowed;
     }
 
+    /// <summary>
+    /// Evaluates a URL against the persisted configuration using syntactic and literal-IP checks only.
+    /// Does not perform DNS resolution; callers fetching URLs must validate resolved IPs and re-check on redirects
+    /// to prevent DNS-rebinding and wildcard-DNS SSRF.
+    /// </summary>
     public async Task<MarkdownFetchUrlEvaluationResult> EvaluateUrlAsync(string url, CancellationToken ct = default)
     {
         var config = await GetConfigAsync(ct).ConfigureAwait(false);
         return EvaluateUrl(url, config);
     }
 
+    /// <summary>
+    /// Evaluates a URL against <paramref name="config"/> using syntactic and literal-IP checks only.
+    /// Does not perform DNS resolution; callers fetching URLs must validate resolved IPs and re-check on redirects
+    /// to prevent DNS-rebinding and wildcard-DNS SSRF.
+    /// </summary>
     public MarkdownFetchUrlEvaluationResult EvaluateUrl(string url, MarkdownFetchSafetyConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);

@@ -257,7 +257,7 @@ public sealed class TaskCommand
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--workspace", out var wsVal, out error)) { options.WorkspaceSelector = wsVal; handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--status", out var statusVal, out error)) { if (error == null) options.Statuses.Add(statusVal!); handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--stage", out var stageVal, out error)) { options.StageId = stageVal; handled = true; return true; }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--search", out var searchVal, out error)) { options.Search = searchVal; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--search", out var searchVal, out error, allowLeadingDashValue: true)) { options.Search = searchVal; handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--kind", out var kindVal, out error)) { options.Kind = kindVal; handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--limit", out var limitVal, out error))
                 {
@@ -348,12 +348,12 @@ public sealed class TaskCommand
             case TaskSubcommand.Cancel:
             case TaskSubcommand.Demote:
                 if (arg.Equals("--confirm", StringComparison.OrdinalIgnoreCase)) { options.Confirm = true; handled = true; return true; }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--reason", out var reasonVal, out error)) { options.Reason = reasonVal; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--reason", out var reasonVal, out error, allowLeadingDashValue: true)) { options.Reason = reasonVal; handled = true; return true; }
                 return false;
 
             case TaskSubcommand.Approve:
                 if (arg.Equals("--confirm", StringComparison.OrdinalIgnoreCase)) { options.Confirm = true; handled = true; return true; }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--commit-message", out var commitMsg, out error)) { options.CommitMessage = commitMsg; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--commit-message", out var commitMsg, out error, allowLeadingDashValue: true)) { options.CommitMessage = commitMsg; handled = true; return true; }
                 return false;
 
             case TaskSubcommand.Answer:
@@ -371,7 +371,7 @@ public sealed class TaskCommand
                     }
                     return true;
                 }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--answer", out var ansVal, out error)) { options.AnswerText = ansVal; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--answer", out var ansVal, out error, allowLeadingDashValue: true)) { options.AnswerText = ansVal; handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--file", out var fileVal, out error) ||
                     ControlPlaneConnectionOptions.TryReadValue(args, ref i, "-f", out fileVal, out error))
                 {
@@ -382,21 +382,21 @@ public sealed class TaskCommand
                 return false;
 
             case TaskSubcommand.RequestChanges:
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--notes", out var notesVal, out error)) { options.Notes = notesVal; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--notes", out var notesVal, out error, allowLeadingDashValue: true)) { options.Notes = notesVal; handled = true; return true; }
                 return false;
 
             case TaskSubcommand.RetryStage:
                 if (arg.Equals("--purge-locks", StringComparison.OrdinalIgnoreCase)) { options.PurgeLocks = true; handled = true; return true; }
                 if (arg.Equals("--recreate-container", StringComparison.OrdinalIgnoreCase)) { options.RecreateContainer = true; handled = true; return true; }
                 if (arg.Equals("--no-release-affinity", StringComparison.OrdinalIgnoreCase)) { options.ReleaseSessionAffinity = false; handled = true; return true; }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--hint", out var retryHint, out error)) { options.Hint = retryHint; handled = true; return true; }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--reason", out var retryReason, out error)) { options.Reason = retryReason; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--hint", out var retryHint, out error, allowLeadingDashValue: true)) { options.Hint = retryHint; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--reason", out var retryReason, out error, allowLeadingDashValue: true)) { options.Reason = retryReason; handled = true; return true; }
                 return false;
 
             case TaskSubcommand.Restart:
                 if (arg.Equals("--confirm", StringComparison.OrdinalIgnoreCase)) { options.Confirm = true; handled = true; return true; }
                 if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--mode", out var modeVal, out error)) { options.RestartMode = modeVal; handled = true; return true; }
-                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--hint", out var restartHint, out error)) { options.Hint = restartHint; handled = true; return true; }
+                if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--hint", out var restartHint, out error, allowLeadingDashValue: true)) { options.Hint = restartHint; handled = true; return true; }
                 return false;
 
             default:
@@ -461,6 +461,11 @@ public sealed class TaskCommand
                 if (sourceCount != 1)
                 {
                     error = "Specify exactly one answer input source: (--question <qid> --answer \"...\"), (-f|--file <json>), or --stdin.";
+                    return false;
+                }
+                if (options.AnswerStdin && options.Connection.ApiKeyStdin)
+                {
+                    error = ControlPlaneConnectionOptions.ApiKeyStdinConflictMessage;
                     return false;
                 }
                 if (inlineProvided && (!options.QuestionId.HasValue || string.IsNullOrWhiteSpace(options.AnswerText)))

@@ -324,4 +324,99 @@ public sealed class ControlPlaneOverwatchEndpointsTests
             Assert.Contains("Blocked test.example", dataLine);
         }
     }
+
+    [Fact]
+    public async Task StreamEventsCoreAsync_MultipleIdleKeepalives_DoNotThrow_AndStillStreamsSubsequentEvent()
+    {
+        var eventStream = new InMemoryEventStream();
+        var pipe = new System.IO.Pipelines.Pipe();
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpContext.Response.Body = pipe.Writer.AsStream();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var streamTask = ControlPlaneOverwatchEndpoints.StreamEventsCoreAsync(
+            httpContext,
+            workspaceId: null,
+            eventTypeFilter: null,
+            eventStream,
+            heartbeatInterval: TimeSpan.FromMilliseconds(25),
+            cts.Token);
+
+        await using var readerStream = pipe.Reader.AsStream();
+        using var reader = new StreamReader(readerStream, Encoding.UTF8);
+
+        // Initial keepalive + at least 3 consecutive idle heartbeat ticks (previously threw InvalidOperationException on tick 2).
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.Equal(": keepalive", await reader.ReadLineAsync(cts.Token));
+            Assert.Equal(string.Empty, await reader.ReadLineAsync(cts.Token));
+        }
+
+        eventStream.Publish(new ControlPlaneEventRecord(
+            ControlPlaneEventTypes.EgressBlocked,
+            DateTimeOffset.UtcNow,
+            1,
+            42,
+            null,
+            "Recovered after idle keepalives"));
+
+        string? line;
+        while ((line = await reader.ReadLineAsync(cts.Token)) != null)
+        {
+            if (line == ": keepalive" || line.Length == 0)
+            {
+                continue;
+            }
+
+            Assert.Equal("event: egress_blocked", line);
+            var dataLine = await reader.ReadLineAsync(cts.Token);
+            Assert.NotNull(dataLine);
+            Assert.Contains("Recovered after idle keepalives", dataLine);
+            break;
+        }
+
+        await cts.CancelAsync();
+        await streamTask;
+    }
+
+    [Fact]
+    public async Task SseStreamWriter_WaitForNextOrKeepaliveAsync_ReusesSingleReaderChannelWaitTask_AndValidatesInterval()
+    {
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpContext.Response.Body = new MemoryStream();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            SseStreamWriter.WaitForNextOrKeepaliveAsync(
+                () => Task.FromResult(true),
+                httpContext.Response,
+                TimeSpan.Zero,
+                CancellationToken.None));
+
+        var channel = System.Threading.Channels.Channel.CreateUnbounded<string>(new System.Threading.Channels.UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false
+        });
+        var pipe = new System.IO.Pipelines.Pipe();
+        httpContext.Response.Body = pipe.Writer.AsStream();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var waitTask = SseStreamWriter.WaitForNextOrKeepaliveAsync(
+            () => channel.Reader.WaitToReadAsync(cts.Token).AsTask(),
+            httpContext.Response,
+            TimeSpan.FromMilliseconds(25),
+            cts.Token);
+
+        await using var readerStream = pipe.Reader.AsStream();
+        using var reader = new StreamReader(readerStream, Encoding.UTF8);
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(": keepalive", await reader.ReadLineAsync(cts.Token));
+            Assert.Equal(string.Empty, await reader.ReadLineAsync(cts.Token));
+        }
+
+        channel.Writer.TryWrite("hello");
+        Assert.True(await waitTask);
+        Assert.Equal("hello", await channel.Reader.ReadAsync(cts.Token));
+    }
 }

@@ -39,6 +39,7 @@ public sealed class LoggingLocalApiWebUiSessionService : ILocalApiWebUiSessionSe
         var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? UnknownValue;
         if (result.Success)
         {
+            AuthEndpoints.ClearSessionModeCookie(httpContext);
             _logger.LogInformation(
                 "Pairing OTP exchange succeeded on {Path} into key '{KeyName}' (RemoteIp={RemoteIp}, Network={NetworkType}, Protocol={Protocol}, UA={UserAgentFamily}).",
                 httpContext.Request.Path,

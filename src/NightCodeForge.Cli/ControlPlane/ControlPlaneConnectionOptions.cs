@@ -18,6 +18,9 @@ public static class ControlPlaneExitCodes
 /// </summary>
 public sealed class ControlPlaneConnectionOptions
 {
+    public const string ApiKeyStdinConflictMessage =
+        "Cannot combine '--api-key-stdin' with '--stdin'. Use '--api-key-file <path>' or the NCF_API_KEY environment variable for authentication instead.";
+
     public string? InstallDir { get; set; }
     public string? Url { get; set; }
     public string? ApiKeyFile { get; set; }
@@ -109,7 +112,16 @@ public sealed class ControlPlaneConnectionOptions
         ref int index,
         string flagName,
         out string? value,
-        out string? error)
+        out string? error) =>
+        TryReadValue(args, ref index, flagName, out value, out error, allowLeadingDashValue: false);
+
+    public static bool TryReadValue(
+        string[] args,
+        ref int index,
+        string flagName,
+        out string? value,
+        out string? error,
+        bool allowLeadingDashValue)
     {
         value = null;
         error = null;
@@ -140,13 +152,15 @@ public sealed class ControlPlaneConnectionOptions
             return true;
         }
 
-        var next = args[++index].Trim();
-        if (next.StartsWith('-'))
+        var next = args[index + 1].Trim();
+        if ((!allowLeadingDashValue && next.StartsWith('-')) ||
+            (allowLeadingDashValue && next.StartsWith("--", StringComparison.Ordinal)))
         {
             error = $"Missing value for '{flagName}' option.";
             return true;
         }
 
+        index++;
         value = next;
         return true;
     }

@@ -383,6 +383,314 @@ public sealed class WebAuthenticationTests : IDisposable
         Assert.Equal(0, limiter.ActiveBucketCount);
     }
 
+    [Fact]
+    public async Task LoginRateLimiter_ConcurrentRecordFailureAndPrune_NeverDropsActiveFailures()
+    {
+        var timeProvider = new MutableTimeProvider(new DateTimeOffset(2026, 12, 30, 12, 0, 0, TimeSpan.Zero));
+        const int maxAttempts = 5;
+        var limiter = new LoginRateLimiter(timeProvider, maxAttempts: maxAttempts, window: TimeSpan.FromMinutes(5));
+
+        const int keysCount = 64;
+        for (var i = 0; i < keysCount; i++)
+        {
+            limiter.RecordFailure($"stale-{i}");
+        }
+
+        // Advance past window so stale buckets are eligible for pruning, while concurrently recording fresh failures.
+        timeProvider.Advance(TimeSpan.FromMinutes(6));
+        var now = timeProvider.GetUtcNow();
+
+        var pruneTask = Task.Run(() =>
+        {
+            for (var round = 0; round < 50; round++)
+            {
+                limiter.PruneIdleBuckets(now);
+            }
+        });
+
+        var recordTask = Task.Run(() =>
+        {
+            Parallel.For(0, keysCount, i =>
+            {
+                var key = $"stale-{i}";
+                for (var attempt = 0; attempt < maxAttempts; attempt++)
+                {
+                    limiter.RecordFailure(key);
+                }
+            });
+        });
+
+        await Task.WhenAll(pruneTask, recordTask);
+
+        for (var i = 0; i < keysCount; i++)
+        {
+            Assert.False(limiter.TryAcquire($"stale-{i}"));
+        }
+    }
+
+    [Fact]
+    public async Task OwnerPassphraseService_KeyringReadFailure_ReportsUnavailableWithoutFallback_AndRejectsLowIterations()
+    {
+        var verifierPath = Path.Combine(_tempRoot, "config", "owner-passphrase-low-iter.json");
+        var service = new OwnerPassphraseService(
+            verifierPath,
+            TimeProvider.System,
+            NullLogger<OwnerPassphraseService>.Instance,
+            keyringProbe: () => true,
+            keyringRead: () => throw new InvalidOperationException("keyring temporarily locked"),
+            keyringWrite: _ => { },
+            keyringDelete: () => { });
+
+        Assert.False(service.IsConfigured());
+        Assert.Equal(OwnerPassphraseService.BackendKeyringUnavailable, service.GetStorageBackendDescription());
+
+        // Write a verifier record below MinimumPbkdf2Iterations and ensure it is rejected.
+        Directory.CreateDirectory(Path.GetDirectoryName(verifierPath)!);
+        var validRecord = OwnerPassphraseService.ComputeRecord("ValidPass!2026", DateTimeOffset.UtcNow);
+        var lowIterRecord = validRecord with { Iterations = OwnerPassphraseService.MinimumPbkdf2Iterations - 1 };
+        await File.WriteAllTextAsync(verifierPath, JsonSerializer.Serialize(lowIterRecord));
+
+        Assert.True(service.IsConfigured());
+        Assert.Equal(OwnerPassphraseService.BackendPbkdf2File, service.GetStorageBackendDescription());
+        Assert.False(service.VerifyPassphrase("ValidPass!2026"));
+    }
+
+    [Fact]
+    public async Task PostLogout_PreservesNamedApiKey_WhileRevokingOtpAndPassphraseSessionKeys()
+    {
+        await using var host = await CreateAuthHostAsync(isShowcaseMode: false);
+        var keyStore = host.Services.GetRequiredService<IApiKeyStore>();
+        var defaultKey = keyStore.GetDefaultKey();
+        var passphraseService = host.Services.GetRequiredService<IOwnerPassphraseService>();
+        await passphraseService.SetPassphraseAsync("OwnerSecret!2026", CancellationToken.None);
+
+        var namedKeyCreated = await keyStore.CreateUserKeyAsync("my-named-webui-key", new ApiKeyCreateOptions
+        {
+            Scopes = [ApiKeyScopes.WebUi],
+            ValidFor = TimeSpan.FromDays(30)
+        });
+        Assert.True(namedKeyCreated.Success);
+        var namedKey = namedKeyCreated.Created!;
+
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true };
+        using var client = new HttpClient(handler) { BaseAddress = new Uri(host.Urls.Single()) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36");
+
+        var baseUri = new Uri(host.Urls.Single());
+
+        // 1. Login via ModeApiKey with named key -> logout must clear cookie WITHOUT revoking the named key.
+        var loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var keyLoginResp = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModeApiKey,
+            ["apiKey"] = namedKey.Key,
+            ["returnUrl"] = "/protected"
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, keyLoginResp.StatusCode);
+            Assert.Equal("/protected", keyLoginResp.Headers.Location?.ToString());
+
+            var modeSetCookie = keyLoginResp.Headers.GetValues("Set-Cookie")
+                .Single(v => v.StartsWith($"{AuthEndpoints.SessionModeCookieName}=", StringComparison.Ordinal));
+            Assert.Contains("httponly", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("samesite=lax", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("path=/", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/protected")).StatusCode);
+        Assert.NotNull(handler.CookieContainer.GetCookies(baseUri)[AuthEndpoints.SessionModeCookieName]);
+
+        var logoutCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var logoutResp = await client.PostAsync(AuthEndpoints.LogoutPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = logoutCsrf
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, logoutResp.StatusCode);
+            Assert.Equal("/login", logoutResp.Headers.Location?.ToString());
+            AssertSessionModeCookieCleared(logoutResp);
+        }
+        Assert.Null(handler.CookieContainer.GetCookies(baseUri)[AuthEndpoints.SessionModeCookieName]);
+
+        // Browser is logged out, but the named API key is still valid and present in the store.
+        using (var afterLogoutReq = new HttpRequestMessage(HttpMethod.Get, "/protected"))
+        {
+            afterLogoutReq.Headers.Accept.ParseAdd("text/html");
+            var afterLogoutResp = await client.SendAsync(afterLogoutReq);
+            Assert.Equal(HttpStatusCode.Redirect, afterLogoutResp.StatusCode);
+            Assert.StartsWith("/login", afterLogoutResp.Headers.Location?.ToString());
+        }
+        Assert.Contains(keyStore.GetUserKeys(), k => k.Name == namedKey.Name);
+        Assert.True(keyStore.ValidateKeyDetailed(namedKey.Key, ApiKeyScopes.WebUi).IsValid);
+
+        // 2. Re-login with named key, then switch directly to POST /auth/login OTP (without logging out first).
+        //    Logout MUST revoke the auto-minted OTP key while keeping the named key untouched.
+        loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var reloginResp = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModeApiKey,
+            ["apiKey"] = namedKey.Key
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, reloginResp.StatusCode);
+        }
+
+        var otp = await IssueOtpWithKeyAsync(client, defaultKey, "/protected");
+        var otpToken = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(otp.ExchangePath.Split('?')[1])["otp"].ToString();
+        loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var otpLoginResp = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModeOtp,
+            ["otp"] = otpToken,
+            ["returnUrl"] = "/protected"
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, otpLoginResp.StatusCode);
+            Assert.Equal("/protected", otpLoginResp.Headers.Location?.ToString());
+            AssertSessionModeCookieCleared(otpLoginResp);
+        }
+        Assert.Null(handler.CookieContainer.GetCookies(baseUri)[AuthEndpoints.SessionModeCookieName]);
+        Assert.Equal(2, keyStore.GetUserKeys().Count);
+
+        logoutCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var otpLogoutResp = await client.PostAsync(AuthEndpoints.LogoutPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = logoutCsrf
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, otpLogoutResp.StatusCode);
+        }
+        Assert.Single(keyStore.GetUserKeys(), k => k.Name == namedKey.Name);
+
+        // 3. Re-login with named key, then switch directly via GET /auth/otp.
+        //    Logout MUST revoke that OTP session key as well.
+        loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var reloginResp2 = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModeApiKey,
+            ["apiKey"] = namedKey.Key
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, reloginResp2.StatusCode);
+        }
+
+        var otp2 = await IssueOtpWithKeyAsync(client, defaultKey, "/protected");
+        var exchangeResp = await client.GetAsync(otp2.ExchangePath);
+        Assert.Equal(HttpStatusCode.Redirect, exchangeResp.StatusCode);
+        AssertSessionModeCookieCleared(exchangeResp);
+        Assert.Null(handler.CookieContainer.GetCookies(baseUri)[AuthEndpoints.SessionModeCookieName]);
+        Assert.Equal(2, keyStore.GetUserKeys().Count);
+
+        logoutCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var otp2LogoutResp = await client.PostAsync(AuthEndpoints.LogoutPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = logoutCsrf
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, otp2LogoutResp.StatusCode);
+        }
+        Assert.Single(keyStore.GetUserKeys(), k => k.Name == namedKey.Name);
+
+        // 4. Re-login with named key, then switch directly to passphrase login.
+        //    Logout MUST revoke the passphrase session key while keeping the named key.
+        loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var reloginResp3 = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModeApiKey,
+            ["apiKey"] = namedKey.Key
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, reloginResp3.StatusCode);
+        }
+
+        loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var passLoginResp = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModePassphrase,
+            ["passphrase"] = "OwnerSecret!2026"
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, passLoginResp.StatusCode);
+            AssertSessionModeCookieCleared(passLoginResp);
+        }
+        Assert.Null(handler.CookieContainer.GetCookies(baseUri)[AuthEndpoints.SessionModeCookieName]);
+        Assert.Equal(2, keyStore.GetUserKeys().Count);
+
+        logoutCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var passLogoutResp = await client.PostAsync(AuthEndpoints.LogoutPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = logoutCsrf
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, passLogoutResp.StatusCode);
+        }
+        Assert.Single(keyStore.GetUserKeys(), k => k.Name == namedKey.Name);
+    }
+
+    [Fact]
+    public async Task PostLogout_CorruptedSessionModeCookie_FailsSafeAndRevokesSessionKey()
+    {
+        await using var host = await CreateAuthHostAsync(isShowcaseMode: false);
+        var keyStore = host.Services.GetRequiredService<IApiKeyStore>();
+        var passphraseService = host.Services.GetRequiredService<IOwnerPassphraseService>();
+        await passphraseService.SetPassphraseAsync("OwnerSecret!2026", CancellationToken.None);
+
+        var baseUri = new Uri(host.Urls.Single());
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = true };
+        using var client = new HttpClient(handler) { BaseAddress = baseUri };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36");
+
+        var loginCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var passLoginResp = await client.PostAsync(AuthEndpoints.LoginPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = loginCsrf,
+            ["mode"] = AuthEndpoints.ModePassphrase,
+            ["passphrase"] = "OwnerSecret!2026",
+            ["returnUrl"] = "/protected"
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, passLoginResp.StatusCode);
+        }
+
+        Assert.Single(keyStore.GetUserKeys());
+
+        // Inject a corrupted/tampered .NightCodeForge.AuthMode cookie.
+        handler.CookieContainer.Add(baseUri, new Cookie(AuthEndpoints.SessionModeCookieName, "corrupted-not-dp-protected", "/"));
+
+        var logoutCsrf = await FetchAntiforgeryTokenAsync(client);
+        using (var logoutResp = await client.PostAsync(AuthEndpoints.LogoutPostPath, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = logoutCsrf
+        })))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, logoutResp.StatusCode);
+            Assert.Equal("/login", logoutResp.Headers.Location?.ToString());
+            AssertSessionModeCookieCleared(logoutResp);
+        }
+
+        Assert.Empty(keyStore.GetUserKeys());
+        Assert.Null(handler.CookieContainer.GetCookies(baseUri)[AuthEndpoints.SessionModeCookieName]);
+    }
+
+    private static void AssertSessionModeCookieCleared(HttpResponseMessage response)
+    {
+        var setCookies = response.Headers.GetValues("Set-Cookie");
+        var modeSetCookie = Assert.Single(
+            setCookies,
+            v => v.StartsWith($"{AuthEndpoints.SessionModeCookieName}=", StringComparison.Ordinal));
+        Assert.StartsWith($"{AuthEndpoints.SessionModeCookieName}=;", modeSetCookie, StringComparison.Ordinal);
+        Assert.Contains("path=/", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("expires=Thu, 01 Jan 1970", modeSetCookie, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("/login", false)]
     [InlineData("/login?error=invalid_otp", false)]

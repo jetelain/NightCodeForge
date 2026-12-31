@@ -129,7 +129,7 @@ public sealed class IdeateCommand
                 continue;
             }
 
-            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--title", out var titleVal, out error))
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--title", out var titleVal, out error, allowLeadingDashValue: true))
             {
                 if (error != null) return null;
                 options.Title = titleVal;
@@ -143,7 +143,7 @@ public sealed class IdeateCommand
                 continue;
             }
 
-            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--prompt", out var promptVal, out error))
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--prompt", out var promptVal, out error, allowLeadingDashValue: true))
             {
                 if (error != null) return null;
                 options.Prompt = promptVal;
@@ -205,6 +205,12 @@ public sealed class IdeateCommand
             return null;
         }
 
+        if (options.ReadFromStdin && options.Connection.ApiKeyStdin)
+        {
+            error = ControlPlaneConnectionOptions.ApiKeyStdinConflictMessage;
+            return null;
+        }
+
         return options;
     }
 
@@ -222,7 +228,8 @@ public sealed class IdeateCommand
             options.Connection,
             _getEnvironmentVariable,
             _readStdin,
-            _readDefaultKey);
+            _readDefaultKey,
+            _currentDirectory);
         if (!target.Success)
         {
             writeError($"[ncf] Error: {target.ErrorMessage}");

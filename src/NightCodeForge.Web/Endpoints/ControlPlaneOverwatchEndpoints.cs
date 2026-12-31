@@ -296,6 +296,23 @@ public static class ControlPlaneOverwatchEndpoints
             }
         }
 
+        await StreamEventsCoreAsync(
+            httpContext,
+            workspaceId,
+            eventTypeFilter,
+            eventStream,
+            SseStreamWriter.DefaultHeartbeatInterval,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task StreamEventsCoreAsync(
+        HttpContext httpContext,
+        int? workspaceId,
+        IReadOnlySet<string>? eventTypeFilter,
+        IControlPlaneEventStreamService eventStream,
+        TimeSpan heartbeatInterval,
+        CancellationToken cancellationToken)
+    {
         SseStreamWriter.ConfigureHeaders(httpContext.Response);
         await SseStreamWriter.WriteKeepaliveAsync(httpContext.Response, cancellationToken).ConfigureAwait(false);
 
@@ -303,52 +320,22 @@ public static class ControlPlaneOverwatchEndpoints
             .SubscribeAsync(workspaceId, eventTypeFilter, cancellationToken)
             .GetAsyncEnumerator(cancellationToken);
 
-        var heartbeatInterval = SseStreamWriter.DefaultHeartbeatInterval;
-        ValueTask<bool>? moveNextTask = null;
-
         try
         {
             while (!cancellationToken.IsCancellationRequested)
             {
-                moveNextTask ??= enumerator.MoveNextAsync();
-                if (moveNextTask.Value.IsCompleted)
+                if (!await SseStreamWriter.WaitForNextOrKeepaliveAsync(
+                    () => enumerator.MoveNextAsync().AsTask(),
+                    httpContext.Response,
+                    heartbeatInterval,
+                    cancellationToken).ConfigureAwait(false))
                 {
-                    var hasNext = await moveNextTask.Value.ConfigureAwait(false);
-                    moveNextTask = null;
-                    if (!hasNext)
-                    {
-                        break;
-                    }
-
-                    var ev = enumerator.Current;
-                    await SseStreamWriter.WriteEventAsync(httpContext.Response, ev.EventType, ev, cancellationToken)
-                        .ConfigureAwait(false);
-                    continue;
+                    break;
                 }
 
-                var pending = moveNextTask.Value.AsTask();
-                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                var delay = Task.Delay(heartbeatInterval, delayCts.Token);
-                var completed = await Task.WhenAny(pending, delay).ConfigureAwait(false);
-                if (completed == pending)
-                {
-                    await delayCts.CancelAsync().ConfigureAwait(false);
-                    var hasNext = await pending.ConfigureAwait(false);
-                    moveNextTask = null;
-                    if (!hasNext)
-                    {
-                        break;
-                    }
-
-                    var ev = enumerator.Current;
-                    await SseStreamWriter.WriteEventAsync(httpContext.Response, ev.EventType, ev, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                else
-                {
-                    await SseStreamWriter.WriteKeepaliveAsync(httpContext.Response, cancellationToken)
-                        .ConfigureAwait(false);
-                }
+                var ev = enumerator.Current;
+                await SseStreamWriter.WriteEventAsync(httpContext.Response, ev.EventType, ev, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

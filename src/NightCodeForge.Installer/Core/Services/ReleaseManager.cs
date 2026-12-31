@@ -1889,8 +1889,9 @@ public sealed class ReleaseManager : IReleaseManager
     public Task<IReadOnlyList<string>> LoadOciImageArchivesAsync(
         string bundleDirectory,
         IProgress<InstallerProgressEvent>? progress = null,
-        CancellationToken cancellationToken = default) =>
-        LoadOciImageArchivesInternalAsync(bundleDirectory, wslDistribution: null, progress, cancellationToken);
+        CancellationToken cancellationToken = default,
+        string? wslDistribution = null) =>
+        LoadOciImageArchivesInternalAsync(bundleDirectory, wslDistribution, progress, cancellationToken);
 
     private async Task<IReadOnlyList<string>> LoadOciImageArchivesInternalAsync(
         string bundleDirectory,
@@ -1978,21 +1979,22 @@ public sealed class ReleaseManager : IReleaseManager
         string? wslDistribution,
         CancellationToken cancellationToken)
     {
-        if (_platform.Platform == HostPlatformType.Windows && !string.IsNullOrWhiteSpace(wslDistribution))
+        if (_platform.Platform == HostPlatformType.Windows)
         {
-            var trimmedDistro = wslDistribution.Trim();
+            var effectiveDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+            var distroArgs = effectiveDistro is null
+                ? Array.Empty<string>()
+                : ["-d", effectiveDistro];
             foreach (var candidate in new[] { InstallerConstants.DockerExecutable, InstallerConstants.PodmanExecutable })
             {
+                var args = new List<string>(distroArgs);
+                args.AddRange(["--exec", candidate, "--version"]);
                 var wslProbe = await _processRunner.RunAsync(
-                    new ProcessRunRequest
-                    {
-                        FileName = InstallerConstants.WslExecutable,
-                        Arguments = ["-d", trimmedDistro, "--exec", candidate, "--version"]
-                    },
+                    new ProcessRunRequest { FileName = InstallerConstants.WslExecutable, Arguments = args },
                     cancellationToken).ConfigureAwait(false);
                 if (wslProbe.ExitCode == InstallerConstants.ExitCodeSuccess)
                 {
-                    return (candidate, true, trimmedDistro);
+                    return (candidate, true, effectiveDistro);
                 }
             }
         }
@@ -2005,25 +2007,6 @@ public sealed class ReleaseManager : IReleaseManager
             if (probe.ExitCode == InstallerConstants.ExitCodeSuccess)
             {
                 return (candidate, false, null);
-            }
-        }
-
-        if (_platform.Platform == HostPlatformType.Windows)
-        {
-            var distroArgs = string.IsNullOrWhiteSpace(wslDistribution)
-                ? Array.Empty<string>()
-                : ["-d", wslDistribution.Trim()];
-            foreach (var candidate in new[] { InstallerConstants.DockerExecutable, InstallerConstants.PodmanExecutable })
-            {
-                var args = new List<string>(distroArgs);
-                args.AddRange(["--exec", candidate, "--version"]);
-                var wslProbe = await _processRunner.RunAsync(
-                    new ProcessRunRequest { FileName = InstallerConstants.WslExecutable, Arguments = args },
-                    cancellationToken).ConfigureAwait(false);
-                if (wslProbe.ExitCode == InstallerConstants.ExitCodeSuccess)
-                {
-                    return (candidate, true, string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim());
-                }
             }
         }
 

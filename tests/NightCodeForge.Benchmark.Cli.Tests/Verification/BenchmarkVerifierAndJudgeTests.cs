@@ -4844,6 +4844,91 @@ public sealed class BenchmarkVerifierAndJudgeTests : IDisposable
     }
 
     [Fact]
+    public async Task VerifyImplementationTests_CSharpOnlineFallback_AcquiresNuGetLockSetsNuGetAuditFalseAndScrubsCaches()
+    {
+        var ws = Path.Combine(_tempDir, "ws-cs-offline-fb");
+        Directory.CreateDirectory(Path.Combine(ws, "obj"));
+        await File.WriteAllTextAsync(Path.Combine(ws, "App.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+        await File.WriteAllTextAsync(Path.Combine(ws, "obj", "project.assets.json"), "{}");
+
+        var nugetCachePath = Path.Combine(_tempDir, $"cache-nuget-{Guid.NewGuid():N}", "packages");
+        var isolatedCaches = new PackageCacheOverrides(NugetPackageCachePath: nugetCachePath);
+        var sharedLock = BenchmarkDependencyPrewarmer.GetDotNetCacheLock(nugetCachePath);
+
+        var capturedScopes = new List<SandboxScopeDescriptor>();
+        IReadOnlyDictionary<string, string>? onlineEnvVars = null;
+        var lockHeldDuringOnlineRun = false;
+
+        var offlineEnv = new Mock<IExecutionEnvironment>();
+        offlineEnv.Setup(e => e.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<int?>(),
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CommandResult(1, "error NU1100: Unable to resolve 'Missing.Pkg (>= 1.0.0)'", string.Empty, TimeSpan.FromMilliseconds(20)));
+
+        var onlineEnv = new Mock<IExecutionEnvironment>();
+        onlineEnv.Setup(e => e.ExecuteAsync(
+                It.IsAny<string>(),
+                It.IsAny<string?>(),
+                It.IsAny<int?>(),
+                It.IsAny<IReadOnlyDictionary<string, string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<string, string?, int?, IReadOnlyDictionary<string, string>?, CancellationToken>((_, _, _, envVars, _) =>
+            {
+                onlineEnvVars = envVars;
+                lockHeldDuringOnlineRun = sharedLock.CurrentCount == 0;
+            })
+            .ReturnsAsync(new CommandResult(0, "Passed!", string.Empty, TimeSpan.FromMilliseconds(20)));
+
+        var factoryMock = new Mock<IContainerEnvironmentFactory>();
+        factoryMock.Setup(f => f.CreateContainerEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .Callback<SandboxScopeDescriptor, CancellationToken>((s, _) => capturedScopes.Add(s))
+            .ReturnsAsync(() => capturedScopes.Count == 1 ? offlineEnv.Object : onlineEnv.Object);
+
+        var cacheIsolation = new Mock<IBenchmarkCacheIsolationService>();
+        cacheIsolation.Setup(c => c.ResolvePackageCacheOverrides()).Returns(isolatedCaches);
+        cacheIsolation.Setup(c => c.ScrubTargetPackagesAsync(It.IsAny<BenchmarkInstance>(), ws, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BenchmarkCacheScrubResult(0, 0, Array.Empty<string>()));
+
+        var verifier = new BenchmarkVerifier(
+            new Mock<IBenchmarkWorkspaceManager>().Object,
+            factoryMock.Object,
+            new Mock<IExecutionEnvironmentProvider>().Object,
+            new Mock<IBenchmarkLlmJudge>().Object,
+            cacheIsolation.Object,
+            NullLogger<BenchmarkVerifier>.Instance);
+
+        var instance = new BenchmarkInstance
+        {
+            InstanceId = "cs-fb",
+            Language = BenchmarkLanguages.CSharp,
+            Repo = "owner/repo",
+            BaseCommit = "abc",
+            ProblemStatement = "Fix",
+            TestResultFormat = TestResultFormat.ExitCode
+        };
+        var handle = new BenchmarkWorkspaceHandle
+        {
+            InstanceId = "cs-fb",
+            Category = BenchmarkProblemCategory.Implementation,
+            WorkspacePath = ws,
+            BaseCommit = "abc"
+        };
+
+        var result = await verifier.RunImplementationTestsAsync(instance, handle, patchToApply: null, ExecutionMode.ContainerSandbox);
+
+        Assert.True(result.Passed);
+        Assert.Equal(2, capturedScopes.Count);
+        Assert.True(lockHeldDuringOnlineRun);
+        Assert.Equal(1, sharedLock.CurrentCount);
+        Assert.NotNull(onlineEnvVars);
+        Assert.Equal(BenchmarkDefaults.NuGetAuditFalseValue, onlineEnvVars![BenchmarkDefaults.NuGetAuditEnvVar]);
+        cacheIsolation.Verify(c => c.ScrubTargetPackagesAsync(instance, ws, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public void Step1168_HasPrewarmedWorkspaceDependencies_Rust_UsesCacheIsolationServiceForDefaultTildeRoot()
     {
         var ws = Path.Combine(_tempDir, "ws-rust-tilde");

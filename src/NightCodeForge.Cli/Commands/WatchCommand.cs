@@ -128,6 +128,13 @@ public sealed class WatchCommand
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // Clean exit on Ctrl+C / caller cancellation.
+            return ControlPlaneExitCodes.Success;
+        }
+
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            writeError("[ncf] Error: Event stream terminated unexpectedly.");
+            return ControlPlaneExitCodes.RuntimeError;
         }
 
         return ControlPlaneExitCodes.Success;

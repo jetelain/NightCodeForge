@@ -1325,4 +1325,66 @@ public sealed class ReleaseManagerTests : IDisposable
         Assert.Equal("2.0.1", result2.Version);
         Assert.Empty(wslLoadCommands);
     }
+
+    [Fact]
+    public async Task LoadOciImageArchivesAsync_OnWindows_PrefersWsl2OverHostDockerAndForwardsDistro()
+    {
+        var bundleDir = _workspace.CreateSubdirectory("oci-win-wsl-preferred");
+        File.WriteAllText(Path.Combine(bundleDir, "ncf-agent-base-v7-amd64.tar"), "tar-base");
+
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+        var sut = CreateSut(httpClient, platform.Object, out var runnerMock, out _, out _);
+
+        var commands = new List<string>();
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                commands.Add($"{req.FileName} {string.Join(' ', req.Arguments)}");
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        // Case 1: No explicit distro — still probes WSL2 before host docker
+        var loadedDefault = await sut.LoadOciImageArchivesAsync(bundleDir);
+        Assert.Single(loadedDefault);
+        Assert.Contains(commands, c => c == "wsl.exe --exec docker --version");
+        Assert.Contains(commands, c => c.StartsWith("wsl.exe --exec docker load -i ", StringComparison.Ordinal));
+        Assert.DoesNotContain(commands, c => c.StartsWith("docker ", StringComparison.Ordinal));
+
+        // Case 2: Explicit distro forwarded via -d
+        commands.Clear();
+        var loadedDistro = await sut.LoadOciImageArchivesAsync(bundleDir, wslDistribution: "Debian");
+        Assert.Single(loadedDistro);
+        Assert.Contains(commands, c => c == "wsl.exe -d Debian --exec docker --version");
+        Assert.Contains(commands, c => c.StartsWith("wsl.exe -d Debian --exec docker load -i ", StringComparison.Ordinal));
+        Assert.DoesNotContain(commands, c => c.StartsWith("docker ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LoadOciImageArchivesAsync_OnWindows_FallsBackToHostDockerWhenWsl2Unavailable()
+    {
+        var bundleDir = _workspace.CreateSubdirectory("oci-win-host-fallback");
+        File.WriteAllText(Path.Combine(bundleDir, "ncf-agent-base-v7-amd64.tar"), "tar-base");
+
+        var platform = TestArchiveHelper.CreateMockPlatform(HostPlatformType.Windows, InstallerConstants.RuntimeWinX64, _workspace.RootPath);
+        using var httpClient = new HttpClient(new StubHttpMessageHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK))));
+        var sut = CreateSut(httpClient, platform.Object, out var runnerMock, out _, out _);
+
+        var commands = new List<string>();
+        runnerMock.Setup(r => r.RunAsync(It.IsAny<ProcessRunRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessRunRequest req, CancellationToken _) =>
+            {
+                commands.Add($"{req.FileName} {string.Join(' ', req.Arguments)}");
+                if (req.FileName == InstallerConstants.WslExecutable)
+                {
+                    return new ProcessExecutionResult(1, string.Empty, "wsl unavailable");
+                }
+                return new ProcessExecutionResult(0, "ok", string.Empty);
+            });
+
+        var loaded = await sut.LoadOciImageArchivesAsync(bundleDir);
+        Assert.Single(loaded);
+        Assert.Contains(commands, c => c == "docker --version");
+        Assert.Contains(commands, c => c.StartsWith("docker load -i ", StringComparison.Ordinal));
+    }
 }

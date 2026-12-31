@@ -451,4 +451,47 @@ public class Step1269IdeationStreamlinedLayoutTests : BunitContext
         await cut.InvokeAsync(() => overlay.KeyDown(new KeyboardEventArgs { Key = "Escape" }));
         Assert.Empty(cut.FindAll(".ideation-config-modal-overlay"));
     }
+
+    [Fact]
+    public async Task IdeationPage_DisposeAsync_ContinuesDisposingRemainingHandlesAndLogsDebug_WhenOneJsCallThrows()
+    {
+        var ws = new Workspace { Id = 6907, Name = "Dispose WS", DefaultBaseBranch = "main" };
+        SetupIdeationPage(ws);
+
+        var loggedDebug = new List<string>();
+        Services.AddSingleton<Microsoft.Extensions.Logging.ILogger<Ideation>>(
+            new CapturingLogger<Ideation>(loggedDebug));
+
+        JSInterop.SetupVoid("NightCodeForge.disposeAutoScroll", _ => true)
+            .SetException(new Microsoft.JSInterop.JSDisconnectedException("circuit disconnected"));
+
+        _ = Render<Ideation>();
+        await DisposeComponentsAsync();
+
+        Assert.Contains(JSInterop.Invocations, i => i.Identifier == "NightCodeForge.disposeAutoScroll");
+        Assert.Contains(JSInterop.Invocations, i => i.Identifier == "NightCodeForge.disposeClipboardImagePaste");
+        Assert.Contains(JSInterop.Invocations, i => i.Identifier == "NightCodeForge.disposeComposerAutoGrow");
+        Assert.Contains(JSInterop.Invocations, i => i.Identifier == "NightCodeForge.disposeComposerDropZone");
+        Assert.Contains(JSInterop.Invocations, i => i.Identifier == "NightCodeForge.disposeIdeationSplitter");
+        Assert.Contains(loggedDebug, msg => msg.Contains("NightCodeForge.disposeAutoScroll", StringComparison.Ordinal));
+    }
+
+    private sealed class CapturingLogger<T>(List<string> debugMessages) : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Debug)
+            {
+                debugMessages.Add(formatter(state, exception));
+            }
+        }
+    }
 }

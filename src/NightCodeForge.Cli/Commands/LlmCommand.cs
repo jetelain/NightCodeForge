@@ -166,6 +166,14 @@ public sealed class LlmCommand
                 writeLine(options.Connection.Json
                     ? ControlPlaneOutputFormatter.FormatJson(preloadRes.Value)
                     : $"Preload {preloadRes.Value.ModelId}: success={preloadRes.Value.Success} durationMs={preloadRes.Value.DurationMs?.ToString() ?? "-"} {preloadRes.Value.Reason ?? string.Empty}".Trim());
+                if (!preloadRes.Value.Success)
+                {
+                    if (!options.Connection.Json)
+                    {
+                        writeError($"[ncf] Error: Preload failed for '{preloadRes.Value.ModelId}': {preloadRes.Value.Reason ?? "unknown error"}");
+                    }
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
                 return ControlPlaneExitCodes.Success;
 
             default:

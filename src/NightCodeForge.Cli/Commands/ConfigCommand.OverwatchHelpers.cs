@@ -228,6 +228,12 @@ public sealed partial class ConfigCommand
                     return null;
                 }
 
+                if (options.ValueStdin && options.Connection.ApiKeyStdin)
+                {
+                    error = ControlPlaneConnectionOptions.ApiKeyStdinConflictMessage;
+                    return null;
+                }
+
                 options.SandboxKey = target;
             }
             else
@@ -519,8 +525,7 @@ public sealed partial class ConfigCommand
             return resolveExit;
         }
 
-        var canonicalPath = Path.GetFullPath(options.RefHostPath!);
-        var res = await client.AddSandboxRefAsync(workspaceId, new SandboxRefAddRequestDto(options.RefAlias!, canonicalPath), cancellationToken).ConfigureAwait(false);
+        var res = await client.AddSandboxRefAsync(workspaceId, new SandboxRefAddRequestDto(options.RefAlias!, options.RefHostPath!), cancellationToken).ConfigureAwait(false);
         if (!res.IsSuccess || res.Value is null)
         {
             writeError($"[ncf] Error: {res.ErrorMessage}");

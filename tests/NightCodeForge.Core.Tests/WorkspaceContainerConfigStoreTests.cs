@@ -199,4 +199,123 @@ public sealed class WorkspaceContainerConfigStoreTests : IDisposable
         Assert.True(WorkspaceContainerConfigStore.IsPinnedStockManagedImage("ncf-agent-base-arm64:v7"));
         Assert.False(WorkspaceContainerConfigStore.IsPinnedStockManagedImage("ncf-agent-base-foo:v7"));
     }
+
+    [Fact]
+    public void ResolvePreview_CustomDockerfile_RejectsTraversalSiblingPrefixAndRootedPaths()
+    {
+        var siblingDir = _tempDir + "-sibling";
+        Directory.CreateDirectory(siblingDir);
+        try
+        {
+            var outsideDockerfile = Path.Combine(siblingDir, "Dockerfile");
+            File.WriteAllText(outsideDockerfile, "FROM ubuntu:24.04\n");
+
+            var traversal = WorkspaceContainerConfigStore.ResolvePreview(
+                _tempDir,
+                configuredContainerImage: "",
+                new WorkspaceContainerConfig
+                {
+                    CustomDockerfile = Path.Combine("..", Path.GetFileName(siblingDir), "Dockerfile")
+                });
+            Assert.False(traversal.IsCustomDockerfile);
+
+            var rooted = WorkspaceContainerConfigStore.ResolvePreview(
+                _tempDir,
+                configuredContainerImage: "",
+                new WorkspaceContainerConfig
+                {
+                    CustomDockerfile = outsideDockerfile
+                });
+            Assert.False(rooted.IsCustomDockerfile);
+
+            var insideDir = Path.Combine(_tempDir, "docker");
+            Directory.CreateDirectory(insideDir);
+            File.WriteAllText(Path.Combine(insideDir, "Dockerfile.dev"), "FROM ubuntu:24.04\n");
+
+            var contained = WorkspaceContainerConfigStore.ResolvePreview(
+                _tempDir,
+                configuredContainerImage: "",
+                new WorkspaceContainerConfig
+                {
+                    CustomDockerfile = Path.Combine("docker", "Dockerfile.dev")
+                });
+            Assert.True(contained.IsCustomDockerfile);
+        }
+        finally
+        {
+            if (Directory.Exists(siblingDir))
+            {
+                Directory.Delete(siblingDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ResolvePreview_CustomDockerfile_RejectsEscapingFileAndDirectorySymlinks()
+    {
+        var outsideDir = _tempDir + "-outside-link";
+        Directory.CreateDirectory(outsideDir);
+        try
+        {
+            var outsideDockerfile = Path.Combine(outsideDir, "Dockerfile");
+            File.WriteAllText(outsideDockerfile, "FROM ubuntu:24.04\n");
+
+            var fileLinkPath = Path.Combine(_tempDir, "Dockerfile.link");
+            if (!TryCreateFileSymlink(fileLinkPath, outsideDockerfile))
+            {
+                return;
+            }
+
+            var fileLinkPreview = WorkspaceContainerConfigStore.ResolvePreview(
+                _tempDir,
+                configuredContainerImage: "",
+                new WorkspaceContainerConfig { CustomDockerfile = "Dockerfile.link" });
+            Assert.False(fileLinkPreview.IsCustomDockerfile);
+
+            var dirLinkPath = Path.Combine(_tempDir, "linked-docker");
+            if (!TryCreateDirectorySymlink(dirLinkPath, outsideDir))
+            {
+                return;
+            }
+
+            var dirLinkPreview = WorkspaceContainerConfigStore.ResolvePreview(
+                _tempDir,
+                configuredContainerImage: "",
+                new WorkspaceContainerConfig { CustomDockerfile = Path.Combine("linked-docker", "Dockerfile") });
+            Assert.False(dirLinkPreview.IsCustomDockerfile);
+        }
+        finally
+        {
+            if (Directory.Exists(outsideDir))
+            {
+                Directory.Delete(outsideDir, recursive: true);
+            }
+        }
+    }
+
+    private static bool TryCreateFileSymlink(string link, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static bool TryCreateDirectorySymlink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
 }

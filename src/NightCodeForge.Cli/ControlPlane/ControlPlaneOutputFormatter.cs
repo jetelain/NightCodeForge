@@ -99,6 +99,9 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(DeleteMemoryResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DeleteMemoryResponseDto);
 
+    public static string FormatJson(ConfigExportResultDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.ConfigExportResultDto);
+
     public static string FormatJson(SyncTasksResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SyncTasksResponseDto);
 

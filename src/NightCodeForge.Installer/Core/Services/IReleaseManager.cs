@@ -41,5 +41,6 @@ public interface IReleaseManager
     Task<IReadOnlyList<string>> LoadOciImageArchivesAsync(
         string bundleDirectory,
         IProgress<InstallerProgressEvent>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? wslDistribution = null);
 }

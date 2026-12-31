@@ -300,6 +300,41 @@ public sealed class BenchmarkCacheIsolationServiceTests : IDisposable
         Assert.False(BenchmarkCacheIsolationService.HasIntermediateReparsePoint(Path.Combine(cacheRoot, "nuget", "normal-pkg"), cacheRoot));
     }
 
+    [Fact]
+    public void HasIntermediateReparsePoint_FailsClosedAndLogsWarning_WhenInspectionThrows()
+    {
+        var cacheRoot = Path.Combine(_tempRoot, "cache-err");
+        var target = Path.Combine(cacheRoot, "nuget", "pkg");
+        var logged = new List<(Microsoft.Extensions.Logging.LogLevel Level, string Message, Exception? Ex)>();
+        var logger = new RecordingLogger(logged);
+
+        var result = BenchmarkCacheIsolationService.HasIntermediateReparsePoint(
+            target,
+            cacheRoot,
+            _ => throw new UnauthorizedAccessException("access denied"),
+            logger);
+
+        Assert.True(result);
+        Assert.Contains(logged, e =>
+            e.Level == Microsoft.Extensions.Logging.LogLevel.Warning &&
+            e.Ex is UnauthorizedAccessException &&
+            e.Message.Contains(target, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class RecordingLogger(List<(Microsoft.Extensions.Logging.LogLevel Level, string Message, Exception? Ex)> entries)
+        : Microsoft.Extensions.Logging.ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            entries.Add((logLevel, formatter(state, exception), exception));
+    }
+
     private static BenchmarkCacheIsolationService CreateService(string rootDir)
     {
         var pathResolver = new Mock<IWorkspacePathResolver>();

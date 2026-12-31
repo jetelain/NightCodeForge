@@ -517,6 +517,83 @@ public class ControlPlaneIdeationEndpointsTests
         Assert.Contains(ControlPlaneErrorCodes.InstanceStandby, await standbyResp.Content.ReadAsStringAsync());
     }
 
+    [Fact]
+    public async Task StreamMessageAsync_MultipleIdleKeepalives_DoNotThrow_AndStillStreamsEvents()
+    {
+        var workspaceRepo = new Mock<IWorkspaceRepository>();
+        var taskRepo = new InMemoryTaskRepository();
+        var coordinator = new Mock<IIdeationConversationCoordinator>();
+        var proposalService = new Mock<IIdeationProposalService>();
+        var redactor = SecretRedactor.CreatePatternOnly();
+        var refinementService = new IdeationRefinementService(taskRepo);
+
+        var ws = new Workspace { Id = 1, Name = "alpha", DefaultBaseBranch = "main", RepositoryPath = Path.GetTempPath() };
+        workspaceRepo.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(ws);
+        var conv = await taskRepo.StartIdeationConversationAsync(1, "Keepalive Test");
+
+        Action<IdeationStreamUpdate>? subscriber = null;
+        coordinator
+            .Setup(c => c.Subscribe(conv.Id, It.IsAny<Action<IdeationStreamUpdate>>()))
+            .Returns((int _, Action<IdeationStreamUpdate> cb) =>
+            {
+                subscriber = cb;
+                return new IdeationStreamSubscription(null, () => subscriber = null);
+            });
+        coordinator
+            .Setup(c => c.StartTurnAsync(It.IsAny<IdeationSendRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var service = new ControlPlaneIdeationService(
+            workspaceRepo.Object,
+            taskRepo,
+            coordinator.Object,
+            proposalService.Object,
+            refinementService,
+            redactor,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ControlPlaneIdeationService>.Instance)
+        {
+            HeartbeatInterval = TimeSpan.FromMilliseconds(25)
+        };
+
+        var pipe = new System.IO.Pipelines.Pipe();
+        var httpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        httpContext.Response.Body = pipe.Writer.AsStream();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var streamTask = service.StreamMessageAsync(
+            conv.Id,
+            new ControlPlaneSendIdeationMessageRequest("Hello"),
+            httpContext.Response,
+            cts.Token);
+
+        await using var readerStream = pipe.Reader.AsStream();
+        using var reader = new StreamReader(readerStream, Encoding.UTF8);
+
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(": keepalive", await reader.ReadLineAsync(cts.Token));
+            Assert.Equal(string.Empty, await reader.ReadLineAsync(cts.Token));
+        }
+
+        Assert.NotNull(subscriber);
+        subscriber!(new IdeationStreamUpdate(
+            IdeationStreamUpdateKind.MessageDelta,
+            TextDelta: "After keepalives",
+            ConversationId: conv.Id));
+        subscriber!(new IdeationStreamUpdate(
+            IdeationStreamUpdateKind.Completed,
+            FinalResult: new IdeationResult("After keepalives", Array.Empty<IdeationProposal>(), IsCancelled: false),
+            ConversationId: conv.Id));
+
+        await streamTask;
+        await pipe.Writer.CompleteAsync();
+
+        var remaining = await reader.ReadToEndAsync(cts.Token);
+        Assert.Contains("event: delta", remaining);
+        Assert.Contains("After keepalives", remaining);
+        Assert.Contains("event: completed", remaining);
+    }
+
     private sealed class IdeationTestHost : IAsyncDisposable
     {
         public string TempRoot { get; }

@@ -103,6 +103,58 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
     }
 
     [Fact]
+    public void ResolveSidecarContainerName_StripsPrefixAndSanitizesPathTraversalSegments()
+    {
+        var sut = CreateSut();
+
+        var traversed = sut.ResolveSidecarContainerName("ncf-envoy-../../evil", null);
+        Assert.Equal("ncf-envoy-evil", traversed);
+        Assert.DoesNotContain("..", traversed, StringComparison.Ordinal);
+        Assert.DoesNotContain('/', traversed);
+        Assert.DoesNotContain('\\', traversed);
+        Assert.Matches(@"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$", traversed);
+
+        var sessionDir = Path.GetFullPath(_tempDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var resolvedPrefixTraversal = sut.ResolveSidecarContainerName("ncf-envoy-..\\..\\escape", null);
+        Assert.Equal("ncf-envoy-escape", resolvedPrefixTraversal);
+        Assert.StartsWith(sessionDir, Path.GetFullPath(Path.Combine(_tempDir, $"{traversed}.yaml")), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BuildIptablesRedirectScript_EnforcesStrictIpv4AndIpv6WithoutSwallowingErrors()
+    {
+        var script = EnvoyEgressProxyManager.BuildIptablesRedirectScript();
+
+        Assert.DoesNotContain("|| true", script, StringComparison.Ordinal);
+
+        // NAT redirect rules precede filter OUTPUT rules
+        var natRedirect80Idx = script.IndexOf("iptables -t nat -A OUTPUT -p tcp --dport 80 -j REDIRECT --to-ports 15001", StringComparison.Ordinal);
+        var natRedirect443Idx = script.IndexOf("iptables -t nat -A OUTPUT -p tcp --dport 443 -j REDIRECT --to-ports 15002", StringComparison.Ordinal);
+        var acceptLoIdx = script.IndexOf("iptables -A OUTPUT -o lo -j ACCEPT", StringComparison.Ordinal);
+        var acceptEstIdx = script.IndexOf("iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT", StringComparison.Ordinal);
+        var acceptEnvoyIdx = script.IndexOf($"iptables -A OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j ACCEPT", StringComparison.Ordinal);
+        var acceptDnsUdpIdx = script.IndexOf("iptables -A OUTPUT -p udp --dport 53 -j ACCEPT", StringComparison.Ordinal);
+        var acceptDnsTcpIdx = script.IndexOf("iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT", StringComparison.Ordinal);
+        var rejectIpv4Idx = script.IndexOf("iptables -A OUTPUT -j REJECT", StringComparison.Ordinal);
+
+        Assert.True(natRedirect80Idx >= 0 && natRedirect443Idx > natRedirect80Idx);
+        Assert.True(acceptLoIdx > natRedirect443Idx);
+        Assert.True(acceptEstIdx > acceptLoIdx);
+        Assert.True(acceptEnvoyIdx > acceptEstIdx);
+        Assert.True(acceptDnsUdpIdx > acceptEnvoyIdx);
+        Assert.True(acceptDnsTcpIdx > acceptDnsUdpIdx);
+        Assert.True(rejectIpv4Idx > acceptDnsTcpIdx);
+
+        // IPv6 check detects active IPv6 and fails closed if ip6tables is unavailable or errors
+        Assert.Contains("if [ -s /proc/net/if_inet6 ]; then", script, StringComparison.Ordinal);
+        Assert.Contains("if ! command -v ip6tables >/dev/null 2>&1; then", script, StringComparison.Ordinal);
+        var ip6AcceptEnvoyIdx = script.IndexOf($"ip6tables -A OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j ACCEPT", StringComparison.Ordinal);
+        var ip6RejectIdx = script.IndexOf("ip6tables -A OUTPUT -j REJECT", StringComparison.Ordinal);
+        Assert.True(ip6AcceptEnvoyIdx > rejectIpv4Idx);
+        Assert.True(ip6RejectIdx > ip6AcceptEnvoyIdx);
+    }
+
+    [Fact]
     public async Task ProbeNetAdminSupportAsync_IdentifiesRootfulAndRootlessRuntimes()
     {
         var sut = CreateSut();
@@ -171,7 +223,11 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
             c.Contains($"--uid-owner {ContainerEgressConstants.EnvoyUid}", StringComparison.Ordinal) &&
             c.Contains($"--to-ports {ContainerEgressConstants.TransparentHttpPort}", StringComparison.Ordinal) &&
             c.Contains($"--to-ports {ContainerEgressConstants.TransparentHttpsPort}", StringComparison.Ordinal) &&
-            c.Contains("ip6tables", StringComparison.Ordinal));
+            c.Contains("iptables -A OUTPUT -p udp --dport 53 -j ACCEPT", StringComparison.Ordinal) &&
+            c.Contains("iptables -A OUTPUT -p tcp --dport 53 -j ACCEPT", StringComparison.Ordinal) &&
+            c.Contains("iptables -A OUTPUT -j REJECT", StringComparison.Ordinal) &&
+            c.Contains("ip6tables", StringComparison.Ordinal) &&
+            !c.Contains("|| true", StringComparison.Ordinal));
 
         await sut.TeardownSidecarAsync(target, target.ContainerNameOrId, 42);
         Assert.False(File.Exists(session.ConfigFilePath));
@@ -213,7 +269,7 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
     }
 
     [Fact]
-    public async Task EnsureSidecarRunningAsync_ReusesRunningSidecarWhenConfigHashAndModeMatch()
+    public async Task EnsureSidecarRunningAsync_ReusesRunningSidecarWhenConfigHashModeAndIptablesMatch()
     {
         var egress = new ContainerEgressOptions
         {
@@ -230,7 +286,7 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
             {
                 var joined = string.Join(' ', spec.ArgumentList ?? []);
                 return joined.StartsWith("inspect ", StringComparison.Ordinal)
-                    ? new ProcessExecutionResult(0, $"true|{expectedHash}|bridge", string.Empty)
+                    ? new ProcessExecutionResult(0, $"true|{expectedHash}|bridge|bridge,", string.Empty)
                     : new ProcessExecutionResult(0, string.Empty, string.Empty);
             });
 
@@ -243,15 +299,102 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
         Assert.NotNull(session);
         Assert.Equal("ncf-envoy-ncf-wks-1-task-21", session!.SidecarContainerName);
         Assert.Equal(EgressRedirectionMode.Transparent, session.EffectiveMode);
-        Assert.Single(calls);
+        Assert.Equal(2, calls.Count);
         Assert.StartsWith("inspect ", calls[0], StringComparison.Ordinal);
+        Assert.Contains("iptables -t nat -C OUTPUT", calls[1], StringComparison.Ordinal);
+        Assert.Contains("iptables -C OUTPUT -j REJECT", calls[1], StringComparison.Ordinal);
         Assert.DoesNotContain(calls, c => c.StartsWith("rm ", StringComparison.Ordinal) || c.StartsWith("run ", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task EnsureSidecarRunningAsync_RootlessRuntime_UsesPerSidecarAliasAndToleratesNetworkAlreadyExistsRace()
+    public async Task EnsureSidecarRunningAsync_UnconfiguredTransparentSidecar_IsNotReusedAndIsRecreated()
+    {
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.Transparent
+        };
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(_configGenerator.GenerateEnvoyYaml(egress))));
+        var calls = new List<string>();
+
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => calls.Add(string.Join(' ', spec.ArgumentList ?? [])))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, $"true|{expectedHash}|bridge|bridge,", string.Empty);
+                if (joined.Contains("iptables -t nat -C OUTPUT", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "iptables: Bad rule (does a matching rule exist in that chain?)");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 22);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-22" };
+
+        var session = await sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootfulLinux, false));
+
+        Assert.NotNull(session);
+        Assert.Equal(EgressRedirectionMode.Transparent, session!.EffectiveMode);
+        Assert.Contains(calls, c => c.Contains("iptables -t nat -C OUTPUT", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c == "rm -f ncf-envoy-ncf-wks-1-task-22");
+        Assert.Contains(calls, c => c.StartsWith("run -d --name ncf-envoy-ncf-wks-1-task-22", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c.Contains("iptables -t nat -A OUTPUT", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_WhenCancelledDuringStartup_CleanupStillRunsWithNonCancelledToken()
+    {
+        using var callerCts = new CancellationTokenSource();
+        var rmTokens = new List<bool>();
+        var calls = new List<string>();
+
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken ct) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                calls.Add(joined);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                if (joined.StartsWith("rm -f ", StringComparison.Ordinal))
+                {
+                    rmTokens.Add(ct.IsCancellationRequested);
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+                if (joined.Contains("iptables -t nat -A OUTPUT", StringComparison.Ordinal))
+                {
+                    callerCts.Cancel();
+                    throw new OperationCanceledException(callerCts.Token);
+                }
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 23);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-23" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.Transparent
+        };
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootfulLinux, false), callerCts.Token));
+
+        Assert.Equal(2, rmTokens.Count);
+        Assert.False(rmTokens[1]);
+        Assert.Empty(Directory.GetFiles(_tempDir));
+        Assert.False(sut.HasActiveSidecar(target.ContainerNameOrId, 23));
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_RootlessRuntime_UsesPerSidecarAliasInternalNetworkAndDualHomesSidecar()
     {
         var calls = new List<string>();
+        var networkInspectCalls = 0;
         _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
             .Callback<ProcessStartSpec, CancellationToken>((spec, _) => calls.Add(string.Join(' ', spec.ArgumentList ?? [])))
             .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
@@ -260,7 +403,12 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
                 if (joined.StartsWith("inspect ", StringComparison.Ordinal))
                     return new ProcessExecutionResult(1, string.Empty, "not found");
                 if (joined.StartsWith("network inspect", StringComparison.Ordinal))
-                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                {
+                    networkInspectCalls++;
+                    return networkInspectCalls == 1
+                        ? new ProcessExecutionResult(1, string.Empty, "not found")
+                        : new ProcessExecutionResult(0, "true\n", string.Empty);
+                }
                 if (joined.StartsWith("network create", StringComparison.Ordinal))
                     return new ProcessExecutionResult(1, string.Empty, $"network with name {ContainerEgressConstants.ExplicitProxyNetworkName} already exists");
                 return new ProcessExecutionResult(0, string.Empty, string.Empty);
@@ -283,10 +431,142 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
         Assert.Equal("ncf-envoy-ncf-wks-1-task-7", session.SidecarContainerName);
         Assert.Equal("http://ncf-envoy-ncf-wks-1-task-7:10001", session.ExplicitProxyUrl);
         Assert.Equal(ContainerEgressConstants.ExplicitProxyNetworkName, session.ExplicitProxyNetwork);
-        Assert.Contains(calls, c => c == $"network create {ContainerEgressConstants.ExplicitProxyNetworkName}");
+        Assert.Contains(calls, c => c == $"network create --internal {ContainerEgressConstants.ExplicitProxyNetworkName}");
         Assert.Contains(calls, c => c.Contains("--network-alias ncf-envoy-ncf-wks-1-task-7", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c == "network connect bridge ncf-envoy-ncf-wks-1-task-7");
         Assert.DoesNotContain(calls, c => c.Contains("--cap-add=NET_ADMIN", StringComparison.Ordinal));
         Assert.DoesNotContain(calls, c => c.Contains("iptables", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_ExplicitProxy_RecreatesExistingNonInternalNetwork()
+    {
+        var calls = new List<string>();
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => calls.Add(string.Join(' ', spec.ArgumentList ?? [])))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                if (joined.StartsWith("network inspect", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, "false\n", string.Empty);
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 70);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-70" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+
+        var session = await sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootfulLinux, false));
+
+        Assert.NotNull(session);
+        var rmIdx = calls.FindIndex(c => c == $"network rm {ContainerEgressConstants.ExplicitProxyNetworkName}");
+        var createIdx = calls.FindIndex(c => c == $"network create --internal {ContainerEgressConstants.ExplicitProxyNetworkName}");
+        var runIdx = calls.FindIndex(c => c.StartsWith("run -d --name ncf-envoy-ncf-wks-1-task-70", StringComparison.Ordinal));
+        var connectIdx = calls.FindIndex(c => c == "network connect bridge ncf-envoy-ncf-wks-1-task-70");
+        Assert.True(rmIdx >= 0 && createIdx > rmIdx && runIdx > createIdx && connectIdx > runIdx);
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_ExplicitProxy_WhenNonInternalNetworkRemovalFails_ThrowsFailClosed()
+    {
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                if (joined.StartsWith("network inspect", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, "false\n", string.Empty);
+                if (joined.StartsWith("network rm", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "network has active endpoints");
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 71);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-71" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+
+        var ex = await Assert.ThrowsAsync<EnvoySidecarException>(() =>
+            sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootfulLinux, false)));
+        Assert.Contains("--internal", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_ConcurrentCallsForSameSidecar_SerializeCleanly()
+    {
+        var activeCount = 0;
+        var maxConcurrent = 0;
+        var sidecarCreated = false;
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(_configGenerator.GenerateEnvoyYaml(egress))));
+        var runCount = 0;
+
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var current = Interlocked.Increment(ref activeCount);
+                int prev;
+                while (current > (prev = Volatile.Read(ref maxConcurrent)))
+                {
+                    Interlocked.CompareExchange(ref maxConcurrent, current, prev);
+                }
+
+                try
+                {
+                    await Task.Delay(25);
+                    var joined = string.Join(' ', spec.ArgumentList ?? []);
+                    if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    {
+                        return sidecarCreated
+                            ? new ProcessExecutionResult(0, $"true|{expectedHash}|{ContainerEgressConstants.ExplicitProxyNetworkName}|{ContainerEgressConstants.ExplicitProxyNetworkName},bridge,", string.Empty)
+                            : new ProcessExecutionResult(1, string.Empty, "not found");
+                    }
+                    if (joined.StartsWith("network inspect", StringComparison.Ordinal))
+                        return new ProcessExecutionResult(0, "true\n", string.Empty);
+                    if (joined.StartsWith("run -d ", StringComparison.Ordinal))
+                    {
+                        Interlocked.Increment(ref runCount);
+                        sidecarCreated = true;
+                    }
+                    return new ProcessExecutionResult(0, string.Empty, string.Empty);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref activeCount);
+                }
+            });
+
+        using var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 72);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-72" };
+        var runtime = CreateRuntime(ContainerRuntimeFlavor.DockerRootfulLinux, false);
+
+        var results = await Task.WhenAll(
+            sut.EnsureSidecarRunningAsync(target, scope, egress, runtime),
+            sut.EnsureSidecarRunningAsync(target, scope, egress, runtime));
+
+        Assert.All(results, Assert.NotNull);
+        Assert.Equal(1, maxConcurrent);
+        Assert.Equal(1, runCount);
     }
 
     [Fact]
@@ -361,6 +641,91 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
         Assert.Equal(EgressRedirectionMode.ExplicitProxy, session!.EffectiveMode);
         Assert.Equal("http://ncf-envoy-ncf-wks-1-task-13:10001", session.ExplicitProxyUrl);
         Assert.Contains(calls, c => c.Contains($"--network {ContainerEgressConstants.ExplicitProxyNetworkName}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_WithIptablesInitImageAndMissingIp6tables_FallsBackToExplicitProxy()
+    {
+        var calls = new List<string>();
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => calls.Add(string.Join(' ', spec.ArgumentList ?? [])))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(1, string.Empty, "not found");
+                if (joined.Contains("alpine/iptables:3.20", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(127, string.Empty, "IPv6 is active but ip6tables is not available");
+                if (joined.StartsWith("network inspect", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, "true\n", string.Empty);
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 14);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-14" };
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.Transparent,
+            IptablesInitImage = "alpine/iptables:3.20"
+        };
+
+        var session = await sut.EnsureSidecarRunningAsync(target, scope, egress, CreateRuntime(ContainerRuntimeFlavor.DockerRootfulLinux, false));
+
+        Assert.NotNull(session);
+        Assert.Equal(EgressRedirectionMode.ExplicitProxy, session!.EffectiveMode);
+        Assert.Contains(calls, c => c.Contains($"--network {ContainerEgressConstants.ExplicitProxyNetworkName}", StringComparison.Ordinal));
+        Assert.Contains(calls, c => c == "network connect bridge ncf-envoy-ncf-wks-1-task-14");
+    }
+
+    [Fact]
+    public async Task EnsureSidecarRunningAsync_PodmanRootless_ConnectsAndReusesPodmanOutboundNetwork()
+    {
+        var egress = new ContainerEgressOptions
+        {
+            Enabled = true,
+            Profile = EgressProfile.PackageRegistriesOnly,
+            RedirectionMode = EgressRedirectionMode.ExplicitProxy
+        };
+        var expectedHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(_configGenerator.GenerateEnvoyYaml(egress))));
+        var calls = new List<string>();
+        var created = false;
+
+        _processRunnerMock.Setup(p => p.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .Callback<ProcessStartSpec, CancellationToken>((spec, _) => calls.Add(string.Join(' ', spec.ArgumentList ?? [])))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var joined = string.Join(' ', spec.ArgumentList ?? []);
+                if (joined.StartsWith("inspect ", StringComparison.Ordinal))
+                {
+                    return created
+                        ? new ProcessExecutionResult(0, $"true|{expectedHash}|{ContainerEgressConstants.ExplicitProxyNetworkName}|{ContainerEgressConstants.ExplicitProxyNetworkName},podman,", string.Empty)
+                        : new ProcessExecutionResult(1, string.Empty, "not found");
+                }
+                if (joined.StartsWith("network inspect", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, "true\n", string.Empty);
+                if (joined.StartsWith("run -d ", StringComparison.Ordinal))
+                    created = true;
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        using var sut = CreateSut();
+        var scope = CreateScope(SandboxSecurityTier.Standard, taskId: 73);
+        var target = new ContainerExecutorOptions { ContainerNameOrId = "ncf-wks-1-task-73" };
+        var runtime = CreateRuntime(ContainerRuntimeFlavor.PodmanRootless, isRootless: true);
+
+        var first = await sut.EnsureSidecarRunningAsync(target, scope, egress, runtime);
+        Assert.NotNull(first);
+        Assert.Contains(calls, c => c == "network connect podman ncf-envoy-ncf-wks-1-task-73");
+        Assert.DoesNotContain(calls, c => c.Contains("network connect bridge", StringComparison.Ordinal));
+
+        calls.Clear();
+        var reused = await sut.EnsureSidecarRunningAsync(target, scope, egress, runtime);
+        Assert.NotNull(reused);
+        Assert.Equal(EgressRedirectionMode.ExplicitProxy, reused!.EffectiveMode);
+        Assert.DoesNotContain(calls, c => c.StartsWith("rm ", StringComparison.Ordinal) || c.StartsWith("run ", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -536,7 +901,9 @@ public sealed class EnvoyEgressProxyManagerTests : IDisposable
             {
                 var joined = string.Join(' ', spec.ArgumentList ?? []);
                 if (joined.StartsWith("inspect ", StringComparison.Ordinal))
-                    return new ProcessExecutionResult(0, $"true|{expectedHash}|{ContainerEgressConstants.ExplicitProxyNetworkName}", string.Empty);
+                    return new ProcessExecutionResult(0, $"true|{expectedHash}|{ContainerEgressConstants.ExplicitProxyNetworkName}|{ContainerEgressConstants.ExplicitProxyNetworkName},bridge,", string.Empty);
+                if (joined.StartsWith("network inspect", StringComparison.Ordinal))
+                    return new ProcessExecutionResult(0, "true\n", string.Empty);
                 return new ProcessExecutionResult(0, string.Empty, string.Empty);
             });
 

@@ -34,11 +34,15 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
     private const string NetAdminCapFlag = "--cap-add=NET_ADMIN";
     private const string ContainerNetworkModePrefix = "container:";
     private const string NoneNetworkMode = "none";
+    private const string OutboundBridgeNetworkName = "bridge";
+    private const string OutboundPodmanNetworkName = "podman";
+    private const string NetworkInternalInspectFormat = "{{.Internal}}";
     private const string GoTemplateNoValueMarker = "<no value>";
     private const string SidecarReuseInspectFormat =
         "{{.State.Running}}|{{if .Config.Labels}}{{index .Config.Labels \"" +
         ContainerEgressConstants.EgressConfigHashLabelKey +
-        "\"}}{{end}}|{{.HostConfig.NetworkMode}}";
+        "\"}}{{end}}|{{.HostConfig.NetworkMode}}|{{range $k, $_ := .NetworkSettings.Networks}}{{$k}},{{end}}";
+    private const int DnsPort = 53;
     private const int TcpHttpPort = 80;
     private const int TcpHttpsPort = 443;
     private const UnixFileMode ConfigFileUnixMode =
@@ -53,13 +57,17 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         "cap-add",
         "not permitted",
         "insufficient privilege",
-        "can't initialize iptables"
+        "can't initialize iptables",
+        "can't initialize ip6tables"
     ];
 
     private static readonly string[] MissingIptablesMarkers =
     [
         "iptables: not found",
         "iptables: command not found",
+        "ip6tables is not available",
+        "ip6tables: not found",
+        "ip6tables: command not found",
         "command not found"
     ];
 
@@ -72,6 +80,7 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
     private readonly ILogger<EnvoyEgressProxyManager> _logger;
     private readonly ConcurrentDictionary<string, string> _activeSidecarConfigPaths = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SidecarLogTailHandle> _logTailHandles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sidecarLocks = new(StringComparer.OrdinalIgnoreCase);
     private int _disposed;
 
     internal string? TempDirectoryOverride { get; set; }
@@ -95,12 +104,11 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         var trimmed = (workerContainerName ?? string.Empty).Trim().TrimStart('/');
         if (!string.IsNullOrWhiteSpace(trimmed))
         {
-            if (trimmed.StartsWith(ContainerEgressConstants.SidecarContainerPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                return trimmed;
-            }
+            var segment = trimmed.StartsWith(ContainerEgressConstants.SidecarContainerPrefix, StringComparison.OrdinalIgnoreCase)
+                ? trimmed[ContainerEgressConstants.SidecarContainerPrefix.Length..]
+                : trimmed;
 
-            var sanitized = SanitizeContainerNameSegment(trimmed);
+            var sanitized = SanitizeContainerNameSegment(segment);
             return $"{ContainerEgressConstants.SidecarContainerPrefix}{sanitized}";
         }
 
@@ -197,69 +205,93 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
             }
         }
 
-        // Reuse an already-running sidecar when config hash and mode match so active worker namespaces aren't disrupted.
-        var reusableSession = await TryReuseExistingSidecarAsync(
-            targetOptions,
-            sidecarName,
-            configFilePath,
-            configHash,
-            requestedMode,
-            cancellationToken).ConfigureAwait(false);
-        if (reusableSession != null)
-        {
-            _activeSidecarConfigPaths[sidecarName] = configFilePath;
-            await EnsureSidecarLogTailOnReuseAsync(targetOptions, sidecarName, scope).ConfigureAwait(false);
-            return reusableSession;
-        }
-
-        await WriteConfigFileAsync(configFilePath, envoyYaml, cancellationToken).ConfigureAwait(false);
-
+        var sidecarLock = _sidecarLocks.GetOrAdd(sidecarName, static _ => new SemaphoreSlim(1, 1));
+        await sidecarLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (requestedMode == EgressRedirectionMode.Transparent)
+            // Reuse an already-running sidecar when config hash, mode, and enforcement rules match so active worker namespaces aren't disrupted.
+            var reusableSession = await TryReuseExistingSidecarAsync(
+                targetOptions,
+                sidecarName,
+                configFilePath,
+                configHash,
+                requestedMode,
+                egressOptions,
+                runtime,
+                cancellationToken).ConfigureAwait(false);
+            if (reusableSession != null)
             {
-                var transparentResult = await TryStartTransparentSidecarAsync(
+                _activeSidecarConfigPaths[sidecarName] = configFilePath;
+                await EnsureSidecarLogTailOnReuseAsync(targetOptions, sidecarName, scope).ConfigureAwait(false);
+                return reusableSession;
+            }
+
+            await WriteConfigFileAsync(configFilePath, envoyYaml, cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                if (requestedMode == EgressRedirectionMode.Transparent)
+                {
+                    var transparentResult = await TryStartTransparentSidecarAsync(
+                        targetOptions,
+                        sidecarName,
+                        configFilePath,
+                        mountSourcePath,
+                        configHash,
+                        egressOptions,
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (transparentResult.Session != null)
+                    {
+                        _activeSidecarConfigPaths[sidecarName] = configFilePath;
+                        await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: false).ConfigureAwait(false);
+                        return transparentResult.Session;
+                    }
+
+                    _logger.LogWarning(
+                        "Sidecar '{SidecarName}' cannot use transparent iptables redirection ({Reason}). Falling back to ExplicitProxy mode.",
+                        sidecarName,
+                        transparentResult.FallbackReason);
+                    await TryRemoveContainerAsync(targetOptions, sidecarName, cancellationToken).ConfigureAwait(false);
+                }
+
+                var explicitSession = await StartExplicitProxySidecarAsync(
                     targetOptions,
                     sidecarName,
                     configFilePath,
                     mountSourcePath,
                     configHash,
-                    egressOptions,
+                    egressOptions.EnvoyImage,
+                    runtime,
                     cancellationToken).ConfigureAwait(false);
 
-                if (transparentResult.Session != null)
+                _activeSidecarConfigPaths[sidecarName] = configFilePath;
+                await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: false).ConfigureAwait(false);
+                return explicitSession;
+            }
+            catch
+            {
+                try
                 {
-                    _activeSidecarConfigPaths[sidecarName] = configFilePath;
-                    await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: false).ConfigureAwait(false);
-                    return transparentResult.Session;
+                    using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(RemoveTimeoutSeconds));
+                    await TryRemoveContainerAsync(targetOptions, sidecarName, cleanupCts.Token).ConfigureAwait(false);
+                }
+                catch (Exception cleanupEx)
+                {
+                    _logger.LogWarning(
+                        cleanupEx,
+                        "Failed to remove Envoy egress sidecar '{SidecarName}' during error cleanup.",
+                        sidecarName);
                 }
 
-                _logger.LogWarning(
-                    "Sidecar '{SidecarName}' cannot use transparent iptables redirection ({Reason}). Falling back to ExplicitProxy mode.",
-                    sidecarName,
-                    transparentResult.FallbackReason);
-                await TryRemoveContainerAsync(targetOptions, sidecarName, cancellationToken).ConfigureAwait(false);
+                TryDeleteConfigFile(configFilePath);
+                _activeSidecarConfigPaths.TryRemove(sidecarName, out _);
+                throw;
             }
-
-            var explicitSession = await StartExplicitProxySidecarAsync(
-                targetOptions,
-                sidecarName,
-                configFilePath,
-                mountSourcePath,
-                configHash,
-                egressOptions.EnvoyImage,
-                cancellationToken).ConfigureAwait(false);
-
-            _activeSidecarConfigPaths[sidecarName] = configFilePath;
-            await StartSidecarLogTailAsync(targetOptions, sidecarName, scope, onlyNewEntries: false).ConfigureAwait(false);
-            return explicitSession;
         }
-        catch
+        finally
         {
-            await TryRemoveContainerAsync(targetOptions, sidecarName, cancellationToken).ConfigureAwait(false);
-            TryDeleteConfigFile(configFilePath);
-            _activeSidecarConfigPaths.TryRemove(sidecarName, out _);
-            throw;
+            sidecarLock.Release();
         }
     }
 
@@ -272,14 +304,23 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         ArgumentNullException.ThrowIfNull(targetOptions);
 
         var sidecarName = ResolveSidecarContainerName(workerContainerName, taskId);
-        await StopSidecarLogTailAsync(sidecarName).ConfigureAwait(false);
-        await TryRemoveContainerAsync(targetOptions, sidecarName, cancellationToken).ConfigureAwait(false);
+        var sidecarLock = _sidecarLocks.GetOrAdd(sidecarName, static _ => new SemaphoreSlim(1, 1));
+        await sidecarLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await StopSidecarLogTailAsync(sidecarName).ConfigureAwait(false);
+            await TryRemoveContainerAsync(targetOptions, sidecarName, cancellationToken).ConfigureAwait(false);
 
-        var configPath = _activeSidecarConfigPaths.TryRemove(sidecarName, out var trackedPath)
-            ? trackedPath
-            : ResolveConfigFilePath(sidecarName);
+            var configPath = _activeSidecarConfigPaths.TryRemove(sidecarName, out var trackedPath)
+                ? trackedPath
+                : ResolveConfigFilePath(sidecarName);
 
-        TryDeleteConfigFile(configPath);
+            TryDeleteConfigFile(configPath);
+        }
+        finally
+        {
+            sidecarLock.Release();
+        }
     }
 
     public void Dispose()
@@ -610,6 +651,8 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         string configFilePath,
         string expectedConfigHash,
         EgressRedirectionMode requestedMode,
+        ContainerEgressOptions egressOptions,
+        ContainerRuntimeCapabilities runtime,
         CancellationToken cancellationToken)
     {
         var inspectSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
@@ -651,6 +694,9 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         }
 
         var actualNetworkMode = parts[2].Trim();
+        var attachedNetworks = parts.Length > SidecarInspectFieldCount
+            ? parts[3].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [];
         if (!isRunning || !string.Equals(actualHash, expectedConfigHash, StringComparison.Ordinal))
         {
             return null;
@@ -665,12 +711,38 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
 
         if (requestedMode == EgressRedirectionMode.ExplicitProxy && isExplicitNetwork)
         {
+            var outboundNetworkName = ResolveOutboundBridgeNetworkName(runtime);
+            var isConnectedToOutboundBridge = attachedNetworks.Any(
+                n => string.Equals(n, outboundNetworkName, StringComparison.OrdinalIgnoreCase));
+            var isNetworkInternal = await IsExplicitProxyNetworkInternalAsync(targetOptions, cancellationToken).ConfigureAwait(false);
+            if (!isNetworkInternal || !isConnectedToOutboundBridge)
+            {
+                _logger.LogWarning(
+                    "Existing explicit-proxy Envoy sidecar '{SidecarName}' is not dual-homed on an --internal network and '{OutboundNetwork}'; recreating it.",
+                    sidecarName,
+                    outboundNetworkName);
+                return null;
+            }
+
             _logger.LogInformation("Reusing running explicit-proxy Envoy sidecar '{SidecarName}' (config hash match).", sidecarName);
             return BuildExplicitProxySession(sidecarName, configFilePath);
         }
 
         if (requestedMode == EgressRedirectionMode.Transparent && isTransparentCompatible)
         {
+            var rulesIntact = await VerifyTransparentIptablesRulesAsync(
+                targetOptions,
+                sidecarName,
+                egressOptions,
+                cancellationToken).ConfigureAwait(false);
+            if (!rulesIntact)
+            {
+                _logger.LogWarning(
+                    "Existing transparent Envoy sidecar '{SidecarName}' is missing required iptables egress rules; recreating it.",
+                    sidecarName);
+                return null;
+            }
+
             _logger.LogInformation("Reusing running transparent Envoy sidecar '{SidecarName}' (config hash match).", sidecarName);
             return new EnvoySidecarSession(
                 SidecarContainerName: sidecarName,
@@ -679,6 +751,84 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         }
 
         return null;
+    }
+
+    private async Task<bool> VerifyTransparentIptablesRulesAsync(
+        ContainerExecutorOptions targetOptions,
+        string sidecarName,
+        ContainerEgressOptions egressOptions,
+        CancellationToken cancellationToken)
+    {
+        var verifyScript = BuildIptablesVerifyScript();
+        ProcessStartSpec verifySpec;
+        if (!string.IsNullOrWhiteSpace(egressOptions.IptablesInitImage))
+        {
+            verifySpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                targetOptions,
+                [
+                    "run", "--rm",
+                    NetAdminCapFlag,
+                    $"--net={ContainerNetworkModePrefix}{sidecarName}",
+                    egressOptions.IptablesInitImage.Trim(),
+                    "sh", "-c", verifyScript
+                ],
+                timeoutSeconds: InspectTimeoutSeconds);
+        }
+        else
+        {
+            verifySpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                targetOptions,
+                ["exec", "--user", RootUserId, sidecarName, "sh", "-c", verifyScript],
+                timeoutSeconds: InspectTimeoutSeconds);
+        }
+
+        try
+        {
+            var verifyResult = await _processRunner.RunAsync(verifySpec, cancellationToken).ConfigureAwait(false);
+            return verifyResult.ExitCode == 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to verify iptables egress rules inside transparent Envoy sidecar '{SidecarName}'.",
+                sidecarName);
+            return false;
+        }
+    }
+
+    private async Task<bool> IsExplicitProxyNetworkInternalAsync(
+        ContainerExecutorOptions targetOptions,
+        CancellationToken cancellationToken)
+    {
+        var inspectSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+            targetOptions,
+            ["network", "inspect", "-f", NetworkInternalInspectFormat, ContainerEgressConstants.ExplicitProxyNetworkName],
+            timeoutSeconds: InspectTimeoutSeconds);
+
+        try
+        {
+            var inspectResult = await _processRunner.RunAsync(inspectSpec, cancellationToken).ConfigureAwait(false);
+            return inspectResult.ExitCode == 0 &&
+                   bool.TryParse(inspectResult.StandardOutput.Trim(), out var isInternal) &&
+                   isInternal;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Failed to verify --internal flag on Docker network '{NetworkName}'.",
+                ContainerEgressConstants.ExplicitProxyNetworkName);
+            return false;
+        }
     }
 
     private static NetAdminCapabilityResult EvaluateNetAdminCapability(ContainerRuntimeCapabilities runtime)
@@ -797,6 +947,7 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         string mountSourcePath,
         string configHash,
         string envoyImage,
+        ContainerRuntimeCapabilities runtime,
         CancellationToken cancellationToken)
     {
         await EnsureExplicitProxyNetworkExistsAsync(targetOptions, cancellationToken).ConfigureAwait(false);
@@ -823,15 +974,35 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
                 $"Failed to start explicit-proxy Envoy egress sidecar '{sidecarName}' (exit code {runResult.ExitCode}): {combined}");
         }
 
+        var outboundNetworkName = ResolveOutboundBridgeNetworkName(runtime);
+        var connectSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+            targetOptions,
+            ["network", "connect", outboundNetworkName, sidecarName],
+            timeoutSeconds: DockerCommandTimeoutSeconds);
+
+        var connectResult = await _processRunner.RunAsync(connectSpec, cancellationToken).ConfigureAwait(false);
+        if (connectResult.ExitCode != 0)
+        {
+            var combined = $"{connectResult.StandardError} {connectResult.StandardOutput}".Trim();
+            throw new EnvoySidecarException(
+                $"Failed to connect explicit-proxy Envoy egress sidecar '{sidecarName}' to outbound network '{outboundNetworkName}' (exit code {connectResult.ExitCode}): {combined}");
+        }
+
         var session = BuildExplicitProxySession(sidecarName, configFilePath);
         _logger.LogInformation(
-            "Started explicit-proxy Envoy egress sidecar '{SidecarName}' on network '{NetworkName}' ({ProxyUrl}).",
+            "Started dual-homed explicit-proxy Envoy egress sidecar '{SidecarName}' on internal network '{NetworkName}' and outbound network '{OutboundNetwork}' ({ProxyUrl}).",
             sidecarName,
             session.ExplicitProxyNetwork,
+            outboundNetworkName,
             session.ExplicitProxyUrl);
 
         return session;
     }
+
+    internal static string ResolveOutboundBridgeNetworkName(ContainerRuntimeCapabilities runtime) =>
+        runtime.RuntimeFlavor == ContainerRuntimeFlavor.PodmanRootless
+            ? OutboundPodmanNetworkName
+            : OutboundBridgeNetworkName;
 
     private static EnvoySidecarSession BuildExplicitProxySession(string sidecarName, string configFilePath) =>
         new(
@@ -847,18 +1018,39 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
     {
         var inspectSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
             targetOptions,
-            ["network", "inspect", ContainerEgressConstants.ExplicitProxyNetworkName],
+            ["network", "inspect", "-f", NetworkInternalInspectFormat, ContainerEgressConstants.ExplicitProxyNetworkName],
             timeoutSeconds: RemoveTimeoutSeconds);
 
         var inspectResult = await _processRunner.RunAsync(inspectSpec, cancellationToken).ConfigureAwait(false);
         if (inspectResult.ExitCode == 0)
         {
-            return;
+            var isInternal = bool.TryParse(inspectResult.StandardOutput.Trim(), out var internalFlag) && internalFlag;
+            if (isInternal)
+            {
+                return;
+            }
+
+            _logger.LogWarning(
+                "Existing Docker network '{NetworkName}' is not marked --internal; removing and recreating it for strict explicit-proxy egress isolation.",
+                ContainerEgressConstants.ExplicitProxyNetworkName);
+
+            var removeSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                targetOptions,
+                ["network", "rm", ContainerEgressConstants.ExplicitProxyNetworkName],
+                timeoutSeconds: RemoveTimeoutSeconds);
+
+            var removeResult = await _processRunner.RunAsync(removeSpec, cancellationToken).ConfigureAwait(false);
+            if (removeResult.ExitCode != 0)
+            {
+                var rmCombined = $"{removeResult.StandardError} {removeResult.StandardOutput}".Trim();
+                throw new EnvoySidecarException(
+                    $"Existing Docker network '{ContainerEgressConstants.ExplicitProxyNetworkName}' is not --internal and could not be removed for recreation (exit code {removeResult.ExitCode}): {rmCombined}");
+            }
         }
 
         var createSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
             targetOptions,
-            ["network", "create", ContainerEgressConstants.ExplicitProxyNetworkName],
+            ["network", "create", "--internal", ContainerEgressConstants.ExplicitProxyNetworkName],
             timeoutSeconds: DockerCommandTimeoutSeconds);
 
         var createResult = await _processRunner.RunAsync(createSpec, cancellationToken).ConfigureAwait(false);
@@ -870,11 +1062,20 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         var combined = $"{createResult.StandardError} {createResult.StandardOutput}".Trim();
         if (combined.Contains(AlreadyExistsMessage, StringComparison.OrdinalIgnoreCase))
         {
-            return;
+            var recheckResult = await _processRunner.RunAsync(inspectSpec, cancellationToken).ConfigureAwait(false);
+            if (recheckResult.ExitCode == 0 &&
+                bool.TryParse(recheckResult.StandardOutput.Trim(), out var recheckInternal) &&
+                recheckInternal)
+            {
+                return;
+            }
+
+            throw new EnvoySidecarException(
+                $"Docker network '{ContainerEgressConstants.ExplicitProxyNetworkName}' already exists but is not marked --internal.");
         }
 
         throw new EnvoySidecarException(
-            $"Failed to create Docker network '{ContainerEgressConstants.ExplicitProxyNetworkName}' for explicit Envoy egress proxy (exit code {createResult.ExitCode}): {combined}");
+            $"Failed to create internal Docker network '{ContainerEgressConstants.ExplicitProxyNetworkName}' for explicit Envoy egress proxy (exit code {createResult.ExitCode}): {combined}");
     }
 
     private async Task TryRemoveContainerAsync(
@@ -914,11 +1115,22 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
 
     private string ResolveConfigFilePath(string sidecarName)
     {
-        var baseDir = !string.IsNullOrWhiteSpace(TempDirectoryOverride)
+        var baseDir = Path.GetFullPath(!string.IsNullOrWhiteSpace(TempDirectoryOverride)
             ? TempDirectoryOverride
-            : Path.Combine(Path.GetTempPath(), ContainerEgressConstants.EnvoyTempDirectoryName);
+            : Path.Combine(Path.GetTempPath(), ContainerEgressConstants.EnvoyTempDirectoryName));
+        var normalizedBaseDir = baseDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            + Path.DirectorySeparatorChar;
+        var candidatePath = Path.GetFullPath(Path.Combine(baseDir, $"{sidecarName}{YamlExtension}"));
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!candidatePath.StartsWith(normalizedBaseDir, comparison))
+        {
+            throw new ContainerEgressConfigurationException(
+                $"Resolved Envoy config path for sidecar '{sidecarName}' escapes base directory '{baseDir}'.");
+        }
 
-        return Path.Combine(baseDir, $"{sidecarName}{YamlExtension}");
+        return candidatePath;
     }
 
     private async Task WriteConfigFileAsync(string configFilePath, string yamlContent, CancellationToken cancellationToken)
@@ -960,15 +1172,45 @@ public sealed class EnvoyEgressProxyManager : IEnvoyEgressProxyManager, IDisposa
         }
     }
 
-    private static string BuildIptablesRedirectScript() =>
+    internal static string BuildIptablesRedirectScript() =>
         $"iptables -t nat -A OUTPUT -o lo -j RETURN && " +
         $"iptables -t nat -A OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j RETURN && " +
         $"iptables -t nat -A OUTPUT -p tcp --dport {TcpHttpPort} -j REDIRECT --to-ports {ContainerEgressConstants.TransparentHttpPort} && " +
         $"iptables -t nat -A OUTPUT -p tcp --dport {TcpHttpsPort} -j REDIRECT --to-ports {ContainerEgressConstants.TransparentHttpsPort} && " +
-        $"if command -v ip6tables >/dev/null 2>&1; then " +
-        $"ip6tables -A OUTPUT -o lo -j RETURN && " +
-        $"ip6tables -A OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j RETURN && " +
-        $"ip6tables -A OUTPUT -j REJECT || true; fi";
+        $"iptables -A OUTPUT -o lo -j ACCEPT && " +
+        $"iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && " +
+        $"iptables -A OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j ACCEPT && " +
+        // Transparent sidecars on Docker's default bridge network use host/upstream /etc/resolv.conf IPs (127.0.0.11 only exists on user-defined bridge networks).
+        $"iptables -A OUTPUT -p udp --dport {DnsPort} -j ACCEPT && " +
+        $"iptables -A OUTPUT -p tcp --dport {DnsPort} -j ACCEPT && " +
+        $"iptables -A OUTPUT -j REJECT && " +
+        $"if [ -s /proc/net/if_inet6 ]; then " +
+        $"if ! command -v ip6tables >/dev/null 2>&1; then echo \"IPv6 is active but ip6tables is not available\" >&2; exit {CommandNotFoundExitCode}; fi; " +
+        $"ip6tables -A OUTPUT -o lo -j ACCEPT && " +
+        $"ip6tables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && " +
+        $"ip6tables -A OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j ACCEPT && " +
+        $"ip6tables -A OUTPUT -j REJECT; " +
+        $"fi";
+
+    internal static string BuildIptablesVerifyScript() =>
+        $"command -v iptables >/dev/null 2>&1 && " +
+        $"iptables -t nat -C OUTPUT -o lo -j RETURN && " +
+        $"iptables -t nat -C OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j RETURN && " +
+        $"iptables -t nat -C OUTPUT -p tcp --dport {TcpHttpPort} -j REDIRECT --to-ports {ContainerEgressConstants.TransparentHttpPort} && " +
+        $"iptables -t nat -C OUTPUT -p tcp --dport {TcpHttpsPort} -j REDIRECT --to-ports {ContainerEgressConstants.TransparentHttpsPort} && " +
+        $"iptables -C OUTPUT -o lo -j ACCEPT && " +
+        $"iptables -C OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && " +
+        $"iptables -C OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j ACCEPT && " +
+        $"iptables -C OUTPUT -p udp --dport {DnsPort} -j ACCEPT && " +
+        $"iptables -C OUTPUT -p tcp --dport {DnsPort} -j ACCEPT && " +
+        $"iptables -C OUTPUT -j REJECT && " +
+        $"if [ -s /proc/net/if_inet6 ]; then " +
+        $"command -v ip6tables >/dev/null 2>&1 && " +
+        $"ip6tables -C OUTPUT -o lo -j ACCEPT && " +
+        $"ip6tables -C OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT && " +
+        $"ip6tables -C OUTPUT -m owner --uid-owner {ContainerEgressConstants.EnvoyUid} -j ACCEPT && " +
+        $"ip6tables -C OUTPUT -j REJECT; " +
+        $"fi";
 
     private static bool IsCapabilityPermissionError(string errorText)
     {

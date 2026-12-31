@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
 using NightCodeForge.Core.Security;
 using Pmad.LocalApi.AspNetCore;
@@ -27,6 +29,9 @@ public static class AuthEndpoints
     public const string ModeOtp = "otp";
     public const string ModeApiKey = "apikey";
     public const string ModePassphrase = "passphrase";
+
+    public const string SessionModeCookieName = ".NightCodeForge.AuthMode";
+    public const string SessionModeDataProtectionPurpose = "NightCodeForge.WebUi.AuthModeCookie.v1";
 
     public const int PassphraseSessionValidDays = 7;
     public const int MaxGeneratedKeyNameLength = 36;
@@ -120,6 +125,7 @@ public static class AuthEndpoints
         IOwnerPassphraseService passphraseService,
         LoginRateLimiter rateLimiter,
         TimeProvider timeProvider,
+        IDataProtectionProvider dataProtectionProvider,
         ILoggerFactory loggerFactory)
     {
         ApplyNoStoreHeaders(httpContext);
@@ -206,6 +212,7 @@ public static class AuthEndpoints
                     return Results.Redirect(BuildLoginRedirectUrl(ErrorInvalidOtp, returnUrl));
                 }
 
+                ClearSessionModeCookie(httpContext);
                 rateLimiter.RecordSuccess(clientKey);
                 return Results.Redirect(returnUrl);
             }
@@ -236,6 +243,7 @@ public static class AuthEndpoints
                 }
 
                 sessionService.SignInWithKey(httpContext, apiKey, validation.KeyInfo.ExpiresAt);
+                SetNamedApiKeySessionModeCookie(httpContext, dataProtectionProvider, validation.KeyInfo.ExpiresAt);
                 rateLimiter.RecordSuccess(clientKey);
                 logger.LogInformation("Web UI login succeeded via scoped API key '{KeyName}'.", validation.KeyInfo.Name);
                 return Results.Redirect(returnUrl);
@@ -278,6 +286,7 @@ public static class AuthEndpoints
                 }
 
                 sessionService.SignInWithKey(httpContext, created.Created.Key, created.Created.ExpiresAt);
+                ClearSessionModeCookie(httpContext);
                 rateLimiter.RecordSuccess(clientKey);
                 logger.LogInformation("Web UI login succeeded via owner passphrase (session key '{KeyName}').", created.Created.Name);
                 return Results.Redirect(returnUrl);
@@ -295,7 +304,9 @@ public static class AuthEndpoints
     private static async Task<IResult> HandleLogoutAsync(
         HttpContext httpContext,
         IAntiforgery antiforgery,
-        ILocalApiWebUiSessionService sessionService)
+        ILocalApiWebUiSessionService sessionService,
+        IDataProtectionProvider dataProtectionProvider,
+        ILoggerFactory loggerFactory)
     {
         ApplyNoStoreHeaders(httpContext);
 
@@ -308,9 +319,89 @@ public static class AuthEndpoints
             return Results.BadRequest(new ApiAuthErrorResponse("Invalid antiforgery token.", ApiAuthErrorCodes.Forbidden));
         }
 
-        await sessionService.SignOutAsync(httpContext, revokeKey: true, httpContext.RequestAborted).ConfigureAwait(false);
+        var logger = loggerFactory.CreateLogger("NightCodeForge.Web.Auth.AuthEndpoints");
+        var isNamedApiKeySession = IsNamedApiKeySession(httpContext, dataProtectionProvider, logger);
+        ClearSessionModeCookie(httpContext);
+
+        // Preserve user-supplied named webui API keys on logout; revoke auto-minted OTP/passphrase session keys.
+        var revokeKey = !isNamedApiKeySession;
+        await sessionService.SignOutAsync(httpContext, revokeKey, httpContext.RequestAborted).ConfigureAwait(false);
         return Results.Redirect(LoginPagePath);
     }
+
+    internal static void SetNamedApiKeySessionModeCookie(
+        HttpContext httpContext,
+        IDataProtectionProvider dataProtectionProvider,
+        DateTimeOffset? expiresAt)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(dataProtectionProvider);
+
+        if (httpContext.Response.HasStarted)
+        {
+            return;
+        }
+
+        var protector = dataProtectionProvider.CreateProtector(SessionModeDataProtectionPurpose);
+        var protectedValue = protector.Protect(ModeApiKey);
+        httpContext.Response.Cookies.Append(
+            SessionModeCookieName,
+            protectedValue,
+            BuildSessionModeCookieOptions(httpContext, expiresAt));
+    }
+
+    internal static void ClearSessionModeCookie(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+
+        if (httpContext.Response.HasStarted)
+        {
+            return;
+        }
+
+        httpContext.Response.Cookies.Delete(
+            SessionModeCookieName,
+            BuildSessionModeCookieOptions(httpContext, expiresAt: null));
+    }
+
+    internal static bool IsNamedApiKeySession(
+        HttpContext httpContext,
+        IDataProtectionProvider dataProtectionProvider,
+        ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(dataProtectionProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        if (!httpContext.Request.Cookies.TryGetValue(SessionModeCookieName, out var protectedValue) ||
+            string.IsNullOrWhiteSpace(protectedValue))
+        {
+            return false;
+        }
+
+        try
+        {
+            var protector = dataProtectionProvider.CreateProtector(SessionModeDataProtectionPurpose);
+            var mode = protector.Unprotect(protectedValue);
+            return string.Equals(mode, ModeApiKey, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            logger.LogWarning(ex, "Failed to unprotect Web UI session mode cookie; defaulting logout to revoke the session key.");
+            return false;
+        }
+    }
+
+    private static CookieOptions BuildSessionModeCookieOptions(HttpContext httpContext, DateTimeOffset? expiresAt) =>
+        new()
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = httpContext.Request.IsHttps,
+            Path = "/",
+            IsEssential = true,
+            Expires = expiresAt
+        };
 
     private static void ApplyNoStoreHeaders(HttpContext httpContext)
     {

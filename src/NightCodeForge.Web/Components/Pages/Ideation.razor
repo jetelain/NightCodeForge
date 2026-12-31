@@ -12,7 +12,7 @@
 @using NightCodeForge.Web.Components.Common
 @using NightCodeForge.Web.Components.Transcripts
 @using NightCodeForge.Web.Services
-@implements IDisposable
+@implements IAsyncDisposable
 
 <PageTitle>Ideation Chat - NightCodeForge</PageTitle>
 
@@ -2500,7 +2500,7 @@
         }
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         _disposed = true;
         WorkspaceState.OnWorkspaceChanged -= HandleWorkspaceChanged;
@@ -2514,20 +2514,32 @@
 
         try
         {
-            _ = JS.InvokeVoidAsync("NightCodeForge.disposeAutoScroll", ChatPresentationHelper.ChatMessagesContainerId);
-            _ = JS.InvokeVoidAsync("NightCodeForge.disposeClipboardImagePaste", ComposerTextareaElementId);
-            _ = JS.InvokeVoidAsync("NightCodeForge.disposeComposerAutoGrow", ComposerTextareaElementId);
-            _ = JS.InvokeVoidAsync("NightCodeForge.disposeComposerDropZone", ComposerDropZoneElementId);
-            _ = JS.InvokeVoidAsync("NightCodeForge.disposeIdeationSplitter", IdeationSplitterElementId);
-        }
-        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
-        {
-            // Circuit may already be disconnected
+            await TryDisposeJsAsync("NightCodeForge.disposeAutoScroll", ChatPresentationHelper.ChatMessagesContainerId);
+            await TryDisposeJsAsync("NightCodeForge.disposeClipboardImagePaste", ComposerTextareaElementId);
+            await TryDisposeJsAsync("NightCodeForge.disposeComposerAutoGrow", ComposerTextareaElementId);
+            await TryDisposeJsAsync("NightCodeForge.disposeComposerDropZone", ComposerDropZoneElementId);
+            await TryDisposeJsAsync("NightCodeForge.disposeIdeationSplitter", IdeationSplitterElementId);
         }
         finally
         {
             _dotNetRef?.Dispose();
             _dotNetRef = null;
+        }
+    }
+
+    private async Task TryDisposeJsAsync(string identifier, string elementId)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync(identifier, elementId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or InvalidOperationException or TaskCanceledException)
+        {
+            Logger.LogDebug(
+                ex,
+                "Skipping JS disposal '{Identifier}' for element '{ElementId}' during Ideation teardown.",
+                identifier,
+                elementId);
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Streaming;
@@ -82,8 +83,7 @@ public sealed class DeterministicPathScopeStage : IWorkflowStage
             .GetEnvironmentAsync(workspace, securityTier, task.Id, cancellationToken)
             .ConfigureAwait(false);
 
-        var quotedBaseBranch = QuoteGitRef(baseBranch);
-        var diffCommand = $"git -c core.quotepath=false diff --name-status {quotedBaseBranch}...HEAD";
+        var diffCommand = BuildDiffCommand(baseBranch);
         var statusCommand = "git -c core.quotepath=false status --porcelain=v1 -uall";
         var combinedCommand = $"{diffCommand}{DeterministicStageConstants.CommandChainSeparator}{statusCommand}";
         var timeoutSeconds = _stageConfig.TimeoutSeconds > 0 ? _stageConfig.TimeoutSeconds : 120;
@@ -344,10 +344,44 @@ public sealed class DeterministicPathScopeStage : IWorkflowStage
         return trimmed;
     }
 
-    private static string QuoteGitRef(string branchRef)
+    public static string ValidateGitRef(string? branchRef)
     {
-        var escaped = branchRef.Replace("\"", "\\\"", StringComparison.Ordinal);
-        return $"\"{escaped}\"";
+        if (string.IsNullOrWhiteSpace(branchRef))
+        {
+            throw new WorkflowValidationException("Base branch reference for path-scope diff cannot be empty.");
+        }
+
+        var trimmed = branchRef.Trim();
+        if (trimmed.StartsWith('-'))
+        {
+            throw new WorkflowValidationException($"Invalid git branch reference '{trimmed}': cannot start with '-'.");
+        }
+
+        if (trimmed.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
+        {
+            throw new WorkflowValidationException($"Invalid git branch reference '{trimmed}': contains whitespace or control characters.");
+        }
+
+        if (trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Contains("@{", StringComparison.Ordinal) ||
+            trimmed.StartsWith('/') ||
+            trimmed.EndsWith('/') ||
+            trimmed.EndsWith('.') ||
+            trimmed.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Contains("//", StringComparison.Ordinal) ||
+            trimmed.IndexOfAny(['~', '^', ':', '?', '*', '[', '\\']) >= 0)
+        {
+            throw new WorkflowValidationException($"Invalid git branch reference '{trimmed}': violates git ref naming rules.");
+        }
+
+        return trimmed;
+    }
+
+    internal static string BuildDiffCommand(string baseBranch)
+    {
+        var validatedRef = ValidateGitRef(baseBranch);
+        var quotedRange = ShellQuoting.QuotePosix($"{validatedRef}...HEAD");
+        return $"git -c core.quotepath=false diff --name-status {quotedRange}";
     }
 
     private static string FormatPassedOutput(
