@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Core.Security;
@@ -49,6 +50,11 @@ public static class ControlPlaneExtendedEndpoints
         readGroup.MapGet("/workspaces/{id:int}/memory/local/{fileName}", ReadLocalMemoryAsync);
         tasksGroup.MapPut("/workspaces/{id:int}/memory/local/{fileName}", SetLocalMemoryAsync);
         tasksGroup.MapDelete("/workspaces/{id:int}/memory/local/{fileName}", DeleteLocalMemoryAsync);
+
+        // Live flat LLM inference concurrency scaling routes (Step 12.73).
+        readGroup.MapGet("/ops/concurrency", GetConcurrencyAsync);
+        adminMutatingGroup.MapPut("/ops/concurrency", SetConcurrencyAsync);
+        adminMutatingGroup.MapDelete("/ops/concurrency/pending", CancelPendingConcurrencyAsync);
     }
 
     // ---- Workspace Provisioning & Lifecycle ----
@@ -102,11 +108,12 @@ public static class ControlPlaneExtendedEndpoints
     private static Task<IResult> PatchGlobalSettingsAsync(
         string section,
         [FromBody] JsonElement patch,
+        HttpContext httpContext,
         [FromServices] IControlPlaneSettingsService settingsService,
         [FromServices] ISecretRedactor secretRedactor,
         CancellationToken cancellationToken) =>
         ExecuteAsync(secretRedactor, async () =>
-            Results.Ok(await settingsService.PatchGlobalAsync(section, patch, cancellationToken)));
+            Results.Ok(await settingsService.PatchGlobalAsync(section, patch, ControlPlaneEndpoints.GetValidatedActor(httpContext), cancellationToken)));
 
     private static Task<IResult> GetWorkspaceSettingsAsync(
         int id,
@@ -174,6 +181,63 @@ public static class ControlPlaneExtendedEndpoints
         ExecuteAsync(secretRedactor, async () =>
             Results.Ok(await memoryService.DeleteLocalAsync(id, fileName, cancellationToken)));
 
+    // ---- Live Inference Concurrency (Step 12.73) ----
+
+    private static Task<IResult> GetConcurrencyAsync(
+        [FromServices] ILlmWorkerConcurrencyManager concurrencyManager,
+        [FromServices] ISecretRedactor secretRedactor) =>
+        ExecuteAsync(secretRedactor, () =>
+            Task.FromResult(Results.Ok(ControlPlaneConcurrencySnapshotResponse.FromSnapshot(concurrencyManager.GetSnapshot()))));
+
+    private static Task<IResult> SetConcurrencyAsync(
+        [FromBody] ControlPlaneSetConcurrencyRequest request,
+        HttpContext httpContext,
+        [FromServices] ILlmWorkerConcurrencyManager concurrencyManager,
+        [FromServices] ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(secretRedactor, async () =>
+        {
+            var actor = ControlPlaneEndpoints.GetValidatedActor(httpContext);
+            var result = await concurrencyManager.RequestConcurrencyChangeAsync(
+                request.WorkerCount,
+                request.ApplyWhenIdle,
+                actor,
+                cancellationToken);
+
+            var statusLabel = result.Status == LlmConcurrencyChangeStatus.Applied ? "applied" : "pending";
+            var modeLabel = result.Mode == LlmConcurrencyChangeMode.ApplyWhenIdle ? "applyWhenIdle" : "immediate";
+            var response = new ControlPlaneSetConcurrencyResponse(
+                Status: statusLabel,
+                PreviousWorkerCount: result.PreviousWorkerCount,
+                TargetWorkerCount: result.TargetWorkerCount,
+                Mode: modeLabel,
+                Message: result.Message,
+                Snapshot: ControlPlaneConcurrencySnapshotResponse.FromSnapshot(result.Snapshot));
+
+            var httpStatus = result.Status == LlmConcurrencyChangeStatus.Applied
+                ? StatusCodes.Status200OK
+                : StatusCodes.Status202Accepted;
+
+            return Results.Json(response, statusCode: httpStatus);
+        });
+
+    private static Task<IResult> CancelPendingConcurrencyAsync(
+        HttpContext httpContext,
+        [FromServices] ILlmWorkerConcurrencyManager concurrencyManager,
+        [FromServices] ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(secretRedactor, async () =>
+        {
+            var actor = ControlPlaneEndpoints.GetValidatedActor(httpContext);
+            var result = await concurrencyManager.CancelPendingChangeAsync(actor, cancellationToken);
+            var response = new ControlPlaneCancelConcurrencyResponse(
+                Cancelled: result.Cancelled,
+                CancelledTargetWorkerCount: result.CancelledTargetWorkerCount,
+                Message: result.Message,
+                Snapshot: ControlPlaneConcurrencySnapshotResponse.FromSnapshot(result.Snapshot));
+            return Results.Ok(response);
+        });
+
     // ---- Shared Error Mapping ----
 
     private static async Task<IResult> ExecuteAsync(ISecretRedactor secretRedactor, Func<Task<IResult>> action)
@@ -203,6 +267,14 @@ public static class ControlPlaneExtendedEndpoints
                 return RedactedError(secretRedactor, conflictEx.Message, conflictEx.ErrorCode, StatusCodes.Status409Conflict);
             case MemoryValidationException:
                 return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.MemoryValidationError, StatusCodes.Status400BadRequest);
+            case InvalidLlmWorkerCountException:
+                return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.InvalidWorkerCount, StatusCodes.Status400BadRequest);
+            case LlmConcurrencyUpdateBlockedException:
+                return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.InferenceActive, StatusCodes.Status409Conflict);
+            case NoPendingConcurrencyChangeException:
+                return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.NoPendingChange, StatusCodes.Status404NotFound);
+            case InstanceStandbyException:
+                return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.InstanceStandby, StatusCodes.Status409Conflict);
             case SecurityConfigurationException:
                 return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.ValidationError, StatusCodes.Status400BadRequest);
             case SecretStoreException:

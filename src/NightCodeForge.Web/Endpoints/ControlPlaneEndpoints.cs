@@ -157,7 +157,7 @@ public static class ControlPlaneEndpoints
         return await next(context);
     }
 
-    private static string GetValidatedActor(HttpContext httpContext) =>
+    internal static string GetValidatedActor(HttpContext httpContext) =>
         httpContext.Items.TryGetValue(ActorItemKey, out var value) && value is string actor && !string.IsNullOrWhiteSpace(actor)
             ? actor
             : AuditActors.Cli;

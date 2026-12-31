@@ -345,7 +345,9 @@ public class MultiWorkerTelemetryUiTests : BunitContext
         Services.AddSingleton(catalogMock.Object);
         Services.AddSingleton(Mock.Of<IOpenAiEndpointProbeService>());
         Services.AddSingleton<IOpenAiModelAllowlistCache>(new OpenAiModelAllowlistCache());
+        var concurrencyManager = new NightCodeForge.Web.Tests.Fixtures.FakeLlmWorkerConcurrencyManager(initialWorkerCount: 1);
         Services.AddSingleton(configWriterMock.Object);
+        Services.AddSingleton<NightCodeForge.Core.Concurrency.ILlmWorkerConcurrencyManager>(concurrencyManager);
         Services.AddSingleton<IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(initialOptions));
         Services.AddSingleton(reconciliationMock.Object);
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());
@@ -362,25 +364,27 @@ public class MultiWorkerTelemetryUiTests : BunitContext
         // Change concurrency to 4
         concurrencyInput.Change(new ChangeEventArgs { Value = "4" });
 
-        // Notice that restart warning badge appears
-        Assert.Contains("Restart required after saving changes", cut.Markup);
+        // Concurrency-only changes do NOT display restart warning badge (Step 12.73 live scaling)
+        Assert.DoesNotContain("Restart required after saving changes", cut.Markup);
 
-        // Click save
+        // Click save -> routes through ILlmWorkerConcurrencyManager with zero restart banner
         var saveButton = cut.Find("#btn-save-settings-ollama");
         saveButton.Click();
 
-        // Verify ConfigurationWriter saved 4 workers
-        Assert.NotNull(savedOptions);
-        Assert.Equal(4, savedOptions.MaxConcurrentInferenceTasks);
+        Assert.Equal(1, concurrencyManager.RequestCallCount);
+        Assert.Equal(4, concurrencyManager.LastRequestedWorkerCount);
+        Assert.Equal(4, concurrencyManager.GetSnapshot().ActiveWorkerCount);
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
+        Assert.Null(savedOptions);
 
-        // Out-of-range value is clamped in both saved options and UI input
+        // Out-of-range value is rejected strictly instead of silently clamped
         concurrencyInput = cut.Find("#input-max-concurrent-tasks");
         concurrencyInput.Change(new ChangeEventArgs { Value = "99" });
         saveButton = cut.Find("#btn-save-settings-ollama");
         saveButton.Click();
 
-        Assert.Equal(16, savedOptions.MaxConcurrentInferenceTasks);
-        Assert.Equal("16", cut.Find("#input-max-concurrent-tasks").GetAttribute("value"));
+        Assert.Equal(1, concurrencyManager.RequestCallCount);
+        Assert.Equal(4, concurrencyManager.GetSnapshot().ActiveWorkerCount);
     }
 
     [Fact]

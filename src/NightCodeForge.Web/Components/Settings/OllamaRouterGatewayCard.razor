@@ -3,6 +3,7 @@
 @using Microsoft.Extensions.Caching.Memory
 @using Microsoft.Extensions.Options
 @using NightCodeForge.Agents.Inference
+@using NightCodeForge.Core.Concurrency
 @using NightCodeForge.Core.Domain
 @using NightCodeForge.Core.Exceptions
 @using NightCodeForge.Core.Inference
@@ -16,6 +17,7 @@
 @inject IOpenAiEndpointProbeService OpenAiEndpointProbeService
 @inject IOpenAiModelAllowlistCache OpenAiModelAllowlistCache
 @inject ILlmConfigurationWriter ConfigurationWriter
+@inject ILlmWorkerConcurrencyManager ConcurrencyManager
 @inject IAgentProfileProviderReconciliationService AgentProfileReconciliationService
 @inject IOptionsMonitor<LlmProviderOptions> LlmOptions
 @inject IApiKeySettingsUiService ApiKeySettingsUi
@@ -112,6 +114,80 @@
                 </span>
             }
         </div>
+
+        @if (_concurrencySnapshot != null)
+        {
+            <div class="gw-concurrency-panel" id="gw-concurrency-panel">
+                <div class="gw-concurrency-row">
+                    <div class="gw-concurrency-metrics">
+                        <span class="forge-badge badge-indigo gw-concurrency-badge" id="gw-concurrency-active">
+                            Active Workers: @_concurrencySnapshot.ActiveWorkerCount
+                        </span>
+                        <span class="forge-badge badge-gray gw-concurrency-badge" id="gw-concurrency-configured">
+                            Configured: @_concurrencySnapshot.ConfiguredWorkerCount
+                        </span>
+                        <span class="forge-badge @(_concurrencySnapshot.ProcessingJobCount > 0 ? "badge-amber" : "badge-teal") gw-concurrency-badge" id="gw-concurrency-processing">
+                            Processing: @_concurrencySnapshot.ProcessingJobCount
+                        </span>
+                        <span class="forge-badge badge-gray gw-concurrency-badge" id="gw-concurrency-enqueued">
+                            Enqueued: @_concurrencySnapshot.EnqueuedJobCount
+                        </span>
+                    </div>
+                    <div class="gw-concurrency-actions">
+                        <button type="button"
+                                id="btn-apply-concurrency-now"
+                                class="forge-btn forge-btn-outline gw-concurrency-btn"
+                                @onclick="() => ApplyConcurrencyChangeAsync(applyWhenIdle: false)"
+                                disabled="@(_isUpdatingConcurrency || _concurrencySnapshot.IsStandby || _concurrencySnapshot.ProcessingJobCount > 0)"
+                                title="@OllamaRouterGatewayUiHelper.FormatApplyNowDisabledReason(_concurrencySnapshot)">
+                            @(_isUpdatingConcurrency ? "Applying..." : "Apply Now")
+                        </button>
+                        @if (_concurrencySnapshot.ProcessingJobCount > 0)
+                        {
+                            <button type="button"
+                                    id="btn-apply-concurrency-when-idle"
+                                    class="forge-btn forge-btn-primary gw-concurrency-btn"
+                                    @onclick="() => ApplyConcurrencyChangeAsync(applyWhenIdle: true)"
+                                    disabled="@(_isUpdatingConcurrency || _concurrencySnapshot.IsStandby)">
+                                Apply When Idle
+                            </button>
+                        }
+                    </div>
+                </div>
+                @if (_concurrencySnapshot.IsStandby)
+                {
+                    <div class="gw-concurrency-note" id="gw-concurrency-standby-note">
+                        Instance is in Standby mode. Live concurrency scaling is unavailable until ownership is active.
+                    </div>
+                }
+                else if (_concurrencySnapshot.ProcessingJobCount > 0)
+                {
+                    <div class="gw-concurrency-note" id="gw-concurrency-active-note">
+                        @OllamaRouterGatewayUiHelper.FormatApplyNowDisabledReason(_concurrencySnapshot) Enqueued jobs (@_concurrencySnapshot.EnqueuedJobCount) are preserved across scaling.
+                    </div>
+                }
+                @if (_concurrencySnapshot.PendingTargetWorkerCount.HasValue)
+                {
+                    <div class="gw-concurrency-pending-banner" id="gw-concurrency-pending-banner" role="status">
+                        <div>
+                            <div class="gw-concurrency-pending-text">
+                                @OllamaRouterGatewayUiHelper.FormatPendingConcurrencyBanner(_concurrencySnapshot)
+                            </div>
+                            <div class="gw-concurrency-pending-sub">
+                                Requested by @(_concurrencySnapshot.PendingRequestedBy ?? AuditActors.User). Enqueued jobs are preserved.
+                            </div>
+                        </div>
+                        <button type="button"
+                                id="btn-cancel-pending-concurrency"
+                                class="forge-btn forge-btn-outline gw-concurrency-btn"
+                                @onclick="CancelPendingConcurrencyAsync"
+                                disabled="@(_isUpdatingConcurrency || _concurrencySnapshot.IsStandby)">
+                            Cancel
+                        </button>
+                    </div>
+                }
+            </div>
+        }
     </div>
 
     @if (_restartRequiredAfterSave)
@@ -400,7 +476,7 @@
                 <button type="button" id="btn-test-connection" class="forge-btn forge-btn-outline gw-action-btn" @onclick="TestConnectionAsync" disabled="@_isVerifying">
                     @(_isVerifying ? "Verifying..." : "🔌 Test Connection & Verify Models")
                 </button>
-                <button type="button" id="btn-save-settings" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="SaveSettingsAsync" disabled="@_isSaving">
+                <button type="button" id="btn-save-settings" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="SaveSettingsAsync" disabled="@(_isSaving || _isUpdatingConcurrency)">
                     @(_isSaving ? "Saving..." : "💾 Save Settings")
                 </button>
             </div>
@@ -601,7 +677,7 @@
                 </div>
             }
             <div class="gw-ollama-footer">
-                <button type="button" id="btn-save-settings-ollama" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="SaveSettingsAsync" disabled="@(_isSaving || _isSyncingRecommendations)">
+                <button type="button" id="btn-save-settings-ollama" class="forge-btn forge-btn-primary gw-primary-action-btn" @onclick="SaveSettingsAsync" disabled="@(_isSaving || _isSyncingRecommendations || _isUpdatingConcurrency)">
                     @(_isSaving ? "Saving..." : "💾 Save Settings")
                 </button>
             </div>
@@ -628,6 +704,8 @@
     private string _architectModelId = "";
     private int _maxConcurrentTasks = 1;
     private int _contextWindowTokens = LlmProviderOptions.DefaultContextWindowTokens;
+    private LlmWorkerConcurrencySnapshot? _concurrencySnapshot;
+    private bool _isUpdatingConcurrency;
     private GatewayRuntimeConfigSnapshot? _startupSnapshot;
     private GatewayRuntimeConfigSnapshot? _savedSnapshot;
     private bool _restartRequiredAfterSave;
@@ -649,7 +727,32 @@
     {
         _disposed = true;
         _refreshVersion++;
+        ConcurrencyManager.ConcurrencyChanged -= OnConcurrencyChanged;
         CancelPendingProbe();
+    }
+
+    private void OnConcurrencyChanged(LlmWorkerConcurrencySnapshot snapshot)
+    {
+        if (_disposed || snapshot == null)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _concurrencySnapshot = snapshot;
+            if (_savedSnapshot != null)
+            {
+                _savedSnapshot = _savedSnapshot with { MaxConcurrentInferenceTasks = snapshot.ConfiguredWorkerCount };
+            }
+
+            StateHasChanged();
+        });
     }
 
     private AgentProfileModelCatalogViewState GetOpenAiModelCatalogViewState() =>
@@ -689,6 +792,8 @@
         _differentiateRoles = !string.IsNullOrWhiteSpace(_coderModelId) || !string.IsNullOrWhiteSpace(_architectModelId);
         _startupSnapshot = GatewayRuntimeConfigSnapshot.FromStartupOptions(opts, GatewayService.ProviderType);
         _savedSnapshot = _startupSnapshot;
+        ConcurrencyManager.ConcurrencyChanged += OnConcurrencyChanged;
+        _concurrencySnapshot = ConcurrencyManager.GetSnapshot();
 
         if (_selectedProvider == LlmProviderType.OpenAiCompatible)
         {
@@ -1204,10 +1309,95 @@
         }
     }
 
+    private async Task ApplyConcurrencyChangeAsync(bool applyWhenIdle)
+    {
+        if (_isUpdatingConcurrency || _isSaving)
+        {
+            return;
+        }
+
+        if (!OllamaRouterGatewayUiHelper.TryValidateWorkerCount(_maxConcurrentTasks, out var validationError))
+        {
+            ToastService.Show("Invalid Worker Count", validationError!, ToastLevel.Error);
+            return;
+        }
+
+        _isUpdatingConcurrency = true;
+        try
+        {
+            var result = await ConcurrencyManager.RequestConcurrencyChangeAsync(
+                _maxConcurrentTasks,
+                applyWhenIdle,
+                AuditActors.User,
+                CancellationToken.None);
+
+            _concurrencySnapshot = result.Snapshot;
+            if (result.Status == LlmConcurrencyChangeStatus.Applied)
+            {
+                _savedSnapshot = _savedSnapshot is null
+                    ? _savedSnapshot
+                    : _savedSnapshot with { MaxConcurrentInferenceTasks = result.TargetWorkerCount };
+                _startupSnapshot = _startupSnapshot is null
+                    ? _startupSnapshot
+                    : _startupSnapshot with { MaxConcurrentInferenceTasks = result.TargetWorkerCount };
+                ToastService.Show("Concurrency Updated", result.Message, ToastLevel.Success);
+            }
+            else
+            {
+                ToastService.Show("Scaling Queued", result.Message, ToastLevel.Info);
+            }
+        }
+        catch (LlmConcurrencyUpdateBlockedException ex)
+        {
+            _concurrencySnapshot = ConcurrencyManager.GetSnapshot();
+            ToastService.Show("Active Inference Running", ex.Message, ToastLevel.Warning);
+        }
+        catch (Exception ex)
+        {
+            _concurrencySnapshot = ConcurrencyManager.GetSnapshot();
+            ToastService.Show("Concurrency Update Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isUpdatingConcurrency = false;
+        }
+    }
+
+    private async Task CancelPendingConcurrencyAsync()
+    {
+        if (_isUpdatingConcurrency)
+        {
+            return;
+        }
+
+        _isUpdatingConcurrency = true;
+        try
+        {
+            var result = await ConcurrencyManager.CancelPendingChangeAsync(AuditActors.User, CancellationToken.None);
+            _concurrencySnapshot = result.Snapshot;
+            ToastService.Show("Pending Change Cancelled", result.Message, ToastLevel.Info);
+        }
+        catch (Exception ex)
+        {
+            _concurrencySnapshot = ConcurrencyManager.GetSnapshot();
+            ToastService.Show("Cancel Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isUpdatingConcurrency = false;
+        }
+    }
+
     private async Task SaveSettingsAsync()
     {
-        if (_isSaving || _isSyncingRecommendations)
+        if (_isSaving || _isSyncingRecommendations || _isUpdatingConcurrency)
         {
+            return;
+        }
+
+        if (!OllamaRouterGatewayUiHelper.TryValidateWorkerCount(_maxConcurrentTasks, out var concurrencyError))
+        {
+            ToastService.Show("Invalid Worker Count", concurrencyError!, ToastLevel.Error);
             return;
         }
 
@@ -1215,7 +1405,36 @@
         try
         {
             CancelPendingProbe();
-            _maxConcurrentTasks = Math.Clamp(_maxConcurrentTasks, LlmProviderOptions.MinConcurrentInferenceTasks, LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
+
+            var draftCheck = BuildCurrentDraftSnapshot();
+            if (OllamaRouterGatewayUiHelper.HasOnlyConcurrencyChanged(_savedSnapshot, draftCheck) &&
+                string.IsNullOrEmpty(_openAiApiKeyInput))
+            {
+                try
+                {
+                    var result = await ConcurrencyManager.RequestConcurrencyChangeAsync(
+                        _maxConcurrentTasks,
+                        applyWhenIdle: false,
+                        AuditActors.User,
+                        CancellationToken.None);
+
+                    _concurrencySnapshot = result.Snapshot;
+                    _savedSnapshot = _savedSnapshot is null
+                        ? draftCheck
+                        : _savedSnapshot with { MaxConcurrentInferenceTasks = result.TargetWorkerCount };
+                    _startupSnapshot = _startupSnapshot is null
+                        ? _startupSnapshot
+                        : _startupSnapshot with { MaxConcurrentInferenceTasks = result.TargetWorkerCount };
+                    _restartRequiredAfterSave = OllamaRouterGatewayUiHelper.HasRuntimeRestartChanges(_startupSnapshot, _savedSnapshot);
+                    ToastService.Show("Concurrency Updated", result.Message, ToastLevel.Success);
+                }
+                catch (LlmConcurrencyUpdateBlockedException ex)
+                {
+                    _concurrencySnapshot = ConcurrencyManager.GetSnapshot();
+                    ToastService.Show("Active Inference Running", ex.Message, ToastLevel.Warning);
+                }
+                return;
+            }
 
             string? normalizedOllamaEndpoint = null;
             string? canonicalOpenAiEndpoint = null;

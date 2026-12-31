@@ -1,5 +1,6 @@
 using System.Globalization;
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Inference;
 using NightCodeForge.Core.Interfaces;
@@ -135,7 +136,6 @@ public static class OllamaRouterGatewayUiHelper
         }
 
         if (startup.ProviderType != current.ProviderType ||
-            startup.MaxConcurrentInferenceTasks != current.MaxConcurrentInferenceTasks ||
             startup.ContextWindowTokens != current.ContextWindowTokens ||
             !string.Equals(startup.DefaultModelId, current.DefaultModelId, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(startup.CoderModelId, current.CoderModelId, StringComparison.OrdinalIgnoreCase) ||
@@ -156,6 +156,62 @@ public static class OllamaRouterGatewayUiHelper
         }
 
         return !string.Equals(startup.OllamaEndpoint, current.OllamaEndpoint, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool TryValidateWorkerCount(int workerCount, out string? errorMessage)
+    {
+        if (workerCount < LlmProviderOptions.MinConcurrentInferenceTasks ||
+            workerCount > LlmProviderOptions.MaxConcurrentInferenceTasksLimit)
+        {
+            errorMessage =
+                $"Concurrent worker count must be between {LlmProviderOptions.MinConcurrentInferenceTasks} and {LlmProviderOptions.MaxConcurrentInferenceTasksLimit} (received {workerCount}).";
+            return false;
+        }
+
+        errorMessage = null;
+        return true;
+    }
+
+    public static string FormatPendingConcurrencyBanner(LlmWorkerConcurrencySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!snapshot.PendingTargetWorkerCount.HasValue)
+        {
+            return string.Empty;
+        }
+
+        var target = snapshot.PendingTargetWorkerCount.Value;
+        var unit = target == 1 ? "worker" : "workers";
+        return $"Scaling from {snapshot.ActiveWorkerCount} → {target} {unit} once active stage finishes";
+    }
+
+    public static string FormatApplyNowDisabledReason(LlmWorkerConcurrencySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.IsStandby)
+        {
+            return "Instance is in Standby mode; runtime scaling is blocked.";
+        }
+
+        if (snapshot.ProcessingJobCount > 0)
+        {
+            return $"{snapshot.ProcessingJobCount} active inference job(s) running. Use Apply When Idle to scale safely between stages.";
+        }
+
+        return string.Empty;
+    }
+
+    public static bool HasOnlyConcurrencyChanged(
+        GatewayRuntimeConfigSnapshot? baseline,
+        GatewayRuntimeConfigSnapshot? draft)
+    {
+        if (baseline is null || draft is null)
+        {
+            return false;
+        }
+
+        return baseline.MaxConcurrentInferenceTasks != draft.MaxConcurrentInferenceTasks &&
+               !HasRuntimeRestartChanges(baseline, draft);
     }
 
     internal static string NormalizeOpenAiEndpointOrRaw(string? endpoint)

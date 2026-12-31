@@ -18,6 +18,19 @@ public interface IHangfireInferenceActivityProbe
 }
 
 /// <summary>
+/// Exact processing and enqueued job counts across Hangfire inference queues.
+/// </summary>
+public sealed record HangfireInferenceQueueCounts(int ProcessingJobCount, int EnqueuedJobCount);
+
+/// <summary>
+/// Queries exact processing and enqueued job counts across Hangfire inference queues.
+/// </summary>
+public interface IHangfireInferenceQueueCountsProbe
+{
+    HangfireInferenceQueueCounts GetInferenceQueueCounts();
+}
+
+/// <summary>
 /// Reports whether an interactive Ideation turn is currently streaming.
 /// </summary>
 public interface IIdeationActivityProbe

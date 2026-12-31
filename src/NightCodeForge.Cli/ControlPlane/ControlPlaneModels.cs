@@ -564,3 +564,36 @@ public sealed record DeleteMemoryResponseDto(
     [property: JsonPropertyName("workspaceId")] int WorkspaceId,
     [property: JsonPropertyName("fileName")] string FileName,
     [property: JsonPropertyName("deleted")] bool Deleted);
+
+// ---- Step 12.73 Live Inference Concurrency DTOs ----
+
+public sealed record ConcurrencySnapshotDto(
+    [property: JsonPropertyName("activeWorkerCount")] int ActiveWorkerCount,
+    [property: JsonPropertyName("configuredWorkerCount")] int ConfiguredWorkerCount,
+    [property: JsonPropertyName("pendingTargetWorkerCount")] int? PendingTargetWorkerCount,
+    [property: JsonPropertyName("processingJobCount")] int ProcessingJobCount,
+    [property: JsonPropertyName("enqueuedJobCount")] int EnqueuedJobCount,
+    [property: JsonPropertyName("canApplyImmediately")] bool CanApplyImmediately,
+    [property: JsonPropertyName("isStandby")] bool IsStandby,
+    [property: JsonPropertyName("minWorkerCount")] int MinWorkerCount,
+    [property: JsonPropertyName("maxWorkerCount")] int MaxWorkerCount,
+    [property: JsonPropertyName("pendingRequestedBy")] string? PendingRequestedBy = null,
+    [property: JsonPropertyName("pendingRequestedAtUtc")] DateTimeOffset? PendingRequestedAtUtc = null);
+
+public sealed record SetConcurrencyRequestDto(
+    [property: JsonPropertyName("workerCount")] int WorkerCount,
+    [property: JsonPropertyName("applyWhenIdle")] bool ApplyWhenIdle);
+
+public sealed record SetConcurrencyResponseDto(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("previousWorkerCount")] int PreviousWorkerCount,
+    [property: JsonPropertyName("targetWorkerCount")] int TargetWorkerCount,
+    [property: JsonPropertyName("mode")] string Mode,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("snapshot")] ConcurrencySnapshotDto Snapshot);
+
+public sealed record CancelConcurrencyResponseDto(
+    [property: JsonPropertyName("cancelled")] bool Cancelled,
+    [property: JsonPropertyName("cancelledTargetWorkerCount")] int? CancelledTargetWorkerCount,
+    [property: JsonPropertyName("message")] string Message,
+    [property: JsonPropertyName("snapshot")] ConcurrencySnapshotDto Snapshot);

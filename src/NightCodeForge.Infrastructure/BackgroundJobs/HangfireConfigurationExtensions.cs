@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
@@ -77,6 +78,8 @@ public static class HangfireConfigurationExtensions
         services.TryAddScoped<IIdeationDraftPruningService, IdeationDraftPruningService>();
         services.TryAddScoped<IRuntimeOrphanTaskReconciliationService, RuntimeOrphanTaskReconciliationService>();
         services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceActivityProbe, HangfireInferenceActivityProbe>());
+        services.Replace(ServiceDescriptor.Singleton<IHangfireInferenceQueueCountsProbe>(
+            sp => (IHangfireInferenceQueueCountsProbe)sp.GetRequiredService<IHangfireInferenceActivityProbe>()));
 
         return services;
     }
@@ -124,17 +127,26 @@ public static class HangfireConfigurationExtensions
     /// </summary>
     public static IServiceCollection AddNightCodeForgeHangfireServers(this IServiceCollection services, int inferenceWorkerCount = DefaultInferenceWorkerCount)
     {
+        var clampedWorkerCount = Math.Clamp(inferenceWorkerCount, MinInferenceWorkerCount, MaxInferenceWorkerCount);
         var startIndex = services.Count;
 
         services.AddHangfireServer(options =>
         {
-            CopyServerOptions(options, CreateLlmInferenceServerOptions(inferenceWorkerCount));
+            CopyServerOptions(options, CreateLlmInferenceServerOptions(clampedWorkerCount));
         });
 
         services.AddHangfireServer(options =>
         {
             CopyServerOptions(options, CreateUtilityServerOptions());
         });
+
+        services.TryAddSingleton(sp => new LlmInferenceHangfireServerHolder(
+            clampedWorkerCount,
+            workerCount => new HangfireBackgroundJobServerHostedService(
+                CreateLlmInferenceServerOptions(workerCount),
+                sp.GetRequiredService<JobStorage>())));
+        services.TryAddSingleton<ILlmInferenceHangfireServerHandle>(sp => sp.GetRequiredService<LlmInferenceHangfireServerHolder>());
+        services.TryAddSingleton<ILlmWorkerConcurrencyManager, LlmWorkerConcurrencyManager>();
 
         WrapHangfireHostedServices(services, startIndex);
 
@@ -183,19 +195,30 @@ public static class HangfireConfigurationExtensions
 
     private static void WrapHangfireHostedServices(IServiceCollection services, int startIndex)
     {
+        bool wrappedLlmServer = false;
         for (int i = startIndex; i < services.Count; i++)
         {
             var descriptor = services[i];
             if (descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationFactory != null)
             {
                 var originalFactory = descriptor.ImplementationFactory;
+                var isLlmInferenceServer = !wrappedLlmServer;
+                wrappedLlmServer = true;
                 services[i] = ServiceDescriptor.Describe(
                     typeof(IHostedService),
-                    sp => new GracefulHangfireServerHostedService(
-                        () => (IHostedService)originalFactory(sp),
-                        sp.GetRequiredService<ITaskCancellationManager>(),
-                        sp.GetRequiredService<IInstanceOwnershipStore>(),
-                        sp.GetRequiredService<ILogger<GracefulHangfireServerHostedService>>()),
+                    sp =>
+                    {
+                        var wrapped = new GracefulHangfireServerHostedService(
+                            () => (IHostedService)originalFactory(sp),
+                            sp.GetRequiredService<ITaskCancellationManager>(),
+                            sp.GetRequiredService<IInstanceOwnershipStore>(),
+                            sp.GetRequiredService<ILogger<GracefulHangfireServerHostedService>>());
+                        if (isLlmInferenceServer)
+                        {
+                            sp.GetRequiredService<LlmInferenceHangfireServerHolder>().Register(wrapped);
+                        }
+                        return wrapped;
+                    },
                     descriptor.Lifetime);
             }
         }

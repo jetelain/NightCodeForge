@@ -360,6 +360,7 @@ public class IdeationCoordinatorWebIntegrationTests
             services.AddNightCodeForgeInference(LlmProviderType.Ollama);
             services.AddNightCodeForgeAgents(LlmProviderType.Ollama);
             services.AddNightCodeForgeHangfire($"Data Source={tempHangfireDb}");
+            services.AddSingleton(Mock.Of<NightCodeForge.Core.Concurrency.ILlmWorkerConcurrencyManager>());
             services.AddSignalR();
             services.AddNightCodeForgeSignalRBridge();
             services.AddSingleton(TestHubConnectionHelper.CreateStubServer());

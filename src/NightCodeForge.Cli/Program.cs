@@ -1786,6 +1786,9 @@ CONNECTION OPTIONS:
         Console.WriteLine(@"USAGE:
   ncf ops pause [--reason ""...""] [--as user|agent] [--json]
   ncf ops resume [--as user|agent] [--json]
+  ncf ops concurrency [--json]
+  ncf ops concurrency <N> [--when-idle] [--as user|agent] [--json]
+  ncf ops concurrency --cancel-pending [--as user|agent] [--json]
 
 CONNECTION OPTIONS:
   --install-dir <path>             Explicit NightCodeForge installation directory

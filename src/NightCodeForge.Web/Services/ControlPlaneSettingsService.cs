@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
@@ -37,7 +38,7 @@ public sealed class UnknownSettingsSectionException : InvalidOperationException
 public interface IControlPlaneSettingsService
 {
     Task<ControlPlaneSettingsResponse> GetGlobalAsync(string section, CancellationToken cancellationToken);
-    Task<ControlPlaneSettingsResponse> PatchGlobalAsync(string section, JsonElement patch, CancellationToken cancellationToken);
+    Task<ControlPlaneSettingsResponse> PatchGlobalAsync(string section, JsonElement patch, string actor, CancellationToken cancellationToken);
     Task<ControlPlaneSettingsResponse> GetWorkspaceAsync(int workspaceId, string section, CancellationToken cancellationToken);
     Task<ControlPlaneSettingsResponse> PatchWorkspaceAsync(int workspaceId, string section, JsonElement patch, CancellationToken cancellationToken);
 }
@@ -58,6 +59,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
     private readonly IWebSearchSettingsService _webSearchSettingsService;
     private readonly IGlobalOptimizationSettingsService _optimizationSettingsService;
     private readonly ISandboxCustomizationUiService _sandboxUiService;
+    private readonly ILlmWorkerConcurrencyManager _concurrencyManager;
 
     public ControlPlaneSettingsService(
         IOptionsMonitor<LlmProviderOptions> llmOptions,
@@ -67,7 +69,8 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         ControlPlaneSecuritySettingsFacade securityFacade,
         IWebSearchSettingsService webSearchSettingsService,
         IGlobalOptimizationSettingsService optimizationSettingsService,
-        ISandboxCustomizationUiService sandboxUiService)
+        ISandboxCustomizationUiService sandboxUiService,
+        ILlmWorkerConcurrencyManager concurrencyManager)
     {
         _llmOptions = llmOptions ?? throw new ArgumentNullException(nameof(llmOptions));
         _llmConfigWriter = llmConfigWriter ?? throw new ArgumentNullException(nameof(llmConfigWriter));
@@ -77,6 +80,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         _webSearchSettingsService = webSearchSettingsService ?? throw new ArgumentNullException(nameof(webSearchSettingsService));
         _optimizationSettingsService = optimizationSettingsService ?? throw new ArgumentNullException(nameof(optimizationSettingsService));
         _sandboxUiService = sandboxUiService ?? throw new ArgumentNullException(nameof(sandboxUiService));
+        _concurrencyManager = concurrencyManager ?? throw new ArgumentNullException(nameof(concurrencyManager));
     }
 
     public async Task<ControlPlaneSettingsResponse> GetGlobalAsync(string section, CancellationToken cancellationToken)
@@ -99,12 +103,12 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         };
     }
 
-    public async Task<ControlPlaneSettingsResponse> PatchGlobalAsync(string section, JsonElement patch, CancellationToken cancellationToken)
+    public async Task<ControlPlaneSettingsResponse> PatchGlobalAsync(string section, JsonElement patch, string actor, CancellationToken cancellationToken)
     {
         var normalized = NormalizeSection(section);
         return normalized switch
         {
-            ControlPlaneSettingsSections.Llm => await PatchLlmAsync(patch, cancellationToken),
+            ControlPlaneSettingsSections.Llm => await PatchLlmAsync(patch, actor, cancellationToken),
             ControlPlaneSettingsSections.Profiles => await PatchGlobalProfilesAsync(patch, cancellationToken),
             ControlPlaneSettingsSections.Security => await _securityFacade.PatchGlobalSecurityAsync(patch, cancellationToken),
             ControlPlaneSettingsSections.WebSearch => await PatchWebSearchAsync(patch, cancellationToken),
@@ -180,7 +184,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             Message: message);
     }
 
-    private async Task<ControlPlaneSettingsResponse> PatchLlmAsync(JsonElement patch, CancellationToken cancellationToken)
+    private async Task<ControlPlaneSettingsResponse> PatchLlmAsync(JsonElement patch, string actor, CancellationToken cancellationToken)
     {
         RequireObject(patch, "llm");
         var current = _llmOptions.CurrentValue;
@@ -240,12 +244,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         if (TryProp(patch, "maxConcurrentInferenceTasks", out var mcEl))
         {
             var val = ReadInt(mcEl, "maxConcurrentInferenceTasks");
-            if (val < LlmProviderOptions.MinConcurrentInferenceTasks || val > LlmProviderOptions.MaxConcurrentInferenceTasksLimit)
-            {
-                throw new ArgumentException(
-                    $"maxConcurrentInferenceTasks must be between {LlmProviderOptions.MinConcurrentInferenceTasks} and {LlmProviderOptions.MaxConcurrentInferenceTasksLimit}.");
-            }
-            newConcurrency = val;
+            newConcurrency = LlmWorkerConcurrencyValidation.ValidateWorkerCount(val);
         }
 
         if (TryProp(patch, "contextWindowTokens", out var cwEl))
@@ -364,6 +363,56 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             ? effectiveOpenAiEndpoint
             : effectiveEndpoint;
 
+        var hasOtherConfigMutation =
+            newProviderType.HasValue || newEndpoint is not null || newRequestTimeout.HasValue ||
+            newContextWindow.HasValue || newIdleTimeout.HasValue ||
+            hasDefaultModel || newDefaultEffort.HasValue || newReasoningEffort is not null ||
+            hasCoderModel || newCoderEffort.HasValue || hasArchitectModel || newArchitectEffort.HasValue ||
+            newExpertHarness is not null || newExpertModel is not null || newExpertEffort.HasValue ||
+            newOpenAiEndpoint is not null || hasOpenAiOrgId;
+
+        var hasSecretMutation = !string.IsNullOrEmpty(writeOnlyApiKey) || clearApiKey;
+        var isConcurrencyOnlyChange = newConcurrency.HasValue && !hasOtherConfigMutation && !hasSecretMutation;
+
+        if (isConcurrencyOnlyChange)
+        {
+            var changeResult = await _concurrencyManager.RequestConcurrencyChangeAsync(
+                newConcurrency!.Value,
+                applyWhenIdle: false,
+                string.IsNullOrWhiteSpace(actor) ? AuditActors.Cli : actor,
+                cancellationToken);
+
+            var liveSnapshot = new LlmProviderOptions
+            {
+                ProviderType = effectiveProvider,
+                Endpoint = effectiveEndpoint,
+                RequestTimeoutMinutes = current.RequestTimeoutMinutes,
+                MaxConcurrentInferenceTasks = newConcurrency.Value,
+                ContextWindowTokens = current.ContextWindowTokens,
+                StreamIdleTimeoutMinutes = current.StreamIdleTimeoutMinutes,
+                DefaultModelId = current.DefaultModelId,
+                DefaultThinkingEffort = current.DefaultThinkingEffort,
+                ReasoningEffort = current.ReasoningEffort,
+                CoderModelId = current.CoderModelId,
+                CoderThinkingEffort = current.CoderThinkingEffort,
+                ArchitectModelId = current.ArchitectModelId,
+                ArchitectThinkingEffort = current.ArchitectThinkingEffort,
+                ExpertHarnessId = current.ExpertHarnessId,
+                ExpertModelId = current.ExpertModelId,
+                ExpertThinkingEffort = current.ExpertThinkingEffort,
+                OpenAiCompatible = new OpenAiCompatibleOptions
+                {
+                    Endpoint = effectiveOpenAiEndpoint,
+                    OrganizationId = current.OpenAiCompatible?.OrganizationId
+                }
+            };
+
+            return BuildLlmResponse(
+                liveSnapshot,
+                restartRequired: false,
+                message: changeResult.Message);
+        }
+
         // Persist write-only secret strictly in Pmad.KeySharp OS keyring — never config.json.
         if (!string.IsNullOrEmpty(writeOnlyApiKey))
         {
@@ -381,13 +430,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             (newOpenAiEndpoint is not null && !string.Equals(newOpenAiEndpoint, current.OpenAiCompatible?.Endpoint ?? string.Empty, StringComparison.OrdinalIgnoreCase)) ||
             (newConcurrency.HasValue && newConcurrency.Value != current.MaxConcurrentInferenceTasks);
 
-        var hasConfigMutation =
-            newProviderType.HasValue || newEndpoint is not null || newRequestTimeout.HasValue ||
-            newConcurrency.HasValue || newContextWindow.HasValue || newIdleTimeout.HasValue ||
-            hasDefaultModel || newDefaultEffort.HasValue || newReasoningEffort is not null ||
-            hasCoderModel || newCoderEffort.HasValue || hasArchitectModel || newArchitectEffort.HasValue ||
-            newExpertHarness is not null || newExpertModel is not null || newExpertEffort.HasValue ||
-            newOpenAiEndpoint is not null || hasOpenAiOrgId;
+        var hasConfigMutation = hasOtherConfigMutation || newConcurrency.HasValue;
 
         if (hasConfigMutation)
         {

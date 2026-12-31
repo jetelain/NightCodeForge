@@ -137,6 +137,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddMemoryCache();
         Services.AddSingleton<ILlmContextWindowCache, NightCodeForge.Infrastructure.Inference.LlmContextWindowCache>();
         Services.AddSingleton<ILlmConfigurationWriter>(_configWriter);
+        Services.AddSingleton<NightCodeForge.Core.Concurrency.ILlmWorkerConcurrencyManager>(new FakeLlmWorkerConcurrencyManager());
         Services.AddSingleton<IAgentProfileProviderReconciliationService, NightCodeForge.Infrastructure.Services.AgentProfileProviderReconciliationService>();
         Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(_llmOptions));
         Services.AddSingleton<Microsoft.Extensions.Options.IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(_llmOptions));
@@ -1818,19 +1819,25 @@ public class SettingsComponentTests : BunitContext, IDisposable
 
         var cut = Render<OllamaRouterGatewayCard>();
 
-        // 1. Unsaved MaxConcurrentTasks edit does NOT cause SyncRecommendedModels to falsely flag restart banner
+        // 1. Unsaved MaxConcurrentTasks edit does NOT flag restart required (hot-scalable in Step 12.73)
         cut.Find("#input-max-concurrent-tasks").Change("3");
-        Assert.Contains("Restart required after saving changes", cut.Markup);
+        Assert.DoesNotContain("Restart required after saving changes", cut.Markup);
         cut.Find("#btn-sync-recommended-models").Click();
         Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
 
-        // 2. Saving persists MaxConcurrentTasks=3 and shows the restart banner
+        // 2. Saving concurrency-only change applies live with no restart banner
         cut.Find("#btn-save-settings-ollama").Click();
-        Assert.NotNull(cut.Find("#gw-restart-required-banner"));
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
 
-        // 3. Reverting the input without saving and syncing identical recommendations keeps the restart banner visible
+        // 3. Reverting the input without saving and syncing identical recommendations keeps the restart banner hidden
         cut.Find("#input-max-concurrent-tasks").Change("1");
         cut.Find("#btn-sync-recommended-models").Click();
+        Assert.Empty(cut.FindAll("#gw-restart-required-banner"));
+
+        // 4. Changing an endpoint still flags restart required independently of concurrency
+        cut.Find("#ollama-endpoint-input").Change("http://gpu-server:11434");
+        Assert.Contains("Restart required after saving changes", cut.Markup);
+        cut.Find("#btn-save-settings-ollama").Click();
         Assert.NotNull(cut.Find("#gw-restart-required-banner"));
     }
 

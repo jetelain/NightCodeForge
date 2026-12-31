@@ -103,12 +103,12 @@ public sealed class ControlPlaneSettingsEndpointsTests
         var forbidden = await tasksClient.PatchAsync("/api/v1/settings/optimization", ControlPlaneStep1268CTestHost.JsonBody("{}"));
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 
-        // Out-of-range value rejected with 400 before mutating
+        // Out-of-range value rejected with 400 INVALID_WORKER_COUNT before mutating
         using var adminClient = ctx.CreateAuthorizedClient(ctx.GetDefaultKey());
         var badConcurrency = await adminClient.PatchAsync(
             "/api/v1/settings/llm",
             ControlPlaneStep1268CTestHost.JsonBody("""{"maxConcurrentInferenceTasks":99}"""));
-        await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(badConcurrency, HttpStatusCode.BadRequest, ControlPlaneErrorCodes.BadRequest);
+        await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(badConcurrency, HttpStatusCode.BadRequest, ControlPlaneErrorCodes.InvalidWorkerCount);
         ctx.LlmConfigWriter.Verify(w => w.SaveProviderConfigurationAsync(It.IsAny<Action<LlmProviderOptions>>(), It.IsAny<CancellationToken>()), Times.Never);
 
         // Standby rejects PATCH with 409

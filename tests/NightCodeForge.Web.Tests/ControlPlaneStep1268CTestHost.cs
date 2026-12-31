@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
@@ -34,6 +35,7 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
     public Mock<IWorkspaceLifecycleService> LifecycleService { get; } = new();
     public Mock<IControlPlaneQueryService> QueryService { get; } = new();
     public Mock<ILlmConfigurationWriter> LlmConfigWriter { get; } = new();
+    public Mock<ILlmWorkerConcurrencyManager> ConcurrencyManager { get; } = new();
     public Mock<ISecurityOptionsConfigurationWriter> SecurityOptionsWriter { get; } = new();
     public Mock<IApiKeySecretStore> ApiKeySecretStore { get; } = new();
     public Mock<IAgentProfileSettingsService> ProfileSettingsService { get; } = new();
@@ -105,6 +107,7 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
         builder.Services.AddSingleton(ctx.ProvisioningService.Object);
         builder.Services.AddSingleton(ctx.LifecycleService.Object);
         builder.Services.AddSingleton(ctx.LlmConfigWriter.Object);
+        builder.Services.AddSingleton(ctx.ConcurrencyManager.Object);
         builder.Services.AddSingleton(ctx.SecurityOptionsWriter.Object);
         builder.Services.AddSingleton(ctx.ApiKeySecretStore.Object);
         builder.Services.AddSingleton(ctx.ProfileSettingsService.Object);

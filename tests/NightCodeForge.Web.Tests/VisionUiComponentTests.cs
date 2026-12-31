@@ -272,6 +272,7 @@ public class VisionUiComponentTests : BunitContext
         Services.AddSingleton<IOpenAiModelAllowlistCache>(new NightCodeForge.Infrastructure.Inference.OpenAiModelAllowlistCache());
         Services.AddSingleton(gatewayMock.Object);
         Services.AddSingleton(Mock.Of<ILlmConfigurationWriter>());
+        Services.AddSingleton<NightCodeForge.Core.Concurrency.ILlmWorkerConcurrencyManager>(new NightCodeForge.Web.Tests.Fixtures.FakeLlmWorkerConcurrencyManager());
         Services.AddSingleton<IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(new LlmProviderOptions()));
         Services.AddSingleton(reconciliationMock.Object);
         Services.AddSingleton<IApiKeySecretStore>(new NightCodeForge.Web.Tests.Fixtures.FakeApiKeySecretStore());

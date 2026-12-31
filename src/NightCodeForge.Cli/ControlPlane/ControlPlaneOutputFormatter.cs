@@ -84,6 +84,15 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(OperationsResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.OperationsResponseDto);
 
+    public static string FormatJson(ConcurrencySnapshotDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.ConcurrencySnapshotDto);
+
+    public static string FormatJson(SetConcurrencyResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SetConcurrencyResponseDto);
+
+    public static string FormatJson(CancelConcurrencyResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.CancelConcurrencyResponseDto);
+
     public static string FormatSyncTasks(SyncTasksResponseDto dto)
     {
         var sb = new StringBuilder();
@@ -186,6 +195,29 @@ public static class ControlPlaneOutputFormatter
 
     public static string FormatOperations(OperationsResponseDto dto) =>
         $"{dto.Message} (paused={dto.IsPaused}, changed={dto.Changed}, reclaim={dto.ReclaimStatus}, actor={dto.Actor})";
+
+    public static string FormatConcurrencySnapshot(ConcurrencySnapshotDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Inference Workers: active={dto.ActiveWorkerCount} configured={dto.ConfiguredWorkerCount} range={dto.MinWorkerCount}..{dto.MaxWorkerCount}");
+        sb.AppendLine($"Queue State:       processing={dto.ProcessingJobCount} enqueued={dto.EnqueuedJobCount} canApplyImmediately={dto.CanApplyImmediately} standby={dto.IsStandby}");
+        if (dto.PendingTargetWorkerCount.HasValue)
+        {
+            var requestedBy = string.IsNullOrWhiteSpace(dto.PendingRequestedBy) ? "unknown" : dto.PendingRequestedBy;
+            sb.AppendLine($"Pending Scaling:   {dto.ActiveWorkerCount} -> {dto.PendingTargetWorkerCount.Value} (requestedBy={requestedBy})");
+        }
+        else
+        {
+            sb.AppendLine("Pending Scaling:   none");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatSetConcurrency(SetConcurrencyResponseDto dto) =>
+        $"{dto.Message} (status={dto.Status}, mode={dto.Mode}, previous={dto.PreviousWorkerCount}, target={dto.TargetWorkerCount})";
+
+    public static string FormatCancelConcurrency(CancelConcurrencyResponseDto dto) =>
+        $"{dto.Message} (cancelled={dto.Cancelled}, cancelledTarget={dto.CancelledTargetWorkerCount?.ToString() ?? "none"})";
 
     public static string FormatStatus(StatusResponseDto dto)
     {

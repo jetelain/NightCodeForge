@@ -13,7 +13,7 @@ namespace NightCodeForge.Infrastructure.BackgroundJobs;
 /// </summary>
 public sealed class GracefulHangfireServerHostedService : IHostedService, IDisposable
 {
-    private readonly Func<IHostedService> _innerFactory;
+    private Func<IHostedService> _innerFactory;
     private readonly ITaskCancellationManager _cancellationManager;
     private readonly IInstanceOwnershipStore _ownershipStore;
     private readonly ILogger<GracefulHangfireServerHostedService> _logger;
@@ -36,6 +36,87 @@ public sealed class GracefulHangfireServerHostedService : IHostedService, IDispo
         _cancellationManager = cancellationManager ?? throw new ArgumentNullException(nameof(cancellationManager));
         _ownershipStore = ownershipStore ?? throw new ArgumentNullException(nameof(ownershipStore));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>
+    /// Stops and disposes the active inner Hangfire server strictly before instantiating and starting a replacement
+    /// server from <paramref name="newInnerFactory"/>. Does not signal host shutdown.
+    /// Once stopping the existing server begins, the stop/start sequence is bound to the host lifecycle token
+    /// rather than the caller's transient <paramref name="cancellationToken"/> so a client disconnect cannot leave
+    /// zero active workers.
+    /// </summary>
+    public async Task RecycleAsync(Func<IHostedService> newInnerFactory, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(newInnerFactory);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            if (Volatile.Read(ref _stopping) != 0)
+            {
+                throw new InvalidOperationException("Cannot recycle Hangfire processing server while the host is stopping.");
+            }
+
+            if (_ownershipStore.IsStandby)
+            {
+                var current = _ownershipStore.GetCurrent();
+                throw new Core.Exceptions.InstanceStandbyException(current.TargetPeerLabel, current.HandedOffAtUtc);
+            }
+
+            var lifecycleToken = Volatile.Read(ref _lifecycleCts)?.Token ?? CancellationToken.None;
+            var existing = Interlocked.Exchange(ref _activeInner, null);
+            if (existing != null)
+            {
+                _logger.LogInformation("Recycling Hangfire processing server: stopping and disposing previous instance before starting replacement.");
+                try
+                {
+                    await StopInnerSafelyAsync(existing, lifecycleToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (existing is IDisposable disposable)
+                    {
+                        disposable.Dispose();
+                    }
+                }
+            }
+
+            // Re-check ownership after awaiting stop in case the host entered Standby or began shutting down concurrently.
+            if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _stopping) != 0)
+            {
+                throw new InvalidOperationException("Hangfire server recycle aborted because the host began shutting down.");
+            }
+
+            if (_ownershipStore.IsStandby)
+            {
+                var current = _ownershipStore.GetCurrent();
+                throw new Core.Exceptions.InstanceStandbyException(current.TargetPeerLabel, current.HandedOffAtUtc);
+            }
+
+            if (_started)
+            {
+                await StartFreshInnerServerAsync(newInnerFactory, lifecycleToken).ConfigureAwait(false);
+            }
+
+            // Preserve the previous factory if starting the replacement fails so Standby <-> Active recovery stays valid.
+            _innerFactory = newInnerFactory;
+        }
+        finally
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                try
+                {
+                    _gate.Release();
+                }
+                catch (ObjectDisposedException ex)
+                {
+                    _logger.LogDebug(ex, "Hangfire server gate was disposed before release.");
+                }
+            }
+        }
     }
 
     public async Task StartAsync(CancellationToken cancellationToken)
@@ -257,9 +338,12 @@ public sealed class GracefulHangfireServerHostedService : IHostedService, IDispo
         }
     }
 
-    private async Task StartFreshInnerServerAsync(CancellationToken cancellationToken)
+    private Task StartFreshInnerServerAsync(CancellationToken cancellationToken) =>
+        StartFreshInnerServerAsync(_innerFactory, cancellationToken);
+
+    private async Task StartFreshInnerServerAsync(Func<IHostedService> factory, CancellationToken cancellationToken)
     {
-        var inner = _innerFactory()
+        var inner = factory()
             ?? throw new InvalidOperationException("Hangfire server factory returned null.");
         try
         {

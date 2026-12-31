@@ -61,6 +61,9 @@ public static class ShowcaseServiceCollectionExtensions
         services.RemoveAll<ILlmConfigurationWriter>();
         services.AddSingleton<ILlmConfigurationWriter, ShowcaseLlmConfigurationWriter>();
 
+        services.RemoveAll<ILlmWorkerConcurrencyManager>();
+        services.AddSingleton<ILlmWorkerConcurrencyManager, ShowcaseLlmWorkerConcurrencyManager>();
+
         services.RemoveAll<ISecurityOptionsConfigurationWriter>();
         services.AddSingleton<ISecurityOptionsConfigurationWriter, ShowcaseSecurityOptionsConfigurationWriter>();
 

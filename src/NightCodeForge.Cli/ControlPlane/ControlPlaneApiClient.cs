@@ -402,6 +402,32 @@ public sealed class ControlPlaneApiClient : IDisposable
             ControlPlaneJsonContext.Default.OperationsResponseDto,
             cancellationToken);
 
+    // ---- Step 12.73 Live Inference Concurrency Operations ----
+
+    public Task<ControlPlaneApiResult<ConcurrencySnapshotDto>> GetConcurrencyAsync(CancellationToken cancellationToken) =>
+        GetAsync(
+            "/api/v1/ops/concurrency",
+            ControlPlaneJsonContext.Default.ConcurrencySnapshotDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<SetConcurrencyResponseDto>> SetConcurrencyAsync(
+        SetConcurrencyRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Put,
+            "/api/v1/ops/concurrency",
+            request,
+            ControlPlaneJsonContext.Default.SetConcurrencyRequestDto,
+            ControlPlaneJsonContext.Default.SetConcurrencyResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<CancelConcurrencyResponseDto>> CancelPendingConcurrencyAsync(CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Delete,
+            "/api/v1/ops/concurrency/pending",
+            ControlPlaneJsonContext.Default.CancelConcurrencyResponseDto,
+            cancellationToken);
+
     // ---- Step 12.68C Workspace Provisioning, Settings & Memory Operations ----
 
     public Task<ControlPlaneApiResult<WorkspaceProbeResponseDto>> ProbeWorkspaceAsync(

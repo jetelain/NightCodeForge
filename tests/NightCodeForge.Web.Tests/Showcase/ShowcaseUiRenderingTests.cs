@@ -153,7 +153,7 @@ public class ShowcaseUiRenderingTests : BunitContext
         var overlayProvider = new ShowcaseOverlayProvider(true, _tempDir, null, overlay);
         var llmOptions = Options.Create(new LlmProviderOptions { ProviderType = LlmProviderType.OllamaRouter, MaxConcurrentInferenceTasks = 2 });
         var telemetry = new InMemoryOperationsTelemetryService(NullLogger<InMemoryOperationsTelemetryService>.Instance);
-        using var workerState = new WorkerStateService(telemetry, new NightCodeForge.Core.Inference.StaticOptionsMonitor<LlmProviderOptions>(llmOptions.Value));
+        using var workerState = WorkerStateTestHelper.Create(telemetry, llmOptions);
         var taskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
         var hydrator = new ShowcaseTelemetryHydrator(
             db,

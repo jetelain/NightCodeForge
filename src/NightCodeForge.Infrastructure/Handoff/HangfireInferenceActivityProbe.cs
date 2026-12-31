@@ -8,7 +8,7 @@ namespace NightCodeForge.Infrastructure.Handoff;
 /// <summary>
 /// Default Hangfire inference activity probe used in Hangfire-free hosts (tests, CLI).
 /// </summary>
-public sealed class NoOpHangfireInferenceActivityProbe : IHangfireInferenceActivityProbe
+public sealed class NoOpHangfireInferenceActivityProbe : IHangfireInferenceActivityProbe, IHangfireInferenceQueueCountsProbe
 {
     public static NoOpHangfireInferenceActivityProbe Instance { get; } = new();
 
@@ -18,15 +18,18 @@ public sealed class NoOpHangfireInferenceActivityProbe : IHangfireInferenceActiv
 
     public Task<IReadOnlyList<string>> GetProcessingInferenceJobIdsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<string>>([]);
+
+    public HangfireInferenceQueueCounts GetInferenceQueueCounts() => new(0, 0);
 }
 
 /// <summary>
 /// Queries Hangfire <see cref="JobStorage"/> monitoring API for jobs currently in
 /// <c>Processing</c> state on active <see cref="HangfireQueues.InferenceQueues"/> servers.
 /// </summary>
-public sealed class HangfireInferenceActivityProbe : IHangfireInferenceActivityProbe
+public sealed class HangfireInferenceActivityProbe : IHangfireInferenceActivityProbe, IHangfireInferenceQueueCountsProbe
 {
     private const int MaxProcessingJobsToInspect = 100;
+    private const int ProcessingPageSize = 100;
 
     private static readonly HashSet<string> InferenceQueueSet = new(
         HangfireQueues.InferenceQueues,
@@ -96,5 +99,78 @@ public sealed class HangfireInferenceActivityProbe : IHangfireInferenceActivityP
         }
 
         return Task.FromResult<IReadOnlyList<string>>(activeJobIds);
+    }
+
+    public HangfireInferenceQueueCounts GetInferenceQueueCounts()
+    {
+        var monitoring = _jobStorage.GetMonitoringApi();
+
+        long enqueuedCount = 0;
+        var queues = monitoring.Queues();
+        if (queues != null)
+        {
+            foreach (var queue in queues)
+            {
+                if (queue != null &&
+                    !string.IsNullOrWhiteSpace(queue.Name) &&
+                    InferenceQueueSet.Contains(queue.Name))
+                {
+                    enqueuedCount += Math.Max(0, queue.Length);
+                }
+            }
+        }
+
+        var servers = monitoring.Servers();
+        var activeInferenceServers = servers == null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : servers
+                .Where(s => s != null &&
+                            !string.IsNullOrWhiteSpace(s.Name) &&
+                            s.Queues != null &&
+                            s.Queues.Any(q => InferenceQueueSet.Contains(q)))
+                .Select(s => s.Name)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var totalProcessing = monitoring.ProcessingCount();
+        int processingCount = 0;
+        int offset = 0;
+
+        while (offset < totalProcessing)
+        {
+            var page = monitoring.ProcessingJobs(offset, ProcessingPageSize);
+            if (page == null || page.Count == 0)
+            {
+                break;
+            }
+
+            foreach (var (_, dto) in page)
+            {
+                if (dto == null || !dto.InProcessingState)
+                {
+                    continue;
+                }
+
+                var isInferenceQueue = !string.IsNullOrWhiteSpace(dto.Job?.Queue) &&
+                                       InferenceQueueSet.Contains(dto.Job.Queue);
+                var isInferenceServer = !string.IsNullOrWhiteSpace(dto.ServerId) &&
+                                        activeInferenceServers.Contains(dto.ServerId);
+
+                if (isInferenceQueue || isInferenceServer)
+                {
+                    processingCount++;
+                }
+            }
+
+            if (page.Count < ProcessingPageSize)
+            {
+                break;
+            }
+
+            offset += page.Count;
+        }
+
+        return new HangfireInferenceQueueCounts(
+            ProcessingJobCount: processingCount,
+            EnqueuedJobCount: (int)Math.Min(int.MaxValue, enqueuedCount));
     }
 }

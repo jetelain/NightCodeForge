@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Options;
 using NightCodeForge.Agents.Inference;
+using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
@@ -58,6 +59,8 @@ public class WorkerStateService : IWorkerStateService, IDisposable
 {
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly IOptionsMonitor<LlmProviderOptions> _llmOptions;
+    private readonly ILlmWorkerConcurrencyManager _concurrencyManager;
+    private readonly IDisposable? _llmOptionsSubscription;
     private readonly object _lock = new();
     private readonly Dictionary<int, string?> _lastTelemetryStageByTask = new();
     private WorkerStatusSnapshot _current;
@@ -65,6 +68,7 @@ public class WorkerStateService : IWorkerStateService, IDisposable
     private int? _pendingQuestionCountOverride;
     private int? _pendingReviewCountOverride;
     private int? _configuredWorkerCountOverride;
+    private int? _liveConfiguredWorkerCount;
 
     public int? ActiveTaskId => Current.ActiveTaskId;
     public IReadOnlyList<int> ActiveTaskIds => Current.ActiveTasks.Select(t => t.TaskId).ToList();
@@ -75,13 +79,15 @@ public class WorkerStateService : IWorkerStateService, IDisposable
         get
         {
             int? overrideCount;
+            int? liveConfigured;
             lock (_lock)
             {
                 overrideCount = _configuredWorkerCountOverride;
+                liveConfigured = _liveConfiguredWorkerCount;
             }
 
             return Math.Clamp(
-                overrideCount ?? _llmOptions.CurrentValue?.MaxConcurrentInferenceTasks ?? LlmProviderOptions.MinConcurrentInferenceTasks,
+                overrideCount ?? liveConfigured ?? _llmOptions.CurrentValue?.MaxConcurrentInferenceTasks ?? LlmProviderOptions.MinConcurrentInferenceTasks,
                 LlmProviderOptions.MinConcurrentInferenceTasks,
                 LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
         }
@@ -91,14 +97,18 @@ public class WorkerStateService : IWorkerStateService, IDisposable
 
     public WorkerStateService(
         IOperationsTelemetryService telemetryService,
-        IOptionsMonitor<LlmProviderOptions> llmOptions)
+        IOptionsMonitor<LlmProviderOptions> llmOptions,
+        ILlmWorkerConcurrencyManager concurrencyManager)
     {
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _llmOptions = llmOptions ?? throw new ArgumentNullException(nameof(llmOptions));
+        _concurrencyManager = concurrencyManager ?? throw new ArgumentNullException(nameof(concurrencyManager));
         _telemetryService.OnActiveTaskChanged += HandleTelemetryActiveTaskChanged;
         _telemetryService.OnActiveTasksChanged += HandleTelemetryActiveTasksChanged;
         _telemetryService.OnPendingCountsChanged += HandleTelemetryPendingCountsChanged;
         _telemetryService.OnModelPreloadChanged += HandleTelemetryModelPreloadChanged;
+        _concurrencyManager.ConcurrencyChanged += HandleConcurrencyChanged;
+        _llmOptionsSubscription = _llmOptions.OnChange(HandleLlmOptionsChanged);
 
         var configuredWorkers = ConfiguredWorkerCount;
         var activeTasks = GetTelemetryActiveTasks();
@@ -755,11 +765,57 @@ public class WorkerStateService : IWorkerStateService, IDisposable
         OnWorkerStateChanged?.Invoke();
     }
 
+    private void HandleLlmOptionsChanged(LlmProviderOptions options)
+    {
+        if (options == null)
+        {
+            return;
+        }
+
+        UpdateLiveConfiguredWorkerCount(options.MaxConcurrentInferenceTasks);
+    }
+
+    private void HandleConcurrencyChanged(LlmWorkerConcurrencySnapshot snapshot)
+    {
+        if (snapshot == null)
+        {
+            return;
+        }
+
+        UpdateLiveConfiguredWorkerCount(snapshot.ConfiguredWorkerCount);
+    }
+
+    private void UpdateLiveConfiguredWorkerCount(int configuredWorkerCount)
+    {
+        bool changed = false;
+        lock (_lock)
+        {
+            _liveConfiguredWorkerCount = Math.Clamp(
+                configuredWorkerCount,
+                LlmProviderOptions.MinConcurrentInferenceTasks,
+                LlmProviderOptions.MaxConcurrentInferenceTasksLimit);
+
+            var effectiveConfigured = ConfiguredWorkerCount;
+            if (_current.ConfiguredWorkerCount != effectiveConfigured)
+            {
+                _current = _current with { ConfiguredWorkerCount = effectiveConfigured };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            OnWorkerStateChanged?.Invoke();
+        }
+    }
+
     public void Dispose()
     {
         _telemetryService.OnActiveTaskChanged -= HandleTelemetryActiveTaskChanged;
         _telemetryService.OnActiveTasksChanged -= HandleTelemetryActiveTasksChanged;
         _telemetryService.OnPendingCountsChanged -= HandleTelemetryPendingCountsChanged;
         _telemetryService.OnModelPreloadChanged -= HandleTelemetryModelPreloadChanged;
+        _concurrencyManager.ConcurrencyChanged -= HandleConcurrencyChanged;
+        _llmOptionsSubscription?.Dispose();
     }
 }

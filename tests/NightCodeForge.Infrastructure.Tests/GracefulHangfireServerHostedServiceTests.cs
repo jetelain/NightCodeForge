@@ -480,4 +480,243 @@ public class GracefulHangfireServerHostedServiceTests
             Hangfire.Logging.LogProvider.SetCurrentLogProvider(null);
         }
     }
+
+    [Fact]
+    public async Task RecycleAsync_StopsAndDisposesOldBeforeStartingNew_WithoutSignalingHostShutdown()
+    {
+        var events = new List<string>();
+        var cancellationManager = new TaskCancellationManager(NullLogger<TaskCancellationManager>.Instance);
+
+        IHostedService CreateTrackedServer(string label)
+        {
+            var mock = new Mock<IHostedService>();
+            mock.Setup(s => s.StartAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => events.Add($"start:{label}"))
+                .Returns(Task.CompletedTask);
+            mock.Setup(s => s.StopAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => events.Add($"stop:{label}"))
+                .Returns(Task.CompletedTask);
+            mock.As<IDisposable>().Setup(d => d.Dispose())
+                .Callback(() => events.Add($"dispose:{label}"));
+            return mock.Object;
+        }
+
+        using var wrapper = new GracefulHangfireServerHostedService(
+            () => CreateTrackedServer("v1"),
+            cancellationManager,
+            StaticActiveInstanceOwnershipStore.Instance,
+            _logger);
+
+        await wrapper.StartAsync(CancellationToken.None);
+        await wrapper.RecycleAsync(() => CreateTrackedServer("v2"), CancellationToken.None);
+
+        Assert.Equal(["start:v1", "stop:v1", "dispose:v1", "start:v2"], events);
+        Assert.False(cancellationManager.IsHostShuttingDown);
+    }
+
+    [Fact]
+    public async Task RecycleAsync_UpdatesFactoryForSubsequentStandbyToActiveRestart()
+    {
+        var ownershipStore = new MutableOwnershipStore(InstanceOwnershipState.Active);
+        var events = new List<string>();
+
+        IHostedService CreateTrackedServer(string label)
+        {
+            var mock = new Mock<IHostedService>();
+            mock.Setup(s => s.StartAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => events.Add($"start:{label}"))
+                .Returns(Task.CompletedTask);
+            mock.Setup(s => s.StopAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => events.Add($"stop:{label}"))
+                .Returns(Task.CompletedTask);
+            return mock.Object;
+        }
+
+        using var wrapper = new GracefulHangfireServerHostedService(
+            () => CreateTrackedServer("initial"),
+            _cancellationManagerMock.Object,
+            ownershipStore,
+            _logger);
+
+        await wrapper.StartAsync(CancellationToken.None);
+        await wrapper.RecycleAsync(() => CreateTrackedServer("resized"), CancellationToken.None);
+
+        ownershipStore.SetStateWithoutEvent(InstanceOwnershipState.Standby);
+        await wrapper.HandleOwnershipChangedAsync(new InstanceOwnershipRecord { State = InstanceOwnershipState.Standby });
+
+        ownershipStore.SetStateWithoutEvent(InstanceOwnershipState.Active);
+        await wrapper.HandleOwnershipChangedAsync(InstanceOwnershipRecord.CreateActive());
+
+        Assert.Equal(["start:initial", "stop:initial", "start:resized", "stop:resized", "start:resized"], events);
+    }
+
+    [Fact]
+    public async Task RecycleAsync_WhenStandby_ThrowsInstanceStandbyAndDoesNotStartReplacement()
+    {
+        var ownershipStore = new MutableOwnershipStore(InstanceOwnershipState.Standby);
+        var factoryCalls = 0;
+
+        using var wrapper = new GracefulHangfireServerHostedService(
+            () => _innerMock.Object,
+            _cancellationManagerMock.Object,
+            ownershipStore,
+            _logger);
+
+        await wrapper.StartAsync(CancellationToken.None);
+        await Assert.ThrowsAsync<NightCodeForge.Core.Exceptions.InstanceStandbyException>(
+            () => wrapper.RecycleAsync(() =>
+            {
+                factoryCalls++;
+                return _innerMock.Object;
+            }, CancellationToken.None));
+
+        Assert.Equal(0, factoryCalls);
+    }
+
+    [Fact]
+    public async Task RecycleAsync_AfterHostStop_ThrowsInvalidOperationException()
+    {
+        using var wrapper = new GracefulHangfireServerHostedService(
+            () => _innerMock.Object,
+            _cancellationManagerMock.Object,
+            StaticActiveInstanceOwnershipStore.Instance,
+            _logger);
+
+        await wrapper.StartAsync(CancellationToken.None);
+        await wrapper.StopAsync(CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => wrapper.RecycleAsync(() => _innerMock.Object, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task RecycleAsync_CallerCancellationDuringStop_DoesNotPreventStartingReplacement()
+    {
+        var events = new List<string>();
+        var callerCts = new CancellationTokenSource();
+        var cancellationManager = new TaskCancellationManager(NullLogger<TaskCancellationManager>.Instance);
+
+        var oldServer = new Mock<IHostedService>();
+        oldServer.Setup(s => s.StartAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => events.Add("start:old"))
+            .Returns(Task.CompletedTask);
+        oldServer.Setup(s => s.StopAsync(It.IsAny<CancellationToken>()))
+            .Callback<CancellationToken>(ct =>
+            {
+                events.Add("stop:old");
+                // Simulate HTTP client disconnecting mid-stop while host is still healthy
+                callerCts.Cancel();
+                Assert.False(ct.IsCancellationRequested);
+            })
+            .Returns(Task.CompletedTask);
+        oldServer.As<IDisposable>().Setup(d => d.Dispose())
+            .Callback(() => events.Add("dispose:old"));
+
+        var newServer = new Mock<IHostedService>();
+        newServer.Setup(s => s.StartAsync(It.IsAny<CancellationToken>()))
+            .Callback<CancellationToken>(ct =>
+            {
+                Assert.False(ct.IsCancellationRequested);
+                events.Add("start:new");
+            })
+            .Returns(Task.CompletedTask);
+
+        using var wrapper = new GracefulHangfireServerHostedService(
+            () => oldServer.Object,
+            cancellationManager,
+            StaticActiveInstanceOwnershipStore.Instance,
+            _logger);
+
+        await wrapper.StartAsync(CancellationToken.None);
+        await wrapper.RecycleAsync(() => newServer.Object, callerCts.Token);
+
+        Assert.Equal(["start:old", "stop:old", "dispose:old", "start:new"], events);
+        Assert.False(cancellationManager.IsHostShuttingDown);
+    }
+
+    [Fact]
+    public async Task RecycleAsync_WhenReplacementStartFails_PreservesPreviousFactoryForStandbyRecovery()
+    {
+        var ownershipStore = new MutableOwnershipStore(InstanceOwnershipState.Active);
+        var events = new List<string>();
+
+        IHostedService CreateWorkingServer(string label)
+        {
+            var mock = new Mock<IHostedService>();
+            mock.Setup(s => s.StartAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => events.Add($"start:{label}"))
+                .Returns(Task.CompletedTask);
+            mock.Setup(s => s.StopAsync(It.IsAny<CancellationToken>()))
+                .Callback(() => events.Add($"stop:{label}"))
+                .Returns(Task.CompletedTask);
+            return mock.Object;
+        }
+
+        var shouldFail = true;
+        using var wrapper = new GracefulHangfireServerHostedService(
+            () => CreateWorkingServer("good"),
+            _cancellationManagerMock.Object,
+            ownershipStore,
+            _logger);
+
+        await wrapper.StartAsync(CancellationToken.None);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => wrapper.RecycleAsync(() =>
+        {
+            var bad = new Mock<IHostedService>();
+            bad.Setup(s => s.StartAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => shouldFail ? Task.FromException(new InvalidOperationException("boom")) : Task.CompletedTask);
+            return bad.Object;
+        }, CancellationToken.None));
+
+        // Standby -> Active recovery must still use the previous working factory ("good")
+        ownershipStore.SetStateWithoutEvent(InstanceOwnershipState.Active);
+        await wrapper.HandleOwnershipChangedAsync(InstanceOwnershipRecord.CreateActive());
+
+        Assert.Equal(["start:good", "stop:good", "start:good"], events);
+    }
+
+    [Fact]
+    public async Task AddNightCodeForgeHangfireServers_UtilityWorkerIsNotRecycledWhenScalingInferenceConcurrency()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Logging.ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton<ITaskCancellationManager, TaskCancellationManager>();
+        services.AddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
+        services.AddNightCodeForgeHangfire("Data Source=:memory:;");
+        services.AddNightCodeForgeHangfireServers(inferenceWorkerCount: 1);
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"ncf-hf-util-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var sp = services.BuildServiceProvider();
+            var hostedServices = sp.GetServices<IHostedService>().OfType<GracefulHangfireServerHostedService>().ToList();
+            Assert.Equal(2, hostedServices.Count);
+
+            var handle = sp.GetRequiredService<ILlmInferenceHangfireServerHandle>();
+            var holder = (LlmInferenceHangfireServerHolder)handle;
+
+            // Replace both inner factories isn't needed — verify holder strictly captured index 0 (NCF-LLM-Inference-Worker)
+            // and never index 1 (NCF-Utility-Worker) by checking recycle only runs on hostedServices[0] while hostedServices[1] stays idle/unstopped.
+            var utilField = typeof(GracefulHangfireServerHostedService)
+                .GetField("_innerFactory", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var utilFactoryBefore = utilField.GetValue(hostedServices[1]);
+            var llmFactoryBefore = utilField.GetValue(hostedServices[0]);
+
+            await handle.RecycleAsync(3, CancellationToken.None);
+
+            Assert.Same(utilFactoryBefore, utilField.GetValue(hostedServices[1]));
+            Assert.NotSame(llmFactoryBefore, utilField.GetValue(hostedServices[0]));
+        }
+        finally
+        {
+            Hangfire.Logging.LogProvider.SetCurrentLogProvider(null);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
 }

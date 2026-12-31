@@ -137,4 +137,7 @@ public static class ControlPlaneErrorCodes
     public const string TriageRunNotFound = "TRIAGE_RUN_NOT_FOUND";
     public const string ProposalNotFound = "PROPOSAL_NOT_FOUND";
     public const string ProposalConflict = "PROPOSAL_CONFLICT";
+    public const string InferenceActive = "INFERENCE_ACTIVE";
+    public const string InvalidWorkerCount = "INVALID_WORKER_COUNT";
+    public const string NoPendingChange = "NO_PENDING_CHANGE";
 }

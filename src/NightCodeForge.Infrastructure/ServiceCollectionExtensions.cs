@@ -195,6 +195,7 @@ public static class ServiceCollectionExtensions
         // 14. Handoff Mode Core & Bundle Engine
         services.TryAddSingleton<IOperationsPauseProbe, OperationsControlPauseProbe>();
         services.TryAddSingleton<IHangfireInferenceActivityProbe>(NoOpHangfireInferenceActivityProbe.Instance);
+        services.TryAddSingleton<IHangfireInferenceQueueCountsProbe>(NoOpHangfireInferenceActivityProbe.Instance);
         services.TryAddSingleton<IIdeationActivityProbe>(NoOpIdeationActivityProbe.Instance);
         services.TryAddSingleton<ISqliteSnapshotService, SqliteSnapshotService>();
         services.TryAddSingleton<ITargetDatabaseClassifier, TargetDatabaseClassifier>();

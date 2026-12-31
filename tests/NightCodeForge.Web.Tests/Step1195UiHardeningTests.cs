@@ -334,6 +334,7 @@ public sealed class Step1195UiHardeningTests : BunitContext
         Services.AddSingleton(probeMock.Object);
         Services.AddSingleton<IOpenAiModelAllowlistCache>(allowlistCache);
         Services.AddSingleton(configWriterMock.Object);
+        Services.AddSingleton<NightCodeForge.Core.Concurrency.ILlmWorkerConcurrencyManager>(new NightCodeForge.Web.Tests.Fixtures.FakeLlmWorkerConcurrencyManager());
         Services.AddSingleton<IOptionsMonitor<LlmProviderOptions>>(new StaticOptionsMonitor<LlmProviderOptions>(initialOptions));
         Services.AddSingleton(reconciliationMock.Object);
         Services.AddSingleton<IApiKeySecretStore>(secretStore);

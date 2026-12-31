@@ -85,6 +85,10 @@ namespace NightCodeForge.Cli.ControlPlane;
 [JsonSerializable(typeof(SseQuestionPayloadDto))]
 [JsonSerializable(typeof(SseErrorPayloadDto))]
 [JsonSerializable(typeof(SseCompletedPayloadDto))]
+[JsonSerializable(typeof(ConcurrencySnapshotDto))]
+[JsonSerializable(typeof(SetConcurrencyRequestDto))]
+[JsonSerializable(typeof(SetConcurrencyResponseDto))]
+[JsonSerializable(typeof(CancelConcurrencyResponseDto))]
 internal sealed partial class ControlPlaneJsonContext : JsonSerializerContext
 {
 }
