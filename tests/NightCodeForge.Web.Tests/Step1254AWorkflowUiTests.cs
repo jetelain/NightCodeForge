@@ -176,7 +176,7 @@ public class Step1254AWorkflowUiTests : BunitContext
             _taskRepo,
             _workspaceRepo,
             new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(),
-            Mock.Of<IGitWorkspaceManager>(),
+            new TaskDiffReader(_taskRepo, _workspaceRepo, Mock.Of<IGitWorkspaceManager>(), NullLogger<TaskDiffReader>.Instance),
             Mock.Of<IGitHubPullRequestDeliveryService>(),
             orchestrator,
             markdownSync,

@@ -181,6 +181,11 @@ public static class CliInstanceResolver
 
     public static bool IsLiveWebInstanceRunning(
         CliResolvedInstance instance,
+        out InstanceLifecycleState? liveState) =>
+        IsLiveWebInstanceRunning(instance, new SystemProcessLivenessChecker(), out liveState);
+
+    public static bool IsLiveWebInstanceRunning(
+        CliResolvedInstance instance,
         IProcessLivenessChecker livenessChecker,
         out InstanceLifecycleState? liveState)
     {

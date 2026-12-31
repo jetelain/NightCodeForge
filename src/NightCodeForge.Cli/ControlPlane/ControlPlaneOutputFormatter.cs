@@ -1,0 +1,268 @@
+using System.Text;
+using System.Text.Json;
+
+namespace NightCodeForge.Cli.ControlPlane;
+
+/// <summary>
+/// Formats control-plane responses as deterministic camelCase JSON (via <see cref="ControlPlaneJsonContext"/>)
+/// or concise human-readable terminal summaries.
+/// </summary>
+public static class ControlPlaneOutputFormatter
+{
+    public static string FormatJson(StatusResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.StatusResponseDto);
+
+    public static string FormatJson(WorkspacesResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.WorkspacesResponseDto);
+
+    public static string FormatJson(WorkspaceDetailDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.WorkspaceDetailDto);
+
+    public static string FormatJson(TasksResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TasksResponseDto);
+
+    public static string FormatJson(TaskDetailDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskDetailDto);
+
+    public static string FormatJson(TaskLogsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskLogsResponseDto);
+
+    public static string FormatJson(TaskDiffResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskDiffResponseDto);
+
+    public static string FormatJson(TaskConversationsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskConversationsResponseDto);
+
+    public static string FormatJson(DoctorResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DoctorResponseDto);
+
+    public static string FormatStatus(StatusResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"NightCodeForge v{dto.Version} ({dto.ListeningUrl})");
+        sb.AppendLine($"Ownership: {dto.OwnershipState} | Operations Paused: {dto.OperationsPaused} | Air-Gapped: {dto.AirGappedMode}");
+        sb.AppendLine($"Workers: {dto.ActiveWorkerCount} (Hangfire Available: {dto.HangfireAvailable}) | In-Flight: {dto.InFlightCount} | Waiting: {dto.WaitingForHumanCount}");
+
+        if (dto.Queues.Count > 0)
+        {
+            sb.AppendLine("Queues:");
+            foreach (var q in dto.Queues)
+            {
+                sb.AppendLine($"  - {q.Name,-20} enqueued={q.Enqueued} processing={q.Processing} scheduled={q.Scheduled}");
+            }
+        }
+
+        sb.AppendLine($"Backlog: {FormatCounts(dto.StatusCounts)}");
+        if (dto.InternalCounts.Values.Any(v => v > 0))
+        {
+            sb.AppendLine($"Internal: {FormatCounts(dto.InternalCounts)}");
+        }
+
+        AppendCompactTaskSection(sb, "In-Flight Tasks", dto.InFlightTasks);
+        AppendCompactTaskSection(sb, "Waiting For Human", dto.WaitingForHumanTasks);
+        AppendCompactTaskSection(sb, "Failed Tasks", dto.FailedTasks);
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatWorkspaces(WorkspacesResponseDto dto)
+    {
+        if (dto.Workspaces.Count == 0)
+        {
+            return "No workspaces registered.";
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("ID   NAME                 IN-FLIGHT  REVIEW  WAITING  MODE              REPO PATH");
+        foreach (var w in dto.Workspaces)
+        {
+            sb.AppendLine($"{w.Id,-4} {Truncate(w.Name, 20),-20} {w.InFlightCount,-10} {w.PendingReviewTaskCount,-7} {w.WaitingForHumanTaskCount,-8} {Truncate(w.ExecutionMode, 17),-17} {w.RepositoryPath}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatWorkspaceDetail(WorkspaceDetailDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Workspace #{dto.Id}: {dto.Name}");
+        sb.AppendLine($"  Repository:  {dto.RepositoryPath}");
+        sb.AppendLine($"  Base Branch: {dto.DefaultBaseBranch}");
+        sb.AppendLine($"  Mode:        {dto.ExecutionMode} | Skills: {dto.GlobalSkillsInjectionMode}");
+        if (!string.IsNullOrWhiteSpace(dto.ContainerImage))
+        {
+            sb.AppendLine($"  Container:   {dto.ContainerImage} ({dto.ContainerName ?? "auto"})");
+        }
+        sb.AppendLine($"  Timeouts:    build={dto.BuildTimeoutSeconds?.ToString() ?? "default"}s test={dto.TestTimeoutSeconds?.ToString() ?? "default"}s");
+        sb.AppendLine($"  GitHub:      enabled={dto.GitHub.Enabled} repo={dto.GitHub.RepositoryOwner ?? "-"}/{dto.GitHub.RepositoryName ?? "-"} triage={dto.GitHub.IssueTriageEnabled} pr={dto.GitHub.PullRequestDeliveryEnabled} mirror={dto.GitHub.TaskMirroringEnabled}");
+        sb.AppendLine($"  Tasks:       in-flight={dto.InFlightCount} review={dto.PendingReviewTaskCount} waiting={dto.WaitingForHumanTaskCount} | {FormatCounts(dto.StatusCounts)}");
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatTasks(TasksResponseDto dto)
+    {
+        if (dto.Tasks.Count == 0)
+        {
+            return "No matching tasks.";
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine("ID    WS   KIND  STATUS       STAGE              WAIT  TITLE");
+        foreach (var t in dto.Tasks)
+        {
+            var wait = t.IsWaitingForHuman ? "yes" : "no";
+            sb.AppendLine($"{t.Id,-5} {t.WorkspaceId,-4} {t.Kind,-5} {t.Status,-12} {Truncate(t.CurrentStageId, 18),-18} {wait,-5} {Truncate(t.Title, 60)}");
+        }
+        if (dto.TotalCount > dto.Tasks.Count)
+        {
+            sb.AppendLine($"Showing {dto.Tasks.Count} of {dto.TotalCount} tasks (limit={dto.Limit}).");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatTaskDetail(TaskDetailDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Task #{dto.Id} [{dto.Kind}]: {dto.Title}");
+        sb.AppendLine($"  Workspace: #{dto.WorkspaceId} ({dto.WorkspaceName ?? "-"}) | Status: {dto.Status} | Executed: {dto.HasExecutionRun} | Waiting: {dto.IsWaitingForHuman}");
+        sb.AppendLine($"  Workflow:  {dto.WorkflowCode ?? "-"} (#{dto.WorkflowId?.ToString() ?? "-"}) | Stage: {dto.CurrentStageId} | Retries: {dto.Retries.WorkflowRetryCount}/{dto.Retries.MaxRetries?.ToString() ?? "-"}");
+        sb.AppendLine($"  Branches:  {dto.BaseBranch} <- {dto.FeatureBranch}" + (dto.SquashCommitSha != null ? $" (squash: {dto.SquashCommitSha})" : string.Empty));
+        if (dto.ParentTaskId.HasValue) sb.AppendLine($"  Parent:    #{dto.ParentTaskId.Value}");
+        if (dto.ChildTaskIds.Count > 0) sb.AppendLine($"  Children:  {string.Join(", ", dto.ChildTaskIds.Select(id => $"#{id}"))} (blocking={dto.BlockingChildCount})");
+        if (dto.DependsOn.Count > 0) sb.AppendLine($"  DependsOn: {string.Join(", ", dto.DependsOn.Select(id => $"#{id}"))}");
+        if (dto.BlockedByTaskIds.Count > 0) sb.AppendLine($"  BlockedBy: {string.Join(", ", dto.BlockedByTaskIds.Select(id => $"#{id}"))}");
+
+        var m = dto.QualityGateMetrics;
+        sb.AppendLine($"  Coverage:  {m.Coverage.BaselinePercent:0.00}% -> {m.Coverage.CurrentPercent:0.00}% (raw: {m.Coverage.BaselineLineRate?.ToString() ?? "-"} -> {m.Coverage.CurrentLineRate?.ToString() ?? "-"}, delta: {m.Coverage.Delta?.ToString() ?? "-"})");
+        sb.AppendLine($"  Tests:     total={m.Tests.CurrentTotal} (baseline={m.Tests.BaselineTotal?.ToString() ?? "-"}) passed={m.Tests.Passed} failed={m.Tests.Failed} duration={m.Tests.DurationMs}ms");
+        sb.AppendLine($"  Warnings:  {m.Warnings.Baseline} -> {m.Warnings.Current} (delta={m.Warnings.Delta})");
+        sb.AppendLine($"  SAST:      {m.Sast.GateStatus ?? m.Sast.OverallStatus} (blocking={m.Sast.BlockingCount}, advisory={m.Sast.AdvisoryCount})");
+
+        if (dto.StageExecutions.Count > 0)
+        {
+            sb.AppendLine("  Stage Executions:");
+            foreach (var r in dto.StageExecutions)
+            {
+                sb.AppendLine($"    - {r.StageId} [{r.StageKind}] {r.Status} ({r.DurationMs}ms, model={r.ModelName}, tokens={r.TotalTokens})");
+            }
+        }
+
+        if (dto.Questions.Count > 0)
+        {
+            sb.AppendLine("  Questions:");
+            foreach (var q in dto.Questions)
+            {
+                sb.AppendLine($"    - Q#{q.Id} [{q.Status}] ({q.StageId}): {Truncate(q.Prompt, 100)}");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatTaskLogs(TaskLogsResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Task #{dto.TaskId} Logs ({dto.Logs.Count}/{dto.TotalMatching}):");
+        foreach (var l in dto.Logs)
+        {
+            sb.AppendLine($"[{l.Timestamp:O}] [{l.Level}] [{l.StageId ?? "-"}] {l.Message}");
+        }
+
+        if (dto.StageOutputs.Count > 0)
+        {
+            sb.AppendLine("Deterministic Stage Outputs:");
+            foreach (var s in dto.StageOutputs)
+            {
+                sb.AppendLine($"  [{s.StageId}] cmd={s.Command ?? string.Join("; ", s.Commands)} (truncated={s.Truncated})");
+                if (!string.IsNullOrEmpty(s.Output))
+                {
+                    sb.AppendLine(s.Output);
+                }
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatTaskDiff(TaskDiffResponseDto dto, bool statOnly)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Task #{dto.TaskId} Diff ({dto.Provenance}, base={dto.BaseBranch}, +{dto.TotalAdditions}/-{dto.TotalDeletions}, {dto.Files.Count} files)");
+        foreach (var f in dto.Files)
+        {
+            sb.AppendLine($"  {f.ChangeType,-8} +{f.Additions,-4} -{f.Deletions,-4} {f.Path}");
+            if (!statOnly)
+            {
+                if (!string.IsNullOrEmpty(f.OldContent))
+                {
+                    sb.AppendLine("    --- old ---");
+                    sb.AppendLine(Indent(f.OldContent, "    - "));
+                }
+                if (!string.IsNullOrEmpty(f.NewContent))
+                {
+                    sb.AppendLine("    +++ new +++");
+                    sb.AppendLine(Indent(f.NewContent, "    + "));
+                }
+            }
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatTaskConversations(TaskConversationsResponseDto dto)
+    {
+        if (dto.Conversations.Count == 0)
+        {
+            return $"No stage conversations recorded for task #{dto.TaskId}.";
+        }
+
+        var sb = new StringBuilder();
+        foreach (var c in dto.Conversations)
+        {
+            sb.AppendLine($"Conversation #{c.ConversationId} stage={c.StageId} attempt={c.AttemptIndex} status={c.Status} model={c.ModelName ?? "-"} turns={c.Turns.Count}/{c.TotalTurns}");
+            foreach (var t in c.Turns)
+            {
+                var summary = !string.IsNullOrWhiteSpace(t.ToolName)
+                    ? $"tool={t.ToolName} err={t.IsError}"
+                    : Truncate(t.Text ?? string.Empty, 120);
+                sb.AppendLine($"  [{t.TurnIndex}] {t.Role}: {summary}");
+            }
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatDoctor(DoctorResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Environment Doctor ({dto.ScopeKind}) — {(dto.IsHealthy ? "HEALTHY" : "UNHEALTHY")}");
+        foreach (var c in dto.Checks)
+        {
+            sb.AppendLine($"  [{c.Status,-7}] {c.Category} / {c.Name}: {c.Summary}");
+            if (!string.IsNullOrWhiteSpace(c.RemediationHint))
+            {
+                sb.AppendLine($"            Hint: {c.RemediationHint}");
+            }
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string FormatCounts(IReadOnlyDictionary<string, int> counts) =>
+        string.Join(" ", counts.Select(kvp => $"{kvp.Key}={kvp.Value}"));
+
+    private static void AppendCompactTaskSection(StringBuilder sb, string title, IReadOnlyList<CompactTaskDto> tasks)
+    {
+        if (tasks.Count == 0)
+        {
+            return;
+        }
+
+        sb.AppendLine($"{title}:");
+        foreach (var t in tasks)
+        {
+            sb.AppendLine($"  - #{t.Id} [{t.WorkspaceName}] {t.Status} ({t.CurrentStageId}): {Truncate(t.Title, 70)}");
+        }
+    }
+
+    private static string Truncate(string value, int maxLen) =>
+        value.Length <= maxLen ? value : value[..(maxLen - 1)] + "…";
+
+    private static string Indent(string text, string prefix) =>
+        string.Join(Environment.NewLine, text.Split('\n').Select(line => prefix + line.TrimEnd('\r')));
+}

@@ -90,6 +90,14 @@ public interface ITaskRepository
         int taskId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns all <see cref="ConversationType.StageRun"/> conversations for <paramref name="taskId"/>
+    /// with their turns eagerly loaded and ordered chronologically.
+    /// </summary>
+    Task<IReadOnlyList<Conversation>> GetStageConversationsWithTurnsAsync(
+        int taskId,
+        CancellationToken cancellationToken = default);
+
     Task<Conversation?> GetConversationWithTurnsAsync(
         int conversationId,
         CancellationToken cancellationToken = default);
@@ -822,6 +830,27 @@ public class InMemoryTaskRepository : ITaskRepository
                 .Where(c => c.TaskId == taskId && c.ConversationType == ConversationType.StageRun)
                 .OrderBy(c => c.StartedAt)
                 .ThenBy(c => c.AttemptIndex)
+                .ToList();
+            return Task.FromResult<IReadOnlyList<Conversation>>(list);
+        }
+    }
+
+    public Task<IReadOnlyList<Conversation>> GetStageConversationsWithTurnsAsync(
+        int taskId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_lock)
+        {
+            var list = _conversations.Values
+                .Where(c => c.TaskId == taskId && c.ConversationType == ConversationType.StageRun)
+                .OrderBy(c => c.StartedAt)
+                .ThenBy(c => c.AttemptIndex)
+                .Select(c =>
+                {
+                    c.Turns = c.Turns.OrderBy(t => t.TurnIndex).ToList();
+                    return c;
+                })
                 .ToList();
             return Task.FromResult<IReadOnlyList<Conversation>>(list);
         }

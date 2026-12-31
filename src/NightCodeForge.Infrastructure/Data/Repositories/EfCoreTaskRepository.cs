@@ -41,6 +41,8 @@ public class EfCoreTaskRepository : ITaskRepository
             .Include(i => i.Workflow)
                 .ThenInclude(w => w!.Stages)
             .Include(i => i.Dependencies)
+            .Include(i => i.DependentTasks)
+            .Include(i => i.ChildTasks)
             .Include(i => i.Questions)
             .Include(i => i.Checkpoints)
             .Include(i => i.ExecutionRecords)
@@ -817,6 +819,21 @@ public class EfCoreTaskRepository : ITaskRepository
         await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
         return await context.Conversations
             .AsNoTracking()
+            .Where(c => c.TaskId == taskId && c.ConversationType == ConversationType.StageRun)
+            .OrderBy(c => c.StartedAt)
+            .ThenBy(c => c.AttemptIndex)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Conversation>> GetStageConversationsWithTurnsAsync(
+        int taskId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var context = await _contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.Conversations
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(c => c.Turns.OrderBy(t => t.TurnIndex))
             .Where(c => c.TaskId == taskId && c.ConversationType == ConversationType.StageRun)
             .OrderBy(c => c.StartedAt)
             .ThenBy(c => c.AttemptIndex)

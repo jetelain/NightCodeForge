@@ -143,6 +143,8 @@ try
     builder.Services.AddSingleton<IUserGuideService, UserGuideService>();
     builder.Services.AddScoped<ITaskFileResolverService, TaskFileResolverService>();
     builder.Services.AddScoped<ITaskDiffService, TaskDiffService>();
+    builder.Services.AddSingleton<IControlPlaneQueueProbe, HangfireControlPlaneQueueProbe>();
+    builder.Services.AddScoped<IControlPlaneQueryService, ControlPlaneQueryService>();
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<ISandboxToolchainManagementService, SandboxToolchainManagementService>();
     builder.Services.AddScoped<ISandboxCustomizationUiService, SandboxCustomizationUiService>();
@@ -405,6 +407,12 @@ try
         // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
         app.UseHsts();
     }
+    else
+    {
+        app.UseWhen(
+            static context => ApiAuthorizationMiddlewareResultHandler.IsApiRequest(context.Request.Path),
+            static apiApp => apiApp.UseExceptionHandler("/Error", createScopeForErrors: true));
+    }
     app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
     // Disable IStatusCodePagesFeature AFTER UseStatusCodePagesWithReExecute creates it,
     // preventing HTML re-execution for /api/* 401/403/404/405/500 responses.
@@ -421,6 +429,7 @@ try
 
         await next(context);
     });
+    app.UseControlPlaneJsonStatusCodes();
     if (HttpsRedirectionConfiguration.ShouldEnableHttpsRedirection(builder.Configuration))
     {
         app.UseHttpsRedirection();
@@ -446,6 +455,7 @@ try
         .RequireAuthorization(AuthPolicyNames.OrchestratorHub);
     app.MapCompanionEndpoints();
     app.MapHandoffEndpoints();
+    app.MapControlPlaneEndpoints();
 
     // Configure Hangfire Dashboard strictly for loopback requests with authenticated webui cookies.
     app.UseHangfireDashboard("/hangfire", new DashboardOptions

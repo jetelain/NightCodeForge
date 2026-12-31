@@ -25,7 +25,7 @@ public class TaskReviewServiceTests
             taskRepo,
             workspaceRepo,
             workspaceLockProvider ?? new WorkspaceLockProvider(),
-            gitManager,
+            new NightCodeForge.Core.Services.TaskDiffReader(taskRepo, workspaceRepo, gitManager, NullLogger<NightCodeForge.Core.Services.TaskDiffReader>.Instance),
             prDelivery ?? new Mock<IGitHubPullRequestDeliveryService>().Object,
             orchestrator ?? new MockTaskOrchestrator(),
             markdownSync ?? new MockTaskMarkdownSyncService(),

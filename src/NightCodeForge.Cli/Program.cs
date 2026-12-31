@@ -48,6 +48,98 @@ public static class Program
 
         try
         {
+            if (firstArg.Equals("status", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (IsHelpRequested(remainingArgs))
+                {
+                    PrintStatusHelp();
+                    return 0;
+                }
+
+                var options = StatusCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintStatusHelp();
+                    return 2;
+                }
+
+                var statusCommand = new StatusCommand();
+                return await statusCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("workspace", StringComparison.OrdinalIgnoreCase) ||
+                firstArg.Equals("workspaces", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintWorkspaceHelp();
+                    return 0;
+                }
+
+                var options = WorkspaceCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintWorkspaceHelp();
+                    return 2;
+                }
+
+                var workspaceCommand = new WorkspaceCommand();
+                return await workspaceCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("task", StringComparison.OrdinalIgnoreCase) ||
+                firstArg.Equals("tasks", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintTaskHelp();
+                    return 0;
+                }
+
+                var options = TaskCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintTaskHelp();
+                    return 2;
+                }
+
+                var taskCommand = new TaskCommand();
+                return await taskCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("doctor", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (IsHelpRequested(remainingArgs))
+                {
+                    PrintDoctorHelp();
+                    return 0;
+                }
+
+                var options = DoctorCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintDoctorHelp();
+                    return 2;
+                }
+
+                var doctorCommand = new DoctorCommand();
+                return await doctorCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
             if (firstArg.Equals("init", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
@@ -1177,6 +1269,10 @@ USAGE:
   ncf <command> [options]
 
 COMMANDS:
+  status [options]                 Show live orchestrator, queue & task snapshot via /api/v1/status
+  workspace <list|show> [options]  List or inspect workspaces via /api/v1/workspaces
+  task <subcommand> [options]      Inspect tasks (list|show|logs|diff|conversations) via /api/v1/tasks
+  doctor [options]                 Run environment diagnostics via /api/v1/diagnostics/doctor (exit 3 if unhealthy)
   init [path] [options]            Prepare repository: gitignore, editorconfig, stack, format, skills
   audit [path]                     Audit repository readiness across the 5 pillars (0/1/2 exit codes)
   skills [install|list|show]       Install, list, or display embedded NightCodeForge agent skills
@@ -1362,6 +1458,81 @@ OPTIONS:
   --bundle <path>                  Path to offline upgrade bundle directory (implies --air-gapped)
   --quiet                          Reduce installer output verbosity
   --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintStatusHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf status [--json] [connection options]
+
+CONNECTION OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --url <url>                      Explicit server base URL
+  --api-key-file <path>            Read API key from file
+  --api-key-stdin                  Read API key from standard input
+  --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --json                           Output deterministic camelCase JSON
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintWorkspaceHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf workspace list [--json] [connection options]
+  ncf workspace show [<id|name>] [--json] [connection options]
+
+CONNECTION OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --url <url>                      Explicit server base URL
+  --api-key-file <path>            Read API key from file
+  --api-key-stdin                  Read API key from standard input
+  --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --json                           Output deterministic camelCase JSON
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintTaskHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf task list [--workspace <id|name> | --all] [--status <status>] [--stage <stageId>] [--waiting] [--search <text>] [--kind <Task|Epic>] [--limit <N>] [--json]
+  ncf task show <id> [--json]
+  ncf task logs <id> [--stage <stageId>] [--level <level>] [--tail <N>] [--include-stage-output] [--json]
+  ncf task diff <id> [--stat] [--json]
+  ncf task conversations <id> [--stage <stageId>] [--tail <N>] [--json]   (alias: conversation)
+
+CONNECTION OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --url <url>                      Explicit server base URL
+  --api-key-file <path>            Read API key from file
+  --api-key-stdin                  Read API key from standard input
+  --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --json                           Output deterministic camelCase JSON
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintDoctorHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf doctor [--workspace <id|name>] [--task <id>] [--json] [connection options]
+
+CONNECTION OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --url <url>                      Explicit server base URL
+  --api-key-file <path>            Read API key from file
+  --api-key-stdin                  Read API key from standard input
+  --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --json                           Output deterministic camelCase JSON
+  --help, -h                       Display this help message
+
+EXIT CODES:
+  0                                Healthy — all diagnostic checks passed (or warnings only)
+  1                                Runtime, API, authentication, or transport error
+  2                                Usage, validation, or workspace ambiguity error
+  3                                Unhealthy — one or more diagnostic checks failed
 ");
     }
 }

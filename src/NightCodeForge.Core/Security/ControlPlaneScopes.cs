@@ -55,3 +55,18 @@ public static class ApiAuthErrorCodes
     public const string Forbidden = "FORBIDDEN";
     public const string InternalError = "INTERNAL_ERROR";
 }
+
+/// <summary>
+/// Standard machine-readable error codes returned by <c>/api/v1/*</c> control-plane endpoints and CLI validation.
+/// </summary>
+public static class ControlPlaneErrorCodes
+{
+    public const string NotFound = "NOT_FOUND";
+    public const string MethodNotAllowed = "METHOD_NOT_ALLOWED";
+    public const string BadRequest = "BAD_REQUEST";
+    public const string Conflict = "CONFLICT";
+    public const string WorkspaceNotFound = "WORKSPACE_NOT_FOUND";
+    public const string TaskNotFound = "TASK_NOT_FOUND";
+    public const string DiffUnavailable = "DIFF_UNAVAILABLE";
+    public const string AmbiguousWorkspaceName = "AMBIGUOUS_WORKSPACE_NAME";
+}

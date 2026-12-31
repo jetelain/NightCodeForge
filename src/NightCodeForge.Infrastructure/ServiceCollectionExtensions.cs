@@ -97,6 +97,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IApiKeySecretStore, Security.KeySharpApiKeySecretStore>();
         services.TryAddSingleton<ISandboxSecretStore, Security.KeySharpSandboxSecretStore>();
         services.TryAddSingleton<Core.Security.ISecretRedactor, Core.Security.SecretRedactor>();
+        services.TryAddScoped<ITaskDiffReader, TaskDiffReader>();
         services.AddNightCodeForgeExecutionInfrastructure();
         var existingTelemetry = services.LastOrDefault(d => d.ServiceType == typeof(IOperationsTelemetryService));
         if (existingTelemetry == null || existingTelemetry.ImplementationType == typeof(Telemetry.InMemoryOperationsTelemetryService))

@@ -27,7 +27,7 @@ public class TaskReviewService : ITaskReviewService
     private readonly ITaskRepository _taskRepository;
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly IWorkspaceLockProvider _workspaceLockProvider;
-    private readonly IGitWorkspaceManager _gitWorkspaceManager;
+    private readonly ITaskDiffReader _taskDiffReader;
     private readonly IGitHubPullRequestDeliveryService _gitHubPrDeliveryService;
     private readonly ITaskOrchestrator _taskOrchestrator;
     private readonly ITaskMarkdownSyncService _markdownSyncService;
@@ -37,7 +37,7 @@ public class TaskReviewService : ITaskReviewService
         ITaskRepository taskRepository,
         IWorkspaceRepository workspaceRepository,
         IWorkspaceLockProvider workspaceLockProvider,
-        IGitWorkspaceManager gitWorkspaceManager,
+        ITaskDiffReader taskDiffReader,
         IGitHubPullRequestDeliveryService gitHubPrDeliveryService,
         ITaskOrchestrator taskOrchestrator,
         ITaskMarkdownSyncService markdownSyncService,
@@ -46,7 +46,7 @@ public class TaskReviewService : ITaskReviewService
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
         _workspaceLockProvider = workspaceLockProvider ?? throw new ArgumentNullException(nameof(workspaceLockProvider));
-        _gitWorkspaceManager = gitWorkspaceManager ?? throw new ArgumentNullException(nameof(gitWorkspaceManager));
+        _taskDiffReader = taskDiffReader ?? throw new ArgumentNullException(nameof(taskDiffReader));
         _gitHubPrDeliveryService = gitHubPrDeliveryService ?? throw new ArgumentNullException(nameof(gitHubPrDeliveryService));
         _taskOrchestrator = taskOrchestrator ?? throw new ArgumentNullException(nameof(taskOrchestrator));
         _markdownSyncService = markdownSyncService ?? throw new ArgumentNullException(nameof(markdownSyncService));
@@ -241,79 +241,11 @@ public class TaskReviewService : ITaskReviewService
         }
     }
 
-    private async Task<TaskDiffResult> LoadTaskDiffAsync(
+    private Task<TaskDiffResult> LoadTaskDiffAsync(
         ForgeTask task,
         string baseBranch,
-        CancellationToken cancellationToken)
-    {
-        var bag = PipelineDataBag.FromJson(task.PipelineDataJson);
-        if (bag.TryGet<List<FileDiffSummary>>(PipelineDataBagKeys.ReviewFiles, out var customFiles) && customFiles != null && customFiles.Count > 0)
-        {
-            return new TaskDiffResult(customFiles, DiffProvenance.PipelineSnapshot, baseBranch);
-        }
-
-        var workspace = await _workspaceRepository.GetByIdAsync(task.WorkspaceId, cancellationToken);
-        if (workspace == null || (string.IsNullOrWhiteSpace(workspace.RepositoryPath) && string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath)))
-        {
-            return new TaskDiffResult(Array.Empty<FileDiffSummary>(), DiffProvenance.BranchHeadFallback, baseBranch);
-        }
-
-        // Case B: If task is finished/merged and has a recorded SquashCommitSha, retrieve commit patch diff
-        if (task.Status == TaskOverallStatus.Closed && !string.IsNullOrWhiteSpace(task.SquashCommitSha))
-        {
-            try
-            {
-                var rawDiff = await _gitWorkspaceManager.GetCommitDiffAsync(workspace, task.SquashCommitSha, cancellationToken);
-                return new TaskDiffResult(ParseGitDiff(rawDiff), DiffProvenance.SquashCommit, baseBranch, task.SquashCommitSha);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to retrieve squashed commit diff for closed task #{TaskId}", task.Id);
-                return new TaskDiffResult(Array.Empty<FileDiffSummary>(), DiffProvenance.SquashCommit, baseBranch, task.SquashCommitSha);
-            }
-        }
-
-        // Case B.2: If terminal task without a SquashCommitSha (e.g. cancelled, rejected, or closed without merge), fallback to branch diff
-        if ((task.Status is TaskOverallStatus.Closed or TaskOverallStatus.Cancelled or TaskOverallStatus.Rejected) && string.IsNullOrWhiteSpace(task.SquashCommitSha))
-        {
-            try
-            {
-                var rawDiff = await _gitWorkspaceManager.GenerateDiffAsync(workspace, task.Id, baseBranch, cancellationToken);
-                return new TaskDiffResult(ParseGitDiff(rawDiff), DiffProvenance.BranchHeadFallback, baseBranch);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to retrieve branch diff for closed/cancelled/rejected task #{TaskId} without squash commit", task.Id);
-                return new TaskDiffResult(Array.Empty<FileDiffSummary>(), DiffProvenance.BranchHeadFallback, baseBranch);
-            }
-        }
-
-        // Case C: Active task worktree
-        try
-        {
-            var rawDiff = await _gitWorkspaceManager.GenerateLiveDiffAsync(workspace, task.Id, baseBranch, cancellationToken);
-            return new TaskDiffResult(ParseGitDiff(rawDiff), DiffProvenance.LiveWorktree, baseBranch);
-        }
-        catch (Exception ex) when (ex is WorktreeNotFoundException or DirectoryNotFoundException)
-        {
-            _logger.LogWarning(ex, "Live worktree missing for task #{TaskId}. Falling back to branch diff against '{BaseBranch}'.", task.Id, baseBranch);
-            try
-            {
-                var rawDiff = await _gitWorkspaceManager.GenerateDiffAsync(workspace, task.Id, baseBranch, cancellationToken);
-                return new TaskDiffResult(ParseGitDiff(rawDiff), DiffProvenance.BranchHeadFallback, baseBranch);
-            }
-            catch (Exception branchEx)
-            {
-                _logger.LogWarning(branchEx, "Fallback branch diff also failed for task #{TaskId}", task.Id);
-                throw;
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to retrieve live diff for active task #{TaskId}", task.Id);
-            throw;
-        }
-    }
+        CancellationToken cancellationToken) =>
+        _taskDiffReader.LoadTaskDiffAsync(task, baseBranch, strict: false, cancellationToken);
 
     public static IReadOnlyList<FileDiffSummary> ParseGitDiff(string diffText) =>
         UnifiedDiffParser.Parse(diffText);

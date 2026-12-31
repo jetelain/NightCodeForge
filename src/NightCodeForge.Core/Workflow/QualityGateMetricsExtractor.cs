@@ -1,17 +1,69 @@
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Security;
 
 namespace NightCodeForge.Core.Workflow;
 
 /// <summary>
-/// Shared helper that extracts <see cref="QualityGateMetrics"/> from a <see cref="ForgeTask"/>'s pipeline data bag.
+/// Detailed quality-gate metrics preserving exact unrounded line rates alongside formatted percentages,
+/// test/warning deltas, SAST summary, and all pipeline failure reasons.
+/// </summary>
+public sealed record DetailedQualityGateMetrics(
+    CoverageGateDetails Coverage,
+    TestGateDetails Tests,
+    WarningGateDetails Warnings,
+    SastGateDetails Sast,
+    QualityGateFailureReasons FailureReasons);
+
+public sealed record CoverageGateDetails(
+    double? BaselineLineRate,
+    double? CurrentLineRate,
+    double? Delta,
+    double BaselinePercent,
+    double CurrentPercent,
+    double DeltaPercent);
+
+public sealed record TestGateDetails(
+    int? BaselineTotal,
+    int CurrentTotal,
+    int Passed,
+    int Failed,
+    int DurationMs);
+
+public sealed record WarningGateDetails(
+    int Baseline,
+    int Current,
+    int Delta);
+
+public sealed record SastGateDetails(
+    string? GateStatus,
+    string? FindingsSummary,
+    string OverallStatus,
+    int BlockingCount,
+    int AdvisoryCount);
+
+public sealed record QualityGateFailureReasons(
+    string? Coverage,
+    string? Test,
+    string? Build,
+    string? Format,
+    string? Sast,
+    string? Ratchet);
+
+/// <summary>
+/// Shared helper that extracts <see cref="QualityGateMetrics"/> and <see cref="DetailedQualityGateMetrics"/>
+/// from a <see cref="ForgeTask"/>'s pipeline data bag.
 /// </summary>
 public static class QualityGateMetricsExtractor
 {
     public static QualityGateMetrics Extract(ForgeTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
+        return Extract(PipelineDataBag.FromJson(task.PipelineDataJson));
+    }
 
-        var bag = PipelineDataBag.FromJson(task.PipelineDataJson);
+    public static QualityGateMetrics Extract(PipelineDataBag bag)
+    {
+        ArgumentNullException.ThrowIfNull(bag);
 
         double currentCov = 0.0;
         if (bag.TryGet<double>(PipelineDataBagKeys.CoverageCurrentLineRate, out var cRate))
@@ -66,5 +118,86 @@ public static class QualityGateMetricsExtractor
             FailedTests: failedTests,
             DurationMs: durationMs);
     }
+
+    /// <summary>
+    /// Extracts detailed quality-gate metrics preserving exact unrounded floating-point values from <see cref="PipelineDataBag"/>.
+    /// </summary>
+    public static DetailedQualityGateMetrics ExtractDetailed(ForgeTask task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        return ExtractDetailed(PipelineDataBag.FromJson(task.PipelineDataJson));
+    }
+
+    /// <summary>
+    /// Extracts detailed quality-gate metrics preserving exact unrounded floating-point values from <paramref name="bag"/>.
+    /// </summary>
+    public static DetailedQualityGateMetrics ExtractDetailed(PipelineDataBag bag)
+    {
+        ArgumentNullException.ThrowIfNull(bag);
+
+        var summary = Extract(bag);
+
+        // Keep *LineRate strictly sourced from the 0..1 line_rate keys so legacy 0..100 percentage keys never mix units.
+        double? rawBaseLineRate = TryGetDouble(bag, PipelineDataBagKeys.CoverageBaselineLineRate);
+        double? rawCurrentLineRate = TryGetDouble(bag, PipelineDataBagKeys.CoverageCurrentLineRate);
+        double? rawDelta = (rawCurrentLineRate.HasValue || rawBaseLineRate.HasValue)
+            ? TryGetDouble(bag, PipelineDataBagKeys.CoverageDelta)
+            : null;
+        if (!rawDelta.HasValue && rawCurrentLineRate.HasValue && rawBaseLineRate.HasValue)
+        {
+            rawDelta = rawCurrentLineRate.Value - rawBaseLineRate.Value;
+        }
+
+        int? baselineTotalTests = TryGetInt(bag, PipelineDataBagKeys.TestsBaselineTotal);
+
+        var securityReport = TaskSecurityReportExtractor.Extract(bag);
+        var sastGateStatus = TryGetNonEmptyString(bag, PipelineDataBagKeys.SastGateStatus);
+        var sastFindingsSummary = TryGetNonEmptyString(bag, PipelineDataBagKeys.SastFindingsSummary);
+        var blockingCount = securityReport.UnresolvedAgentBlockers.Count + securityReport.HumanReviewFindings.Count;
+        var advisoryCount = securityReport.AdvisoryFindings.Count;
+
+        var failureReasons = new QualityGateFailureReasons(
+            Coverage: TryGetNonEmptyString(bag, PipelineDataBagKeys.CoverageFailureReason),
+            Test: TryGetNonEmptyString(bag, PipelineDataBagKeys.TestFailureReason),
+            Build: TryGetNonEmptyString(bag, PipelineDataBagKeys.BuildFailureReason),
+            Format: TryGetNonEmptyString(bag, PipelineDataBagKeys.FormatFailureReason),
+            Sast: TryGetNonEmptyString(bag, PipelineDataBagKeys.SastFailureReason),
+            Ratchet: TryGetNonEmptyString(bag, PipelineDataBagKeys.RatchetFailureReason));
+
+        return new DetailedQualityGateMetrics(
+            Coverage: new CoverageGateDetails(
+                BaselineLineRate: rawBaseLineRate,
+                CurrentLineRate: rawCurrentLineRate,
+                Delta: rawDelta,
+                BaselinePercent: summary.BaselineCoverage,
+                CurrentPercent: summary.CurrentCoverage,
+                DeltaPercent: summary.CoverageDelta),
+            Tests: new TestGateDetails(
+                BaselineTotal: baselineTotalTests,
+                CurrentTotal: summary.TotalTests,
+                Passed: summary.PassedTests,
+                Failed: summary.FailedTests,
+                DurationMs: summary.DurationMs),
+            Warnings: new WarningGateDetails(
+                Baseline: summary.BaselineWarnings,
+                Current: summary.CurrentWarnings,
+                Delta: summary.WarningDelta),
+            Sast: new SastGateDetails(
+                GateStatus: sastGateStatus,
+                FindingsSummary: sastFindingsSummary,
+                OverallStatus: securityReport.OverallStatus.ToString(),
+                BlockingCount: blockingCount,
+                AdvisoryCount: advisoryCount),
+            FailureReasons: failureReasons);
+    }
+
+    private static double? TryGetDouble(PipelineDataBag bag, string key) =>
+        bag.TryGet<double>(key, out var val) ? val : null;
+
+    private static int? TryGetInt(PipelineDataBag bag, string key) =>
+        bag.TryGet<int>(key, out var val) ? val : null;
+
+    private static string? TryGetNonEmptyString(PipelineDataBag bag, string key) =>
+        bag.TryGet<string>(key, out var val) && !string.IsNullOrWhiteSpace(val) ? val : null;
 }
 

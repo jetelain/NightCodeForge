@@ -299,11 +299,13 @@ public class ShowcaseUiRenderingTests : BunitContext
         var provider = new ShowcaseOverlayProvider(true, _tempDir, null, null);
         var pathResolver = new ShowcaseWorkspacePathResolver(provider);
         var gitMgr = new ShowcaseGitWorkspaceManager(pathResolver, NullLogger<ShowcaseGitWorkspaceManager>.Instance);
+        var showcaseTaskRepo = new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly());
+        var showcaseWsRepo = new EfCoreWorkspaceRepository(_dbFactory);
         var reviewService = new TaskReviewService(
-            new EfCoreTaskRepository(_dbFactory, SecretRedactor.CreatePatternOnly()),
-            new EfCoreWorkspaceRepository(_dbFactory),
+            showcaseTaskRepo,
+            showcaseWsRepo,
             new WorkspaceLockProvider(),
-            gitMgr,
+            new NightCodeForge.Core.Services.TaskDiffReader(showcaseTaskRepo, showcaseWsRepo, gitMgr, NullLogger<NightCodeForge.Core.Services.TaskDiffReader>.Instance),
             new ShowcaseGitHubPullRequestDeliveryService(NullLogger<ShowcaseGitHubPullRequestDeliveryService>.Instance),
             new ShowcaseTaskOrchestrator(NullLogger<ShowcaseTaskOrchestrator>.Instance),
             new MockTaskMarkdownSyncService(),

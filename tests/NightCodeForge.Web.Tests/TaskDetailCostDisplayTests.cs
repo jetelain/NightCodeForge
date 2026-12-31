@@ -66,7 +66,7 @@ public class TaskDetailCostDisplayTests : BunitContext
             _taskRepository,
             _workspaceRepository,
             new WorkspaceLockProvider(),
-            new Mock<IGitWorkspaceManager>().Object,
+            new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskDiffReader>.Instance),
             new Mock<IGitHubPullRequestDeliveryService>().Object,
             _orchestrator,
             _markdownSync,

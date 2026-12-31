@@ -5,6 +5,7 @@ using Moq;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Web.Components.Pages;
@@ -35,7 +36,7 @@ public class ReviewPageConflictBannerTests : BunitContext
             _taskRepository,
             _workspaceRepository,
             new WorkspaceLockProvider(),
-            new Mock<IGitWorkspaceManager>().Object,
+            new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
             new Mock<IGitHubPullRequestDeliveryService>().Object,
             _orchestrator,
             new MockTaskMarkdownSyncService(),

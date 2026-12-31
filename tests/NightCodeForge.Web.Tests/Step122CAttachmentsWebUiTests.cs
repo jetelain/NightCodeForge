@@ -1722,7 +1722,7 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
             harness.TaskRepo,
             harness.WorkspaceRepo,
             new WorkspaceLockProvider(),
-            new Mock<IGitWorkspaceManager>().Object,
+            new TaskDiffReader(harness.TaskRepo, harness.WorkspaceRepo, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
             new Mock<IGitHubPullRequestDeliveryService>().Object,
             orchestrator,
             markdownSync,

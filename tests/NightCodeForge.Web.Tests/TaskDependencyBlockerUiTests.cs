@@ -68,7 +68,7 @@ public class TaskDependencyBlockerUiTests : BunitContext
             _taskRepository,
             _workspaceRepository,
             new WorkspaceLockProvider(),
-            new Mock<IGitWorkspaceManager>().Object,
+            new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
             new Mock<IGitHubPullRequestDeliveryService>().Object,
             _orchestrator,
             _markdownSync,

@@ -194,11 +194,16 @@ public static class TestServices
             sp.GetRequiredService<ITaskMarkdownSyncService>(),
             sp.GetRequiredService<IWorkspacePathResolver>(),
             NullLogger<TaskFileResolverService>.Instance));
+        services.TryAddSingleton<ITaskDiffReader>(sp => new TaskDiffReader(
+            sp.GetRequiredService<ITaskRepository>(),
+            sp.GetRequiredService<IWorkspaceRepository>(),
+            sp.GetRequiredService<IGitWorkspaceManager>(),
+            NullLogger<TaskDiffReader>.Instance));
         services.TryAddSingleton<ITaskReviewService>(sp => new TaskReviewService(
             sp.GetRequiredService<ITaskRepository>(),
             sp.GetRequiredService<IWorkspaceRepository>(),
             new WorkspaceLockProvider(),
-            sp.GetRequiredService<IGitWorkspaceManager>(),
+            sp.GetRequiredService<ITaskDiffReader>(),
             sp.GetRequiredService<IGitHubPullRequestDeliveryService>(),
             sp.GetRequiredService<ITaskOrchestrator>(),
             sp.GetRequiredService<ITaskMarkdownSyncService>(),

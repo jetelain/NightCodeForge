@@ -49,7 +49,7 @@ public class GitHubPullRequestDeliveryUiTests : BunitContext
             _taskRepository,
             _workspaceRepository,
             new WorkspaceLockProvider(),
-            new Mock<IGitWorkspaceManager>().Object,
+            new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
             _prDeliveryMock.Object,
             _orchestrator,
             _markdownSync,

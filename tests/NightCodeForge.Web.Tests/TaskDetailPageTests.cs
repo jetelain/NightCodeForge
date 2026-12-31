@@ -66,7 +66,7 @@ public class TaskDetailPageTests : BunitContext
             _taskRepository,
             _workspaceRepository,
             new WorkspaceLockProvider(),
-            new Moq.Mock<IGitWorkspaceManager>().Object,
+            new TaskDiffReader(_taskRepository, _workspaceRepository, new Moq.Mock<IGitWorkspaceManager>().Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskDiffReader>.Instance),
             new Moq.Mock<IGitHubPullRequestDeliveryService>().Object,
             _orchestrator,
             _markdownSync,
