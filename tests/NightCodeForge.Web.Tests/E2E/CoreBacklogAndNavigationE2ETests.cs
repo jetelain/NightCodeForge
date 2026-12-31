@@ -456,6 +456,8 @@ public class CoreBacklogAndNavigationE2ETests : IAsyncLifetime
 
         // Wait for Blazor interactive circuit to establish and workspace to be hydrated in breadcrumb
         await _page.WaitForSelectorAsync($".forge-breadcrumbs .breadcrumb-item.font-mono:has-text('{ws.Name}')", new PageWaitForSelectorOptions { Timeout = 15000 });
+        // Allow Blazor Server interactive event handlers to attach after SSR prerender
+        await _page.WaitForTimeoutAsync(1000);
 
         // 3. Verify both cards are visible initially
         var card1 = _page.Locator($"#kanban-card-{task1.Id}");
@@ -467,15 +469,13 @@ public class CoreBacklogAndNavigationE2ETests : IAsyncLifetime
         var card2PrereqChip = card2.Locator($".kanban-prereq-chips a:has-text('#{task1.Id}')");
         await card2PrereqChip.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
 
-        // 4. Test filtering via status dropdown
+        // 4. Test filtering via status dropdown (retrying briefly if SSR prerender hasn't finished hydrating)
         var statusSelect = _page.Locator("select.toolbar-filter-select[aria-label='Filter tasks by status']");
-        await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = nameof(TaskOverallStatus.Suggested) });
+        await SelectUntilHiddenAsync(statusSelect, nameof(TaskOverallStatus.Suggested), card1, TimeSpan.FromSeconds(15));
         await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
-        await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 5000 });
 
-        await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = nameof(TaskOverallStatus.Open) });
+        await SelectUntilHiddenAsync(statusSelect, nameof(TaskOverallStatus.Open), card2, TimeSpan.FromSeconds(15));
         await card1.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Visible, Timeout = 5000 });
-        await card2.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 5000 });
 
         // Reset filter to All Statuses
         await statusSelect.SelectOptionAsync(new SelectOptionValue { Value = "ALL" });
@@ -498,5 +498,26 @@ public class CoreBacklogAndNavigationE2ETests : IAsyncLifetime
 
         // Verify on Task #1 detail page
         Assert.Contains("Database Migration Engine", await task1Title.InnerTextAsync());
+    }
+
+    private static async Task SelectUntilHiddenAsync(ILocator select, string optionValue, ILocator cardToHide, TimeSpan timeout)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed < timeout)
+        {
+            await select.SelectOptionAsync(new SelectOptionValue { Value = optionValue });
+            try
+            {
+                await cardToHide.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 1500 });
+                return;
+            }
+            catch (TimeoutException)
+            {
+                // Transient Blazor Server SSR prerender before interactive @onchange attaches; toggle to re-fire change event
+                await select.SelectOptionAsync(new SelectOptionValue { Value = "ALL" });
+            }
+        }
+
+        await cardToHide.WaitForAsync(new LocatorWaitForOptions { State = WaitForSelectorState.Hidden, Timeout = 2000 });
     }
 }
