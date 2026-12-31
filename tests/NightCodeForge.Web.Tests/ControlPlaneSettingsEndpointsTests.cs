@@ -38,8 +38,6 @@ public sealed class ControlPlaneSettingsEndpointsTests
 
     [Theory]
     [InlineData("nightwatch")]
-    [InlineData("egress")]
-    [InlineData("mdfetch-safety")]
     [InlineData("nonexistent")]
     public async Task UnknownAndDeferredSections_Return404UnknownSettingsSection(string section)
     {
@@ -48,6 +46,18 @@ public sealed class ControlPlaneSettingsEndpointsTests
 
         var globalResp = await client.GetAsync($"/api/v1/settings/{section}");
         await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(globalResp, HttpStatusCode.NotFound, ControlPlaneErrorCodes.UnknownSettingsSection);
+
+        var wsResp = await client.GetAsync($"/api/v1/workspaces/1/settings/{section}");
+        await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(wsResp, HttpStatusCode.NotFound, ControlPlaneErrorCodes.UnknownSettingsSection);
+    }
+
+    [Theory]
+    [InlineData("egress")]
+    [InlineData("mdfetch-safety")]
+    public async Task GlobalOnlyWave4Sections_Return404ForWorkspaceOverride(string section)
+    {
+        await using var ctx = await ControlPlaneStep1268CTestHost.CreateAsync();
+        using var client = ctx.CreateAuthorizedClient(ctx.GetDefaultKey());
 
         var wsResp = await client.GetAsync($"/api/v1/workspaces/1/settings/{section}");
         await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(wsResp, HttpStatusCode.NotFound, ControlPlaneErrorCodes.UnknownSettingsSection);
@@ -250,6 +260,84 @@ public sealed class ControlPlaneSettingsEndpointsTests
         ctx.WebSearchSettingsService.Verify(w => w.UpdateSettingsAsync(It.IsAny<WebSearchSettings>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task PatchProfiles_PreservesDifficultyOverrides_AndValidatesKeys()
+    {
+        await using var ctx = await ControlPlaneStep1268CTestHost.CreateAsync();
+        SetupDefaultSettingsMocks(ctx);
+
+        IReadOnlyList<AgentProfile>? saved = null;
+        ctx.ProfileSettingsService
+            .Setup(p => p.ReplaceGlobalProfilesAsync(It.IsAny<IReadOnlyList<AgentProfile>>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyList<AgentProfile>, CancellationToken>((list, _) => saved = list)
+            .ReturnsAsync((IReadOnlyList<AgentProfile> list, CancellationToken _) => list);
+
+        using var client = ctx.CreateAuthorizedClient(ctx.GetDefaultKey());
+        var patchJson = """
+        {
+          "profiles": [
+            {
+              "id": "implementation",
+              "name": "Implementation Agent",
+              "harnessId": "crucible",
+              "modelName": "base-model",
+              "thinkingEffort": "Medium",
+              "mode": "Full",
+              "securityTier": "Standard",
+              "allowNoTests": false,
+              "routingTarget": "Auto",
+              "difficultyOverrides": {
+                "Expert": {
+                  "harnessId": "crucible",
+                  "modelName": "expert-model",
+                  "thinkingEffort": "High",
+                  "routingTarget": "Local"
+                }
+              }
+            }
+          ]
+        }
+        """;
+
+        var resp = await client.PatchAsync("/api/v1/settings/profiles", ControlPlaneStep1268CTestHost.JsonBody(patchJson));
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        Assert.NotNull(saved);
+        var impl = Assert.Single(saved!);
+        Assert.Equal("base-model", impl.ModelName);
+        Assert.NotNull(impl.DifficultyOverrides);
+        Assert.Equal("expert-model", impl.DifficultyOverrides![TaskDifficulty.Expert].ModelName);
+        Assert.Equal(ThinkingEffort.High, impl.DifficultyOverrides[TaskDifficulty.Expert].ThinkingEffort);
+
+        var body = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("\"expert-model\"", body);
+    }
+
+    [Fact]
+    public async Task PatchMarkdownFetchSafety_AllowsExactHardcodedMetadataDenyRoundTrip_AndRejectsInvalidPayloads()
+    {
+        await using var ctx = await ControlPlaneStep1268CTestHost.CreateAsync();
+        SetupDefaultSettingsMocks(ctx);
+        using var client = ctx.CreateAuthorizedClient(ctx.GetDefaultKey());
+
+        // Exact set (reordered) round-trips cleanly
+        var okResp = await client.PatchAsync(
+            "/api/v1/settings/mdfetch-safety",
+            ControlPlaneStep1268CTestHost.JsonBody("""{"blockedCidrRanges":["169.254.169.254/32","127.0.0.0/8"],"hardcodedMetadataDeny":["fd00:ec2::254","169.254.169.254","100.100.100.200"]}"""));
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+
+        // Mutating hardcodedMetadataDeny fails with 400 METADATA_DENY_IMMUTABLE
+        var mutatedResp = await client.PatchAsync(
+            "/api/v1/settings/mdfetch-safety",
+            ControlPlaneStep1268CTestHost.JsonBody("""{"hardcodedMetadataDeny":["169.254.169.254"]}"""));
+        await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(mutatedResp, HttpStatusCode.BadRequest, ControlPlaneErrorCodes.MetadataDenyImmutable);
+
+        // Non-boolean disableMetadataDeny fails fast with 400
+        var nonBoolResp = await client.PatchAsync(
+            "/api/v1/settings/mdfetch-safety",
+            ControlPlaneStep1268CTestHost.JsonBody("""{"disableMetadataDeny":"true"}"""));
+        await ControlPlaneStep1268CTestHost.AssertErrorEnvelopeAsync(nonBoolResp, HttpStatusCode.BadRequest, ControlPlaneErrorCodes.BadRequest);
+    }
+
     private static void SetupDefaultSettingsMocks(ControlPlaneStep1268CTestHost ctx)
     {
         ctx.ApiKeySecretStore.Setup(s => s.HasOpenAiApiKey(It.IsAny<string>())).Returns(true);
@@ -259,6 +347,10 @@ public sealed class ControlPlaneSettingsEndpointsTests
         ctx.SecuritySettingsService.Setup(s => s.GetSettings(It.IsAny<int?>())).Returns(new SecuritySettings());
         ctx.WebSearchSettingsService.Setup(w => w.GetSettings()).Returns(new WebSearchSettings());
         ctx.OptimizationSettingsService.Setup(o => o.GetFlags()).Returns(new LocalOptimizationFlags());
+        ctx.EgressSettingsService.Setup(s => s.GetConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerEgressOptions { Enabled = false, Profile = EgressProfile.Unrestricted });
+        ctx.MarkdownFetchSafetyService.Setup(s => s.GetConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NightCodeForge.Core.Services.Security.MarkdownFetchSafetyConfig());
         ctx.SandboxUiService.Setup(s => s.GetGlobalSnapshotAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new GlobalSandboxCustomizationSnapshot(
                 true,

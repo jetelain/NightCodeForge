@@ -113,6 +113,7 @@ public static class ControlPlaneEndpoints
 
         endpoints.MapControlPlaneExtendedEndpoints(group, tasksGroup, adminGroup);
         endpoints.MapControlPlaneInteractiveEndpoints(group, tasksGroup);
+        endpoints.MapControlPlaneOverwatchEndpoints(group, tasksGroup, adminGroup);
 
         return group;
     }

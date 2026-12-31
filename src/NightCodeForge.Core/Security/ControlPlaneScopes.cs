@@ -140,4 +140,9 @@ public static class ControlPlaneErrorCodes
     public const string InferenceActive = "INFERENCE_ACTIVE";
     public const string InvalidWorkerCount = "INVALID_WORKER_COUNT";
     public const string NoPendingChange = "NO_PENDING_CHANGE";
+    public const string QueueJobNotFound = "QUEUE_JOB_NOT_FOUND";
+    public const string ModelNotFound = "MODEL_NOT_FOUND";
+    public const string InvalidLogSource = "INVALID_LOG_SOURCE";
+    public const string MetadataDenyImmutable = "METADATA_DENY_IMMUTABLE";
+    public const string WorkflowNotFound = "WORKFLOW_NOT_FOUND";
 }

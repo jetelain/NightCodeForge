@@ -949,6 +949,174 @@ public sealed class ControlPlaneApiClient : IDisposable
             ControlPlaneJsonContext.Default.RejectProposalResponseDto,
             cancellationToken);
 
+    // ---- Step 12.68E Overwatch Endpoints ----
+
+    public Task<ControlPlaneApiResult<QueueSnapshotDto>> GetQueueAsync(CancellationToken cancellationToken) =>
+        GetAsync("/api/v1/queue", ControlPlaneJsonContext.Default.QueueSnapshotDto, cancellationToken);
+
+    public Task<ControlPlaneApiResult<PromoteUrgentResponseDto>> PromoteQueueUrgentAsync(int taskId, CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Post,
+            $"/api/v1/queue/{taskId}/promote-urgent",
+            ControlPlaneJsonContext.Default.PromoteUrgentResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<QueueReorderResponseDto>> ReorderQueueAsync(CancellationToken cancellationToken) =>
+        SendNoBodyAsync(
+            HttpMethod.Post,
+            "/api/v1/queue/reorder",
+            ControlPlaneJsonContext.Default.QueueReorderResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<LlmStatusDto>> GetLlmStatusAsync(CancellationToken cancellationToken) =>
+        GetAsync("/api/v1/llm/status", ControlPlaneJsonContext.Default.LlmStatusDto, cancellationToken);
+
+    public Task<ControlPlaneApiResult<LlmModelsResponseDto>> GetLlmModelsAsync(string? search, CancellationToken cancellationToken)
+    {
+        var path = string.IsNullOrWhiteSpace(search)
+            ? "/api/v1/llm/models"
+            : $"/api/v1/llm/models?search={Uri.EscapeDataString(search.Trim())}";
+        return GetAsync(path, ControlPlaneJsonContext.Default.LlmModelsResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<LlmPreloadResponseDto>> PreloadLlmModelAsync(
+        LlmPreloadRequestDto request,
+        CancellationToken cancellationToken) =>
+        SendJsonAsync(
+            HttpMethod.Post,
+            "/api/v1/llm/preload",
+            request,
+            ControlPlaneJsonContext.Default.LlmPreloadRequestDto,
+            ControlPlaneJsonContext.Default.LlmPreloadResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<BlockedEgressResponseDto>> GetBlockedEgressAsync(
+        int? workspaceId,
+        int? taskId,
+        int? tail,
+        CancellationToken cancellationToken)
+    {
+        var query = new List<string>();
+        if (workspaceId.HasValue) query.Add($"workspaceId={workspaceId.Value}");
+        if (taskId.HasValue) query.Add($"taskId={taskId.Value}");
+        if (tail.HasValue) query.Add($"tail={tail.Value}");
+        var path = query.Count == 0 ? "/api/v1/egress/blocked" : $"/api/v1/egress/blocked?{string.Join('&', query)}";
+        return GetAsync(path, ControlPlaneJsonContext.Default.BlockedEgressResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<WorkflowsResponseDto>> GetWorkflowsAsync(int? workspaceId, CancellationToken cancellationToken)
+    {
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workflows?workspaceId={workspaceId.Value}"
+            : "/api/v1/workflows";
+        return GetAsync(path, ControlPlaneJsonContext.Default.WorkflowsResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<WorkflowDto>> GetWorkflowByCodeAsync(string code, int? workspaceId, CancellationToken cancellationToken)
+    {
+        var encoded = Uri.EscapeDataString(code.Trim());
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workflows/{encoded}?workspaceId={workspaceId.Value}"
+            : $"/api/v1/workflows/{encoded}";
+        return GetAsync(path, ControlPlaneJsonContext.Default.WorkflowDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<TaskFrictionDigestDto>> GetTaskFrictionAsync(int taskId, CancellationToken cancellationToken) =>
+        GetAsync($"/api/v1/tasks/{taskId}/friction", ControlPlaneJsonContext.Default.TaskFrictionDigestDto, cancellationToken);
+
+    public Task<ControlPlaneApiResult<MetricsSummaryDto>> GetMetricsSummaryAsync(int? workspaceId, int? days, CancellationToken cancellationToken)
+    {
+        var query = new List<string>();
+        if (workspaceId.HasValue) query.Add($"workspaceId={workspaceId.Value}");
+        if (days.HasValue) query.Add($"days={days.Value}");
+        var path = query.Count == 0 ? "/api/v1/metrics/summary" : $"/api/v1/metrics/summary?{string.Join('&', query)}";
+        return GetAsync(path, ControlPlaneJsonContext.Default.MetricsSummaryDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<OverwatchLogsResponseDto>> GetLogsAsync(
+        string? source,
+        string? level,
+        int? tail,
+        CancellationToken cancellationToken)
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(source)) query.Add($"source={Uri.EscapeDataString(source.Trim())}");
+        if (!string.IsNullOrWhiteSpace(level)) query.Add($"level={Uri.EscapeDataString(level.Trim())}");
+        if (tail.HasValue) query.Add($"tail={tail.Value}");
+        var path = query.Count == 0 ? "/api/v1/logs" : $"/api/v1/logs?{string.Join('&', query)}";
+        return GetAsync(path, ControlPlaneJsonContext.Default.OverwatchLogsResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneSseStreamResult> StreamEventsAsync(
+        int? workspaceId,
+        string? events,
+        CancellationToken cancellationToken)
+    {
+        var query = new List<string>();
+        if (workspaceId.HasValue) query.Add($"workspaceId={workspaceId.Value}");
+        if (!string.IsNullOrWhiteSpace(events)) query.Add($"events={Uri.EscapeDataString(events.Trim())}");
+        var path = query.Count == 0 ? "/api/v1/events/stream" : $"/api/v1/events/stream?{string.Join('&', query)}";
+        return OpenSseStreamAsync(HttpMethod.Get, path, jsonBody: null, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<SandboxActionResponseDto>> UpsertSandboxEnvAsync(
+        int? workspaceId,
+        SandboxEnvUpsertRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId.Value}/settings/sandbox/env"
+            : "/api/v1/settings/sandbox/env";
+        return SendJsonAsync(
+            HttpMethod.Post,
+            path,
+            request,
+            ControlPlaneJsonContext.Default.SandboxEnvUpsertRequestDto,
+            ControlPlaneJsonContext.Default.SandboxActionResponseDto,
+            cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<SandboxActionResponseDto>> DeleteSandboxEnvAsync(
+        int? workspaceId,
+        string name,
+        CancellationToken cancellationToken)
+    {
+        var encoded = Uri.EscapeDataString(name.Trim());
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId.Value}/settings/sandbox/env/{encoded}"
+            : $"/api/v1/settings/sandbox/env/{encoded}";
+        return SendNoBodyAsync(HttpMethod.Delete, path, ControlPlaneJsonContext.Default.SandboxActionResponseDto, cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<SandboxActionResponseDto>> AddSandboxRefAsync(
+        int? workspaceId,
+        SandboxRefAddRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId.Value}/settings/sandbox/refs"
+            : "/api/v1/settings/sandbox/refs";
+        return SendJsonAsync(
+            HttpMethod.Post,
+            path,
+            request,
+            ControlPlaneJsonContext.Default.SandboxRefAddRequestDto,
+            ControlPlaneJsonContext.Default.SandboxActionResponseDto,
+            cancellationToken);
+    }
+
+    public Task<ControlPlaneApiResult<SandboxActionResponseDto>> RemoveSandboxRefAsync(
+        int? workspaceId,
+        string alias,
+        CancellationToken cancellationToken)
+    {
+        var encoded = Uri.EscapeDataString(alias.Trim());
+        var path = workspaceId.HasValue
+            ? $"/api/v1/workspaces/{workspaceId.Value}/settings/sandbox/refs/{encoded}"
+            : $"/api/v1/settings/sandbox/refs/{encoded}";
+        return SendNoBodyAsync(HttpMethod.Delete, path, ControlPlaneJsonContext.Default.SandboxActionResponseDto, cancellationToken);
+    }
+
     private async Task<ControlPlaneSseStreamResult> OpenSseStreamAsync(
         HttpMethod method,
         string relativePath,

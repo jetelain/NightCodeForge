@@ -99,6 +99,8 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             ControlPlaneSettingsSections.WebSearch => BuildWebSearchResponse(_webSearchSettingsService.GetSettings()),
             ControlPlaneSettingsSections.Optimization => BuildOptimizationResponse(_optimizationSettingsService.GetFlags()),
             ControlPlaneSettingsSections.Sandbox => await BuildGlobalSandboxResponseAsync(cancellationToken),
+            ControlPlaneSettingsSections.Egress => await _securityFacade.GetGlobalEgressAsync(cancellationToken),
+            ControlPlaneSettingsSections.MarkdownFetchSafety => await _securityFacade.GetGlobalMarkdownFetchSafetyAsync(cancellationToken),
             _ => throw new UnknownSettingsSectionException(section, null)
         };
     }
@@ -114,6 +116,8 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             ControlPlaneSettingsSections.WebSearch => await PatchWebSearchAsync(patch, cancellationToken),
             ControlPlaneSettingsSections.Optimization => await PatchOptimizationAsync(patch, cancellationToken),
             ControlPlaneSettingsSections.Sandbox => await PatchGlobalSandboxAsync(patch, cancellationToken),
+            ControlPlaneSettingsSections.Egress => await _securityFacade.PatchGlobalEgressAsync(patch, cancellationToken),
+            ControlPlaneSettingsSections.MarkdownFetchSafety => await _securityFacade.PatchGlobalMarkdownFetchSafetyAsync(patch, cancellationToken),
             _ => throw new UnknownSettingsSectionException(section, null)
         };
     }
@@ -921,7 +925,18 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         ContextWindowTokens: p.ContextWindowTokens,
         RoutingTarget: p.RoutingTarget.ToString(),
         PermittedTools: p.PermittedTools,
-        StageDirectives: p.StageDirectives);
+        StageDirectives: p.StageDirectives,
+        DifficultyOverrides: p.DifficultyOverrides is { Count: > 0 }
+            ? p.DifficultyOverrides.ToDictionary(
+                kvp => kvp.Key.ToString(),
+                kvp => new ControlPlaneDifficultyOverrideDto(
+                    HarnessId: kvp.Value.HarnessId,
+                    ModelName: kvp.Value.ModelName,
+                    ThinkingEffort: kvp.Value.ThinkingEffort.ToString(),
+                    RoutingTarget: kvp.Value.RoutingTarget.ToString(),
+                    ContextWindowTokens: kvp.Value.ContextWindowTokens,
+                    HarnessConfigurationJson: kvp.Value.HarnessConfigurationJson))
+            : null);
 
     private static List<AgentProfile> DeserializeProfiles(JsonElement arrayEl)
     {
@@ -948,6 +963,41 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
                 throw new ArgumentException($"Invalid routingTarget '{dto.RoutingTarget}' on profile '{dto.Id}'.");
             }
 
+            Dictionary<TaskDifficulty, DifficultyStageOverride>? difficultyOverrides = null;
+            if (dto.DifficultyOverrides is { Count: > 0 })
+            {
+                difficultyOverrides = new Dictionary<TaskDifficulty, DifficultyStageOverride>(dto.DifficultyOverrides.Count);
+                foreach (var (rawDiff, ov) in dto.DifficultyOverrides)
+                {
+                    if (!Enum.TryParse<TaskDifficulty>(rawDiff, ignoreCase: true, out var parsedDiff) || !Enum.IsDefined(parsedDiff))
+                    {
+                        throw new ArgumentException($"Invalid difficultyOverrides key '{rawDiff}' on profile '{dto.Id}'.");
+                    }
+                    if (ov is null)
+                    {
+                        throw new ArgumentException($"difficultyOverrides entry '{rawDiff}' on profile '{dto.Id}' cannot be null.");
+                    }
+                    if (!Enum.TryParse<ThinkingEffort>(ov.ThinkingEffort, ignoreCase: true, out var ovEffort) || !Enum.IsDefined(ovEffort))
+                    {
+                        throw new ArgumentException($"Invalid thinkingEffort '{ov.ThinkingEffort}' in difficultyOverrides['{rawDiff}'] on profile '{dto.Id}'.");
+                    }
+                    if (!Enum.TryParse<OllamaRoutingTarget>(ov.RoutingTarget, ignoreCase: true, out var ovRouting) || !Enum.IsDefined(ovRouting))
+                    {
+                        throw new ArgumentException($"Invalid routingTarget '{ov.RoutingTarget}' in difficultyOverrides['{rawDiff}'] on profile '{dto.Id}'.");
+                    }
+
+                    difficultyOverrides[parsedDiff] = new DifficultyStageOverride
+                    {
+                        HarnessId = string.IsNullOrWhiteSpace(ov.HarnessId) ? dto.HarnessId : ov.HarnessId.Trim(),
+                        ModelName = ov.ModelName?.Trim() ?? string.Empty,
+                        ThinkingEffort = ovEffort,
+                        RoutingTarget = ovRouting,
+                        ContextWindowTokens = ov.ContextWindowTokens,
+                        HarnessConfigurationJson = ov.HarnessConfigurationJson
+                    };
+                }
+            }
+
             result.Add(new AgentProfile
             {
                 Id = dto.Id,
@@ -964,7 +1014,8 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
                 ContextWindowTokens = dto.ContextWindowTokens,
                 RoutingTarget = routing,
                 PermittedTools = dto.PermittedTools,
-                StageDirectives = dto.StageDirectives
+                StageDirectives = dto.StageDirectives,
+                DifficultyOverrides = difficultyOverrides
             });
         }
 

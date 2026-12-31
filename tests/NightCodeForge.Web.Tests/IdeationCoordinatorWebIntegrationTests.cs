@@ -336,6 +336,11 @@ public class IdeationCoordinatorWebIntegrationTests
             services.AddScoped<ITranscriptBrowserService, TranscriptBrowserService>();
             services.AddScoped<IGitSyncService, GitSyncService>();
             services.AddSingleton<IDevQueueSkippedJobRegistry, DevQueueSkippedJobRegistry>();
+            services.AddSingleton(new NightCodeForge.Core.Overwatch.OverwatchLogDirectoryProvider(Path.GetTempPath()));
+            services.AddSingleton<NightCodeForge.Core.Overwatch.IControlPlaneEventStreamService, NightCodeForge.Infrastructure.Overwatch.ControlPlaneEventStreamService>();
+            services.AddScoped<NightCodeForge.Core.Overwatch.IQueueControlService, NightCodeForge.Infrastructure.Overwatch.QueueControlService>();
+            services.AddScoped<NightCodeForge.Core.Overwatch.ILlmRuntimeControlService, NightCodeForge.Infrastructure.Overwatch.LlmRuntimeControlService>();
+            services.AddScoped<NightCodeForge.Core.Overwatch.IOverwatchDiagnosticsService, NightCodeForge.Infrastructure.Overwatch.OverwatchDiagnosticsService>();
             services.AddScoped<IDevQueueService, DevQueueService>();
             services.AddSingleton<ITaskHistoryDiffService, TaskHistoryDiffService>();
             services.AddScoped<ITaskMutationService, TaskMutationService>();

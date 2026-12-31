@@ -267,6 +267,8 @@ public static class ControlPlaneExtendedEndpoints
                 return RedactedError(secretRedactor, conflictEx.Message, conflictEx.ErrorCode, StatusCodes.Status409Conflict);
             case MemoryValidationException:
                 return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.MemoryValidationError, StatusCodes.Status400BadRequest);
+            case MetadataDenyImmutableException:
+                return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.MetadataDenyImmutable, StatusCodes.Status400BadRequest);
             case InvalidLlmWorkerCountException:
                 return RedactedError(secretRedactor, ex.Message, ControlPlaneErrorCodes.InvalidWorkerCount, StatusCodes.Status400BadRequest);
             case LlmConcurrencyUpdateBlockedException:

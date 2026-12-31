@@ -197,10 +197,8 @@ public class Step1238TriageWebAndInspectorTests : BunitContext
 
         var devQueue = new DevQueueService(
             new WorkspaceLockProvider(),
-            Mock.Of<IBackgroundJobClient>(),
-            Mock.Of<ITaskJobQueue>(),
+            Mock.Of<NightCodeForge.Core.Overwatch.IQueueControlService>(),
             scopeFactory,
-            Mock.Of<JobStorage>(),
             Mock.Of<ITaskCancellationManager>(),
             Mock.Of<IWorkspacePathResolver>(),
             Mock.Of<IDevQueueSkippedJobRegistry>(),

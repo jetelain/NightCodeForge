@@ -36,6 +36,48 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(DoctorResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DoctorResponseDto);
 
+    public static string FormatJson(QueueSnapshotDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.QueueSnapshotDto);
+
+    public static string FormatJson(PromoteUrgentResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.PromoteUrgentResponseDto);
+
+    public static string FormatJson(QueueReorderResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.QueueReorderResponseDto);
+
+    public static string FormatJson(LlmStatusDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.LlmStatusDto);
+
+    public static string FormatJson(LlmModelsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.LlmModelsResponseDto);
+
+    public static string FormatJson(LlmPreloadResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.LlmPreloadResponseDto);
+
+    public static string FormatJson(BlockedEgressResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.BlockedEgressResponseDto);
+
+    public static string FormatJson(WorkflowsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.WorkflowsResponseDto);
+
+    public static string FormatJson(WorkflowDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.WorkflowDto);
+
+    public static string FormatJson(TaskFrictionDigestDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskFrictionDigestDto);
+
+    public static string FormatJson(TaskShowWithFrictionDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskShowWithFrictionDto);
+
+    public static string FormatJson(MetricsSummaryDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.MetricsSummaryDto);
+
+    public static string FormatJson(OverwatchLogsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.OverwatchLogsResponseDto);
+
+    public static string FormatJson(SandboxActionResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SandboxActionResponseDto);
+
     public static string FormatJson(WorkspaceProbeResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.WorkspaceProbeResponseDto);
 

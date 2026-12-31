@@ -173,10 +173,8 @@ public class DevQueueServiceTests : IDisposable
 
     private DevQueueService CreateService(IDevQueueSkippedJobRegistry? registry = null) => new(
         _lockProvider,
-        _jobClient,
-        _jobQueue,
+        CreateQueueControl(_jobStorage, _jobClient, _jobQueue, _serviceProvider.GetRequiredService<IServiceScopeFactory>()),
         _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-        _jobStorage,
         _cancellationManager.Object,
         _pathResolver.Object,
         registry ?? _skippedJobRegistry,
@@ -1021,10 +1019,8 @@ public class DevQueueServiceTests : IDisposable
 
         var service = new DevQueueService(
             _lockProvider,
-            _jobClient,
-            _jobQueue,
+            CreateQueueControl(_jobStorage, _jobClient, _jobQueue, sp.GetRequiredService<IServiceScopeFactory>()),
             sp.GetRequiredService<IServiceScopeFactory>(),
-            _jobStorage,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
@@ -1092,10 +1088,8 @@ public class DevQueueServiceTests : IDisposable
 
         var service = new DevQueueService(
             _lockProvider,
-            _jobClient,
-            _jobQueue,
+            CreateQueueControl(_jobStorage, _jobClient, _jobQueue, sp.GetRequiredService<IServiceScopeFactory>()),
             sp.GetRequiredService<IServiceScopeFactory>(),
-            _jobStorage,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
@@ -1369,10 +1363,8 @@ public class DevQueueServiceTests : IDisposable
 
         var service = new DevQueueService(
             _lockProvider,
-            _jobClient,
-            mockQueue.Object,
+            CreateQueueControl(_jobStorage, _jobClient, mockQueue.Object, _serviceProvider.GetRequiredService<IServiceScopeFactory>()),
             _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            _jobStorage,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
@@ -1455,10 +1447,8 @@ public class DevQueueServiceTests : IDisposable
 
         var service = new DevQueueService(
             _lockProvider,
-            _jobClient,
-            _jobQueue,
+            CreateQueueControl(mockStorage.Object, _jobClient, _jobQueue, _serviceProvider.GetRequiredService<IServiceScopeFactory>()),
             _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            mockStorage.Object,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
@@ -1480,10 +1470,8 @@ public class DevQueueServiceTests : IDisposable
 
         var service = new DevQueueService(
             _lockProvider,
-            _jobClient,
-            _jobQueue,
+            CreateQueueControl(mockStorage.Object, _jobClient, _jobQueue, _serviceProvider.GetRequiredService<IServiceScopeFactory>()),
             _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            mockStorage.Object,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
@@ -1577,10 +1565,8 @@ public class DevQueueServiceTests : IDisposable
 
         var service = new DevQueueService(
             _lockProvider,
-            _jobClient,
-            _jobQueue,
+            CreateQueueControl(mockStorage.Object, _jobClient, _jobQueue, _serviceProvider.GetRequiredService<IServiceScopeFactory>()),
             _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            mockStorage.Object,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
@@ -1637,16 +1623,27 @@ public class DevQueueServiceTests : IDisposable
 
         return new DevQueueService(
             _lockProvider,
-            _jobClient,
-            _jobQueue,
+            CreateQueueControl(mockStorage.Object, _jobClient, _jobQueue, _serviceProvider.GetRequiredService<IServiceScopeFactory>()),
             _serviceProvider.GetRequiredService<IServiceScopeFactory>(),
-            mockStorage.Object,
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
             _taskOrchestrator.Object,
             NullLogger<DevQueueService>.Instance);
     }
+
+    private static NightCodeForge.Core.Overwatch.IQueueControlService CreateQueueControl(
+        JobStorage jobStorage,
+        IBackgroundJobClient jobClient,
+        ITaskJobQueue jobQueue,
+        IServiceScopeFactory scopeFactory) =>
+        new NightCodeForge.Infrastructure.Overwatch.QueueControlService(
+            jobStorage,
+            jobClient,
+            jobQueue,
+            scopeFactory,
+            Mock.Of<NightCodeForge.Core.Overwatch.IControlPlaneEventStreamService>(),
+            NullLogger<NightCodeForge.Infrastructure.Overwatch.QueueControlService>.Instance);
 
     [Fact]
     public async Task GetSnapshotAsync_DeadServerJobMatchingRunnableTask_RecoversAndReEnqueuesWithoutOrphaning()

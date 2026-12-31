@@ -130,6 +130,12 @@ try
     builder.Services.AddScoped<ITranscriptBrowserService, TranscriptBrowserService>();
     builder.Services.AddScoped<IGitSyncService, GitSyncService>();
     builder.Services.AddSingleton<IDevQueueSkippedJobRegistry, DevQueueSkippedJobRegistry>();
+    builder.Services.AddSingleton<NightCodeForge.Core.Overwatch.OverwatchLogDirectoryProvider>(
+        new NightCodeForge.Core.Overwatch.OverwatchLogDirectoryProvider(logsDirectory));
+    builder.Services.AddSingleton<NightCodeForge.Core.Overwatch.IControlPlaneEventStreamService, NightCodeForge.Infrastructure.Overwatch.ControlPlaneEventStreamService>();
+    builder.Services.AddScoped<NightCodeForge.Core.Overwatch.IQueueControlService, NightCodeForge.Infrastructure.Overwatch.QueueControlService>();
+    builder.Services.AddScoped<NightCodeForge.Core.Overwatch.ILlmRuntimeControlService, NightCodeForge.Infrastructure.Overwatch.LlmRuntimeControlService>();
+    builder.Services.AddScoped<NightCodeForge.Core.Overwatch.IOverwatchDiagnosticsService, NightCodeForge.Infrastructure.Overwatch.OverwatchDiagnosticsService>();
     builder.Services.AddScoped<IDevQueueService, DevQueueService>();
     builder.Services.AddSingleton<ITaskHistoryDiffService, TaskHistoryDiffService>();
     builder.Services.AddScoped<ITaskMutationService, TaskMutationService>();
@@ -280,6 +286,8 @@ try
     if (showcaseOverlayProvider.IsShowcaseEnabled)
     {
         builder.Services.AddNightCodeForgeShowcaseInfrastructure(showcaseOverlayProvider);
+        builder.Services.RemoveAll<NightCodeForge.Core.Overwatch.IQueueControlService>();
+        builder.Services.AddScoped<NightCodeForge.Core.Overwatch.IQueueControlService, ShowcaseQueueControlService>();
         builder.Services.RemoveAll<IDevQueueService>();
         builder.Services.AddScoped<IDevQueueService, ShowcaseDevQueueService>();
         builder.Services.RemoveAll<ITaskDiskSyncCoordinator>();

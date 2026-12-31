@@ -10,7 +10,12 @@ public enum ConfigSubcommand
     Show,
     Set,
     Export,
-    Apply
+    Apply,
+    ProfileSet,
+    SandboxEnvSet,
+    SandboxEnvUnset,
+    SandboxRefAdd,
+    SandboxRefRemove
 }
 
 public sealed class ConfigCommandOptions
@@ -21,19 +26,34 @@ public sealed class ConfigCommandOptions
     public string? FilePath { get; set; }
     public bool DryRun { get; set; }
     public List<string> Assignments { get; } = [];
+    // Profile set options
+    public string? Role { get; set; }
+    public string? Difficulty { get; set; }
+    public string? Model { get; set; }
+    public string? Thinking { get; set; }
+    public bool SkipCatalogCheck { get; set; }
+    // Sandbox env/ref options
+    public string? SandboxKey { get; set; }
+    public string? SandboxValue { get; set; }
+    public bool IsSecret { get; set; }
+    public string? ValueEnvVar { get; set; }
+    public bool ValueStdin { get; set; }
+    public string? Scope { get; set; }
+    public string? RefAlias { get; set; }
+    public string? RefHostPath { get; set; }
     public ControlPlaneConnectionOptions Connection { get; } = new();
 }
 
 /// <summary>
-/// Implements <c>ncf config show|set|export|apply</c> strictly over HTTP.
+/// Implements <c>ncf config show|set|export|apply|profile set|sandbox env-set|env-unset|ref-add|ref-remove</c> strictly over HTTP.
 /// </summary>
-public sealed class ConfigCommand
+public sealed partial class ConfigCommand
 {
     private static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
 
     private static readonly string[] ExportGlobalSections =
     [
-        "llm", "profiles", "security", "web-search", "optimization", "sandbox"
+        "llm", "profiles", "security", "web-search", "optimization", "sandbox", "egress", "mdfetch-safety"
     ];
 
     private static readonly string[] ExportWorkspaceSections =
@@ -96,6 +116,15 @@ public sealed class ConfigCommand
         }
 
         var subRaw = args[0].Trim().ToLowerInvariant();
+        if (subRaw == "profile")
+        {
+            return ParseProfileSetOptions(args, out error);
+        }
+        if (subRaw == "sandbox")
+        {
+            return ParseSandboxOptions(args, out error);
+        }
+
         var subcommand = subRaw switch
         {
             "show" => ConfigSubcommand.Show,
@@ -237,6 +266,11 @@ public sealed class ConfigCommand
             ConfigSubcommand.Set => await SetAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             ConfigSubcommand.Export => await ExportAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             ConfigSubcommand.Apply => await ApplyAsync(client, target.BaseUrl!, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            ConfigSubcommand.ProfileSet => await ProfileSetAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            ConfigSubcommand.SandboxEnvSet => await SandboxEnvSetAsync(client, target.BaseUrl!, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            ConfigSubcommand.SandboxEnvUnset => await SandboxEnvUnsetAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            ConfigSubcommand.SandboxRefAdd => await SandboxRefAddAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            ConfigSubcommand.SandboxRefRemove => await SandboxRefRemoveAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             _ => ControlPlaneExitCodes.UsageError
         };
     }

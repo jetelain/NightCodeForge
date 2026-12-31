@@ -8,6 +8,7 @@ public enum TaskSubcommand
 {
     List,
     Show,
+    Friction,
     Logs,
     Diff,
     Conversations,
@@ -40,6 +41,7 @@ public sealed class TaskCommandOptions
     public string? Level { get; set; }
     public int? Tail { get; set; }
     public bool IncludeStageOutput { get; set; }
+    public bool IncludeFriction { get; set; }
     public bool StatOnly { get; set; }
     public int? Priority { get; set; }
     public string? MergeMode { get; set; }
@@ -132,6 +134,9 @@ public sealed class TaskCommand
                 break;
             case "show":
                 subcommand = TaskSubcommand.Show;
+                break;
+            case "friction":
+                subcommand = TaskSubcommand.Friction;
                 break;
             case "logs":
             case "log":
@@ -267,6 +272,10 @@ public sealed class TaskCommand
                     }
                     return true;
                 }
+                return false;
+
+            case TaskSubcommand.Show:
+                if (arg.Equals("--include-friction", StringComparison.OrdinalIgnoreCase)) { options.IncludeFriction = true; handled = true; return true; }
                 return false;
 
             case TaskSubcommand.Logs:
@@ -538,6 +547,7 @@ public sealed class TaskCommand
         {
             TaskSubcommand.List => await ExecuteListAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Show => await ExecuteShowAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
+            TaskSubcommand.Friction => await ExecuteFrictionAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Logs => await ExecuteLogsAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Diff => await ExecuteDiffAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
             TaskSubcommand.Conversations => await ExecuteConversationsAsync(client, options, writeLine, writeError, cancellationToken).ConfigureAwait(false),
@@ -586,7 +596,34 @@ public sealed class TaskCommand
     {
         var result = await client.GetTaskByIdAsync(options.TaskId!.Value, cancellationToken).ConfigureAwait(false);
         if (!result.IsSuccess || result.Value is null) { writeError($"[ncf] Error: {result.ErrorMessage}"); return ControlPlaneExitCodes.RuntimeError; }
+
+        if (options.IncludeFriction)
+        {
+            var frictionResult = await client.GetTaskFrictionAsync(options.TaskId!.Value, cancellationToken).ConfigureAwait(false);
+            if (!frictionResult.IsSuccess || frictionResult.Value is null) { writeError($"[ncf] Error: {frictionResult.ErrorMessage}"); return ControlPlaneExitCodes.RuntimeError; }
+
+            if (options.Connection.Json)
+            {
+                writeLine(ControlPlaneOutputFormatter.FormatJson(new TaskShowWithFrictionDto(result.Value, frictionResult.Value)));
+            }
+            else
+            {
+                writeLine(ControlPlaneOutputFormatter.FormatTaskDetail(result.Value));
+                writeLine(string.Empty);
+                writeLine(OverwatchOutputFormatter.FormatTaskFriction(frictionResult.Value));
+            }
+            return ControlPlaneExitCodes.Success;
+        }
+
         writeLine(options.Connection.Json ? ControlPlaneOutputFormatter.FormatJson(result.Value) : ControlPlaneOutputFormatter.FormatTaskDetail(result.Value));
+        return ControlPlaneExitCodes.Success;
+    }
+
+    private static async Task<int> ExecuteFrictionAsync(ControlPlaneApiClient client, TaskCommandOptions options, Action<string> writeLine, Action<string> writeError, CancellationToken cancellationToken)
+    {
+        var result = await client.GetTaskFrictionAsync(options.TaskId!.Value, cancellationToken).ConfigureAwait(false);
+        if (!result.IsSuccess || result.Value is null) { writeError($"[ncf] Error: {result.ErrorMessage}"); return ControlPlaneExitCodes.RuntimeError; }
+        writeLine(options.Connection.Json ? ControlPlaneOutputFormatter.FormatJson(result.Value) : OverwatchOutputFormatter.FormatTaskFriction(result.Value));
         return ControlPlaneExitCodes.Success;
     }
 

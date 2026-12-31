@@ -283,6 +283,98 @@ public static class Program
                 return await opsCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
+            if (firstArg.Equals("queue", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 || IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf queue list [--json]\n  ncf queue promote-urgent <taskId> [--as user|agent] [--json]\n  ncf queue reorder [--as user|agent] [--json]");
+                    return 0;
+                }
+                var options = QueueCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new QueueCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("llm", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 || IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf llm status [--json]\n  ncf llm models [--search <text>] [--json]\n  ncf llm preload <model> [--context-tokens <N>] [--as user|agent] [--json]");
+                    return 0;
+                }
+                var options = LlmCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new LlmCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("egress", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 || IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf egress blocked [--workspace <id|name>] [--task <id>] [--tail <N>] [--json]");
+                    return 0;
+                }
+                var options = EgressCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new EgressCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("workflow", StringComparison.OrdinalIgnoreCase) ||
+                firstArg.Equals("workflows", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 || IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf workflow list [--workspace <id|name>] [--json]\n  ncf workflow show <code> [--workspace <id|name>] [--json]");
+                    return 0;
+                }
+                var options = WorkflowCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new WorkflowCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("metrics", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf metrics [--workspace <id|name>] [--days <N>] [--json]");
+                    return 0;
+                }
+                var options = MetricsCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new MetricsCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("logs", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf logs [--source app|hangfire] [--level <lvl>] [--tail <N>] [--json]");
+                    return 0;
+                }
+                var options = LogsCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new LogsCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("watch", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (IsHelpRequested(remainingArgs))
+                {
+                    Console.WriteLine("USAGE:\n  ncf watch [--workspace <id|name>] [--events <types>] [--json]");
+                    return 0;
+                }
+                var options = WatchCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null) { Console.Error.WriteLine($"[ncf] Error: {error}"); return 2; }
+                return await new WatchCommand().ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
             if (firstArg.Equals("init", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
@@ -1443,7 +1535,14 @@ COMMANDS:
   ideate [options]                 Run headless or interactive ideation sessions via /api/v1/ideation/sessions
   task <subcommand> [options]      Inspect & mutate tasks via /api/v1/tasks
   env <subcommand> [options]       Remediate locks, containers & router affinity via /api/v1/remediation
-  ops <pause|resume> [options]     Pause or resume global queue admission via /api/v1/operations
+  ops <pause|resume|concurrency>   Pause, resume, or tune GPU worker concurrency via /api/v1/operations|ops
+  queue <list|promote-urgent|reorder> Inspect & manage Hangfire queues via /api/v1/queue
+  llm <status|models|preload>      Inspect LLM gateway, VRAM, catalog & preload via /api/v1/llm
+  egress blocked [options]         Inspect blocked outbound Envoy egress events via /api/v1/egress/blocked
+  workflow <list|show> [options]   Inspect persisted workflow definitions via /api/v1/workflows
+  metrics [options]                View bounded token/cost/failure metrics via /api/v1/metrics/summary
+  logs [options]                   Tail redacted app or hangfire logs via /api/v1/logs
+  watch [options]                  Stream live SSE control-plane events (NDJSON with --json)
   doctor [options]                 Run environment diagnostics via /api/v1/diagnostics/doctor (exit 3 if unhealthy)
   init [path] [options]            Prepare repository: gitignore, editorconfig, stack, format, skills
   audit [path]                     Audit repository readiness across the 5 pillars (0/1/2 exit codes)
@@ -1680,9 +1779,14 @@ CONNECTION OPTIONS:
   ncf config set <section> <key=value...> [--workspace <id|name>] [--as user|agent] [--json]
   ncf config export -o <file.yaml>
   ncf config apply -f|--file <file.yaml> [--dry-run] [--as user|agent] [--json]
+  ncf config profile set --role <role> [--difficulty <d>] --model <id> [--thinking <effort>] [--workspace <id|name>] [--skip-catalog-check] [--as user|agent] [--json]
+  ncf config sandbox env-set (<KEY=VALUE> | <KEY> --secret (--value-env <ENV_VAR> | --stdin)) [--scope standard|ideation|both] [--workspace <id|name>] [--as user|agent] [--json]
+  ncf config sandbox env-unset <KEY> [--workspace <id|name>] [--as user|agent] [--json]
+  ncf config sandbox ref-add <alias> <hostPath> [--workspace <id|name>] [--as user|agent] [--json]
+  ncf config sandbox ref-remove <alias> [--workspace <id|name>] [--as user|agent] [--json]
 
 SECTIONS:
-  Global:    llm, profiles, security, web-search, optimization, sandbox
+  Global:    llm, profiles, security, web-search, optimization, sandbox, egress, mdfetch-safety
   Workspace: profiles, security, sandbox
 
 SECURITY:
@@ -1735,7 +1839,8 @@ REPL COMMANDS (interactive TTY with no prompt flags):
     {
         Console.WriteLine(@"USAGE:
   ncf task list [--workspace <id|name> | --all] [--status <status>] [--stage <stageId>] [--waiting] [--search <text>] [--kind <Task|Epic>] [--limit <N>] [--json]
-  ncf task show <id> [--json]
+  ncf task show <id> [--include-friction] [--json]
+  ncf task friction <id> [--json]
   ncf task logs <id> [--stage <stageId>] [--level <level>] [--tail <N>] [--include-stage-output] [--json]
   ncf task diff <id> [--stat] [--json]
   ncf task conversations <id> [--stage <stageId>] [--tail <N>] [--json]   (alias: conversation)

@@ -13,9 +13,11 @@ using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
+using NightCodeForge.Core.Overwatch;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
+using NightCodeForge.Core.Services.Security;
 using NightCodeForge.Core.Workflow;
 using NightCodeForge.Infrastructure.Configuration;
 using NightCodeForge.Web.Auth;
@@ -44,6 +46,9 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
     public Mock<IGlobalOptimizationSettingsService> OptimizationSettingsService { get; } = new();
     public Mock<ISandboxCustomizationUiService> SandboxUiService { get; } = new();
     public Mock<IWorkspaceMemoryService> MemoryService { get; } = new();
+    public Mock<IContainerEgressSettingsService> EgressSettingsService { get; } = new();
+    public Mock<IEnvoyConfigGenerator> EnvoyConfigGenerator { get; } = new();
+    public Mock<IMarkdownFetchSafetyService> MarkdownFetchSafetyService { get; } = new();
 
     private ControlPlaneStep1268CTestHost(string tempRoot, WebApplication host)
     {
@@ -116,6 +121,14 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
         builder.Services.AddSingleton(ctx.OptimizationSettingsService.Object);
         builder.Services.AddSingleton(ctx.SandboxUiService.Object);
         builder.Services.AddSingleton(ctx.MemoryService.Object);
+        builder.Services.AddSingleton(ctx.EgressSettingsService.Object);
+        builder.Services.AddSingleton(ctx.EnvoyConfigGenerator.Object);
+        builder.Services.AddSingleton(ctx.MarkdownFetchSafetyService.Object);
+        builder.Services.AddSingleton(Mock.Of<IQueueControlService>());
+        builder.Services.AddSingleton(Mock.Of<ILlmRuntimeControlService>());
+        builder.Services.AddSingleton(Mock.Of<IOverwatchDiagnosticsService>());
+        builder.Services.AddSingleton(Mock.Of<IControlPlaneEventStreamService>());
+        builder.Services.AddSingleton(Mock.Of<IWorkflowRepository>());
 
         builder.Services.AddScoped<IControlPlaneWorkspaceService, ControlPlaneWorkspaceService>();
         builder.Services.AddScoped<ControlPlaneSecuritySettingsFacade>();

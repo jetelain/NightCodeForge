@@ -66,10 +66,12 @@ public static class ControlPlaneSettingsSections
     public const string WebSearch = "web-search";
     public const string Optimization = "optimization";
     public const string Sandbox = "sandbox";
+    public const string Egress = "egress";
+    public const string MarkdownFetchSafety = "mdfetch-safety";
 
     public static readonly IReadOnlyList<string> GlobalSections =
     [
-        Llm, Profiles, Security, WebSearch, Optimization, Sandbox
+        Llm, Profiles, Security, WebSearch, Optimization, Sandbox, Egress, MarkdownFetchSafety
     ];
 
     public static readonly IReadOnlyList<string> WorkspaceSections =
@@ -115,6 +117,14 @@ public sealed record ControlPlaneAgentProfilesSettingsDto(
     [property: JsonPropertyName("hasWorkspaceOverrides")] bool HasWorkspaceOverrides,
     [property: JsonPropertyName("profiles")] IReadOnlyList<ControlPlaneAgentProfileDto> Profiles);
 
+public sealed record ControlPlaneDifficultyOverrideDto(
+    [property: JsonPropertyName("harnessId")] string HarnessId,
+    [property: JsonPropertyName("modelName")] string ModelName,
+    [property: JsonPropertyName("thinkingEffort")] string ThinkingEffort,
+    [property: JsonPropertyName("routingTarget")] string RoutingTarget,
+    [property: JsonPropertyName("contextWindowTokens")] int? ContextWindowTokens = null,
+    [property: JsonPropertyName("harnessConfigurationJson")] string? HarnessConfigurationJson = null);
+
 public sealed record ControlPlaneAgentProfileDto(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("workspaceId")] int? WorkspaceId,
@@ -131,7 +141,8 @@ public sealed record ControlPlaneAgentProfileDto(
     [property: JsonPropertyName("contextWindowTokens")] int? ContextWindowTokens,
     [property: JsonPropertyName("routingTarget")] string RoutingTarget,
     [property: JsonPropertyName("permittedTools")] IReadOnlyList<string>? PermittedTools,
-    [property: JsonPropertyName("stageDirectives")] Dictionary<string, string>? StageDirectives);
+    [property: JsonPropertyName("stageDirectives")] Dictionary<string, string>? StageDirectives,
+    [property: JsonPropertyName("difficultyOverrides")] Dictionary<string, ControlPlaneDifficultyOverrideDto>? DifficultyOverrides = null);
 
 public sealed record ControlPlaneGlobalSecuritySettingsDto(
     [property: JsonPropertyName("sast")] SecuritySastOptions Sast,

@@ -1,17 +1,10 @@
-using System.Collections.Concurrent;
-using Hangfire;
-using Hangfire.Common;
-using Hangfire.States;
-using Hangfire.Storage;
-using Hangfire.Storage.Monitoring;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-using NightCodeForge.Core.Dependencies;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Overwatch;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
@@ -22,6 +15,7 @@ namespace NightCodeForge.Web.Services;
 /// <summary>
 /// Service implementing dev-queue observability, task reprioritization,
 /// job cancellation, and concurrency lock inspection.
+/// Delegates Hangfire queue primitives to <see cref="IQueueControlService"/>.
 /// </summary>
 public class DevQueueService : IDevQueueService
 {
@@ -29,16 +23,13 @@ public class DevQueueService : IDevQueueService
     private const int ProcessingJobsSnapshotLimit = 50;
     private const int FailedJobsSnapshotLimit = 50;
     private const int StaleProcessingPurgeLimit = 100;
-    private const int ReorderEnqueuedScanLimit = 1000;
     private const string ProcessingQueueName = QueuedJobItem.ProcessingQueueName;
     private const string ProcessingFallbackStage = "Processing";
     private const string RunningJobStatus = "Running";
 
     private readonly IWorkspaceLockProvider _lockProvider;
-    private readonly IBackgroundJobClient _backgroundJobClient;
-    private readonly ITaskJobQueue _taskJobQueue;
+    private readonly IQueueControlService _queueControl;
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly JobStorage _jobStorage;
     private readonly ITaskCancellationManager _cancellationManager;
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IDevQueueSkippedJobRegistry _skippedJobRegistry;
@@ -47,10 +38,8 @@ public class DevQueueService : IDevQueueService
 
     public DevQueueService(
         IWorkspaceLockProvider lockProvider,
-        IBackgroundJobClient backgroundJobClient,
-        ITaskJobQueue taskJobQueue,
+        IQueueControlService queueControl,
         IServiceScopeFactory scopeFactory,
-        JobStorage jobStorage,
         ITaskCancellationManager cancellationManager,
         IWorkspacePathResolver pathResolver,
         IDevQueueSkippedJobRegistry skippedJobRegistry,
@@ -58,10 +47,8 @@ public class DevQueueService : IDevQueueService
         ILogger<DevQueueService> logger)
     {
         _lockProvider = lockProvider ?? throw new ArgumentNullException(nameof(lockProvider));
-        _backgroundJobClient = backgroundJobClient ?? throw new ArgumentNullException(nameof(backgroundJobClient));
-        _taskJobQueue = taskJobQueue ?? throw new ArgumentNullException(nameof(taskJobQueue));
+        _queueControl = queueControl ?? throw new ArgumentNullException(nameof(queueControl));
         _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
-        _jobStorage = jobStorage ?? throw new ArgumentNullException(nameof(jobStorage));
         _cancellationManager = cancellationManager ?? throw new ArgumentNullException(nameof(cancellationManager));
         _pathResolver = pathResolver ?? throw new ArgumentNullException(nameof(pathResolver));
         _skippedJobRegistry = skippedJobRegistry ?? throw new ArgumentNullException(nameof(skippedJobRegistry));
@@ -78,21 +65,26 @@ public class DevQueueService : IDevQueueService
 
         try
         {
-            var monitoring = _jobStorage.GetMonitoringApi();
-
-            var raw = DevQueueMappingHelper.ReadRawQueues(
-                monitoring,
+            var rawSnapshot = _queueControl.ReadRawSnapshot(
                 EnqueuedJobsSnapshotLimit,
                 ProcessingJobsSnapshotLimit,
                 FailedJobsSnapshotLimit);
-            var activeServerIds = GetActiveServerIds(monitoring);
+
+            var raw = new RawHangfireQueueSnapshot(
+                rawSnapshot.Urgent,
+                rawSnapshot.CodeReview,
+                rawSnapshot.Implementation,
+                rawSnapshot.TaskReview,
+                rawSnapshot.LegacyInference,
+                rawSnapshot.Default,
+                rawSnapshot.Processing,
+                rawSnapshot.Failed);
 
             var taskIds = DevQueueMappingHelper.CollectTaskIds(raw);
-
             var taskLookup = await LoadTasksAsync(taskIds, cancellationToken);
 
             mapped = DevQueueMappingHelper.MapEnqueuedAndFailedJobs(raw, taskLookup);
-            processingJobs.AddRange(await MapProcessingAsync(raw.Processing, taskLookup, activeServerIds, cancellationToken));
+            processingJobs.AddRange(await MapProcessingAsync(raw.Processing, taskLookup, rawSnapshot.ActiveServerIds, cancellationToken));
 
             // Clean up any skipped jobs that are no longer present in Hangfire queues
             _skippedJobRegistry.PruneActiveJobIds(DevQueueMappingHelper.CollectEnqueuedJobIds(raw));
@@ -130,14 +122,14 @@ public class DevQueueService : IDevQueueService
 
             if (!string.IsNullOrWhiteSpace(jobId))
             {
-                _backgroundJobClient.ChangeState(jobId, new EnqueuedState(HangfireQueues.LlmUrgent));
+                _queueControl.MoveJobToUrgent(jobId);
                 _logger.LogInformation("Promoted Hangfire job {JobId} for Task #{TaskId} to llm-urgent", jobId, taskId);
                 return true;
             }
 
             if (taskId > 0)
             {
-                _taskJobQueue.EnqueueUrgent(taskId);
+                _queueControl.EnqueueUrgentTask(taskId, originalEnqueuedAtUtc: null);
                 _logger.LogInformation("Enqueued Task #{TaskId} directly to llm-urgent", taskId);
                 return true;
             }
@@ -228,7 +220,7 @@ public class DevQueueService : IDevQueueService
         {
             if (!string.IsNullOrWhiteSpace(jobId))
             {
-                _backgroundJobClient.Delete(jobId);
+                _queueControl.DeleteJob(jobId);
                 _skippedJobRegistry.RemoveSkippedJob(jobId);
                 _logger.LogInformation("Cancelled Hangfire job {JobId}", jobId);
             }
@@ -271,7 +263,7 @@ public class DevQueueService : IDevQueueService
         {
             if (!string.IsNullOrWhiteSpace(jobId))
             {
-                _backgroundJobClient.Requeue(jobId);
+                _queueControl.RequeueJob(jobId);
                 _logger.LogInformation("Requeued Hangfire job {JobId}", jobId);
                 return true;
             }
@@ -290,7 +282,7 @@ public class DevQueueService : IDevQueueService
                         ?? throw new InvalidOperationException($"Task #{task.Id} has no initial or active stage.");
 
                     task.IsDeferredByPause = false;
-                    var newJobId = _taskJobQueue.EnqueueStage(task.Id, stage.QueueTier, task.Priority);
+                    var newJobId = _queueControl.EnqueueStageTask(task.Id, stage.QueueTier, task.Priority, originalEnqueuedAtUtc: null);
                     task.LastHangfireJobId = newJobId;
                     await taskRepo.UpdateAsync(task, cancellationToken: cancellationToken);
                     _logger.LogInformation("Re-enqueued Task #{TaskId} to stage tier {Tier} (JobId: {JobId})", taskId.Value, stage.QueueTier, newJobId);
@@ -367,211 +359,15 @@ public class DevQueueService : IDevQueueService
     {
         try
         {
-            var monitoring = _jobStorage.GetMonitoringApi();
-            await PurgeStaleProcessingJobsAsync(monitoring, cancellationToken);
+            await PurgeStaleProcessingJobsAsync(cancellationToken);
 
-            var targetQueues = new[]
-            {
-                HangfireQueues.LlmCodeReview,
-                HangfireQueues.LlmImplementation,
-                HangfireQueues.LlmTaskReview,
-                HangfireQueues.LlmInference
-            };
+            var callbacks = new QueueReorderCallbacks(
+                OnSkipped: (jobId, queue, taskId, reason, enqueuedAt) =>
+                    _skippedJobRegistry.RecordSkippedJob(new SkippedJobItem(jobId, queue, taskId, reason, enqueuedAt)),
+                OnClearedSkip: jobId => _skippedJobRegistry.RemoveSkippedJob(jobId));
 
-            var allRawJobs = new List<(string CurrentQueue, string JobId, EnqueuedJobDto Dto)>();
-            var taskIds = new HashSet<int>();
-
-            foreach (var q in targetQueues)
-            {
-                var enqueued = monitoring.EnqueuedJobs(q, 0, ReorderEnqueuedScanLimit);
-                foreach (var (key, dto) in enqueued)
-                {
-                    if (string.Equals(dto.State, "Deleted", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    var (taskId, _, _) = DevQueueMappingHelper.ParseJobInfo(dto.Job);
-                    if (taskId <= 0) continue;
-
-                    allRawJobs.Add((q, key, dto));
-                    taskIds.Add(taskId);
-                }
-            }
-
-            if (allRawJobs.Count == 0)
-            {
-                return 0;
-            }
-
-            var tasks = await LoadTasksAsync(taskIds, cancellationToken);
-            using var scope = _scopeFactory.CreateScope();
-            var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-            var pipelineProvider = scope.ServiceProvider.GetRequiredService<IWorkflowPipelineProvider>();
-
-            var candidateJobs = new List<(string JobId, string CurrentQueue, int TaskId, ForgeTask Task, StageQueueTier Tier, DateTime OriginalEnqueuedAt)>();
-
-            using (var conn = _jobStorage.GetConnection())
-            {
-                foreach (var (currentQueue, jobId, dto) in allRawJobs)
-                {
-                    var (taskId, _, _) = DevQueueMappingHelper.ParseJobInfo(dto.Job);
-                    if (!tasks.TryGetValue(taskId, out var task) || task == null)
-                    {
-                        _logger.LogCritical("Orphaned Hangfire job {JobId} in queue {Queue} references Task #{TaskId} which does not exist in the task repository; deleting orphaned job.", jobId, currentQueue, taskId);
-                        _backgroundJobClient.ChangeState(jobId, new DeletedState(), "Enqueued");
-                        _skippedJobRegistry.RemoveSkippedJob(jobId);
-                        continue;
-                    }
-
-                    var originalEnqueuedStr = conn.GetJobParameter(jobId, "OriginalEnqueuedAt");
-                    DateTime originalEnqueuedAt;
-                    if (!string.IsNullOrWhiteSpace(originalEnqueuedStr) && DateTimeOffset.TryParse(originalEnqueuedStr, out var parsedOffset))
-                    {
-                        originalEnqueuedAt = parsedOffset.UtcDateTime;
-                    }
-                    else
-                    {
-                        originalEnqueuedAt = dto.EnqueuedAt ?? DateTime.UtcNow;
-                    }
-
-                    IWorkflowPipeline pipeline;
-                    try
-                    {
-                        pipeline = await pipelineProvider.GetPipelineAsync(task, cancellationToken);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogCritical(ex, "Failed to resolve workflow pipeline for Task #{TaskId} during dev queue reordering; skipping job {JobId}.", task.Id, jobId);
-                        _skippedJobRegistry.RecordSkippedJob(new SkippedJobItem(jobId, currentQueue, task.Id, $"Pipeline resolution failed: {ex.Message}", originalEnqueuedAt));
-                        continue;
-                    }
-
-                    var stage = string.IsNullOrWhiteSpace(task.CurrentStageId)
-                        ? pipeline.InitialStage
-                        : pipeline.GetStage(task.CurrentStageId);
-
-                    if (stage == null)
-                    {
-                        _logger.LogCritical("No workflow stage resolved for Task #{TaskId} (CurrentStageId: '{StageId}') during dev queue reordering; skipping job {JobId}.", task.Id, task.CurrentStageId, jobId);
-                        _skippedJobRegistry.RecordSkippedJob(new SkippedJobItem(jobId, currentQueue, task.Id, $"Stage '{task.CurrentStageId}' could not be resolved in workflow pipeline", originalEnqueuedAt));
-                        continue;
-                    }
-
-                    _skippedJobRegistry.RemoveSkippedJob(jobId);
-                    candidateJobs.Add((jobId, currentQueue, task.Id, task, stage.QueueTier, originalEnqueuedAt));
-                }
-            }
-
-            int reorderedCount = 0;
-            var reorderExceptions = new List<Exception>();
-
-            // Group by expected target queue
-            var jobsByTargetQueue = candidateJobs
-                .GroupBy(j => j.Task.Priority <= TaskPriority.Critical
-                    ? HangfireQueues.LlmUrgent
-                    : j.Tier switch
-                    {
-                        StageQueueTier.CodeReview => HangfireQueues.LlmCodeReview,
-                        StageQueueTier.Implementation => HangfireQueues.LlmImplementation,
-                        StageQueueTier.TaskReview => HangfireQueues.LlmTaskReview,
-                        _ => throw new ArgumentOutOfRangeException(nameof(j.Tier), j.Tier, $"Unsupported stage queue tier: {j.Tier}")
-                    })
-                .ToDictionary(g => g.Key, g => g.OrderBy(j => j.Task.Priority).ThenBy(j => j.OriginalEnqueuedAt).ToList());
-
-            foreach (var (targetQueue, targetJobs) in jobsByTargetQueue)
-            {
-                var currentJobsInQueue = candidateJobs.Where(j => j.CurrentQueue == targetQueue).ToList();
-                bool needsReorder = targetJobs.Any(j => j.CurrentQueue != targetQueue);
-
-                if (!needsReorder && currentJobsInQueue.Count == targetJobs.Count)
-                {
-                    for (int i = 0; i < targetJobs.Count; i++)
-                    {
-                        if (currentJobsInQueue[i].JobId != targetJobs[i].JobId)
-                        {
-                            needsReorder = true;
-                            break;
-                        }
-                    }
-                }
-                else
-                {
-                    needsReorder = true;
-                }
-
-                if (!needsReorder)
-                {
-                    continue;
-                }
-
-                // Enqueue-First Pattern:
-                // Enqueue the new job first so that if enqueuing fails (e.g. invalid tier, storage outage),
-                // the old job remains untouched in the queue and no work is ever lost.
-                foreach (var item in targetJobs)
-                {
-                    string newJobId;
-                    try
-                    {
-                        if (item.Task.Priority <= TaskPriority.Critical)
-                        {
-                            newJobId = _taskJobQueue.EnqueueUrgent(item.TaskId, item.OriginalEnqueuedAt);
-                        }
-                        else
-                        {
-                            newJobId = _taskJobQueue.EnqueueStage(item.TaskId, item.Tier, item.Task.Priority, item.OriginalEnqueuedAt);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Failed to re-enqueue Task #{TaskId} (Tier {Tier}, Priority {Priority}) to queue {TargetQueue}. Old job {JobId} remains untouched in queue.",
-                            item.TaskId, item.Tier, item.Task.Priority, targetQueue, item.JobId);
-                        reorderExceptions.Add(ex);
-                        continue;
-                    }
-
-                    // Delete the old job atomically only if it is still in Enqueued state
-                    var oldJobDeleted = _backgroundJobClient.ChangeState(item.JobId, new DeletedState(), "Enqueued");
-                    if (!oldJobDeleted)
-                    {
-                        // Old job was already fetched by a worker concurrently. Delete the new job to prevent duplicate execution.
-                        var newJobDeleted = _backgroundJobClient.ChangeState(newJobId, new DeletedState(), "Enqueued");
-                        if (!newJobDeleted)
-                        {
-                            _logger.LogError("CRITICAL: Old job {OldJobId} for Task #{TaskId} was already fetched by a worker, and rollback cancellation of newly enqueued job {NewJobId} failed! Task may run twice.",
-                                item.JobId, item.TaskId, newJobId);
-                        }
-                        else
-                        {
-                            _logger.LogInformation("Old job {OldJobId} for Task #{TaskId} was already fetched by a worker; cancelled newly enqueued job {NewJobId}.", item.JobId, item.TaskId, newJobId);
-                        }
-                        continue;
-                    }
-
-                    try
-                    {
-                        await taskRepo.UpdateLastHangfireJobIdAsync(item.TaskId, newJobId, cancellationToken);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "Failed to update LastHangfireJobId for Task #{TaskId} to {NewJobId} after reorder.", item.TaskId, newJobId);
-                        throw;
-                    }
-
-                    reorderedCount++;
-
-                    _logger.LogInformation("Reordered/migrated Task #{TaskId} (Priority {Priority}, Tier {Tier}) to {Queue} (JobId: {JobId})",
-                        item.TaskId, item.Task.Priority, item.Tier, targetQueue, newJobId);
-                }
-            }
-
-            if (reorderExceptions.Count > 0)
-            {
-                throw new AggregateException("One or more jobs failed to re-enqueue during queue reordering.", reorderExceptions);
-            }
-
-            _logger.LogInformation("Reordered/migrated {Count} queue jobs by priority.", reorderedCount);
-            return reorderedCount;
+            var result = await _queueControl.ReorderWithCallbacksAsync(AuditActors.User, callbacks, cancellationToken);
+            return result.ReorderedCount;
         }
         catch (ObjectDisposedException ex)
         {
@@ -588,10 +384,16 @@ public class DevQueueService : IDevQueueService
     private async Task<Dictionary<int, ForgeTask>> LoadTasksAsync(IEnumerable<int> taskIds, CancellationToken cancellationToken)
     {
         var result = new Dictionary<int, ForgeTask>();
+        var idList = taskIds.Where(id => id > 0).Distinct().ToList();
+        if (idList.Count == 0)
+        {
+            return result;
+        }
+
         using var scope = _scopeFactory.CreateScope();
         var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
 
-        var tasks = await taskRepo.GetByIdsAsync(taskIds, cancellationToken);
+        var tasks = await taskRepo.GetByIdsAsync(idList, cancellationToken);
         foreach (var task in tasks)
         {
             result[task.Id] = task;
@@ -600,38 +402,22 @@ public class DevQueueService : IDevQueueService
         return result;
     }
 
-    private static HashSet<string> GetActiveServerIds(IMonitoringApi monitoring)
+    private async Task PurgeStaleProcessingJobsAsync(CancellationToken cancellationToken)
     {
-        var rawServers = monitoring.Servers();
-        if (rawServers == null || rawServers.Count == 0)
-        {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        }
-
-        return new HashSet<string>(
-            rawServers
-                .Where(s => s != null && !string.IsNullOrWhiteSpace(s.Name))
-                .Select(s => s.Name),
-            StringComparer.OrdinalIgnoreCase);
-    }
-
-    private async Task PurgeStaleProcessingJobsAsync(IMonitoringApi monitoring, CancellationToken cancellationToken)
-    {
-        var rawProcessing = monitoring.ProcessingJobs(0, StaleProcessingPurgeLimit);
-        if (rawProcessing == null || rawProcessing.Count == 0)
+        var rawSnapshot = _queueControl.ReadRawSnapshot(0, StaleProcessingPurgeLimit, 0);
+        if (rawSnapshot.Processing == null || rawSnapshot.Processing.Count == 0)
         {
             return;
         }
 
         var procTaskIds = new HashSet<int>();
-        DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawProcessing, procTaskIds);
+        DevQueueMappingHelper.ExtractTaskIdsFromProcessing(rawSnapshot.Processing, procTaskIds);
         var procTasks = await LoadTasksAsync(procTaskIds, cancellationToken);
-        var activeServerIds = GetActiveServerIds(monitoring);
-        _ = await MapProcessingAsync(rawProcessing, procTasks, activeServerIds, cancellationToken);
+        _ = await MapProcessingAsync(rawSnapshot.Processing, procTasks, rawSnapshot.ActiveServerIds, cancellationToken);
     }
 
     private async Task<List<QueuedJobItem>> MapProcessingAsync(
-        JobList<ProcessingJobDto> jobs,
+        Hangfire.Storage.Monitoring.JobList<Hangfire.Storage.Monitoring.ProcessingJobDto> jobs,
         IReadOnlyDictionary<int, ForgeTask> tasks,
         IReadOnlySet<string> activeServerIds,
         CancellationToken cancellationToken)
@@ -890,7 +676,7 @@ public class DevQueueService : IDevQueueService
                 jobId,
                 taskId,
                 reason);
-            _backgroundJobClient.Delete(jobId);
+            _queueControl.DeleteJob(jobId);
             _skippedJobRegistry.RemoveSkippedJob(jobId);
         }
         catch (Exception ex)
