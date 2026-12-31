@@ -589,6 +589,7 @@ public sealed class ControlPlaneEndpointsTests : IDisposable
         builder.Services.AddSingleton<ISecretRedactor>(redactor);
         builder.Services.AddSingleton<IControlPlaneQueueProbe>(UnavailableControlPlaneQueueProbe.Instance);
         builder.Services.AddScoped<IControlPlaneQueryService, ControlPlaneQueryService>();
+        builder.Services.AddSingleton<IControlPlaneMutationService>(Mock.Of<IControlPlaneMutationService>());
 
         var app = builder.Build();
         app.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();

@@ -52,7 +52,8 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
     private readonly IDeserializer _yamlDeserializer;
     private readonly ISerializer _yamlSerializer;
     private readonly ConcurrentDictionary<string, byte> _suppressedHashes = new();
-    private readonly ConcurrentDictionary<string, CancellationTokenSource> _debounceTokens = new();
+    private readonly ConcurrentDictionary<string, (int WorkspaceId, CancellationTokenSource Cts)> _debounceTokens = new();
+    private readonly ConcurrentDictionary<int, SemaphoreSlim> _workspaceSyncLocks = new();
     private readonly ConcurrentDictionary<int, FileSystemWatcher> _watchers = new();
     private readonly TimeSpan _debounceWindow = TimeSpan.FromMilliseconds(300);
 
@@ -1024,16 +1025,80 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         int? currentTaskId = null,
         CancellationToken cancellationToken = default)
     {
+        var report = await SyncAllTasksFromDiskWithReportAsync(
+            workspace,
+            targetDirectory,
+            hostRepositoryPath,
+            baselineSnapshot,
+            changeActor,
+            changeReason,
+            currentTaskId,
+            cancellationToken);
+        return report.RefreshedTasks;
+    }
+
+    public async Task<TaskMarkdownSyncReport> SyncAllTasksFromDiskWithReportAsync(
+        Workspace workspace,
+        string targetDirectory,
+        string? hostRepositoryPath,
+        IReadOnlyDictionary<int, TaskBaselineEntry>? baselineSnapshot,
+        string changeActor,
+        string? changeReason,
+        int? currentTaskId = null,
+        CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(workspace);
         if (string.IsNullOrWhiteSpace(targetDirectory))
             throw new ArgumentException("Target directory cannot be null or empty.", nameof(targetDirectory));
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        // Cancel pending watcher debounce events before waiting so stale delayed events do not race synchronous sync.
+        CancelPendingDebounceForWorkspace(workspace.Id);
+
+        var wsLock = _workspaceSyncLocks.GetOrAdd(workspace.Id, static _ => new SemaphoreSlim(1, 1));
+        await wsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Cancel any debounce events that arrived while waiting for the per-workspace lock.
+            CancelPendingDebounceForWorkspace(workspace.Id);
+
+            var report = await SyncAllTasksFromDiskCoreAsync(
+                workspace,
+                targetDirectory,
+                hostRepositoryPath,
+                baselineSnapshot,
+                changeActor,
+                changeReason,
+                currentTaskId,
+                cancellationToken).ConfigureAwait(false);
+
+            // Cancel any watcher debounce events queued during synchronous ingestion.
+            CancelPendingDebounceForWorkspace(workspace.Id);
+            return report;
+        }
+        finally
+        {
+            wsLock.Release();
+        }
+    }
+
+    private async Task<TaskMarkdownSyncReport> SyncAllTasksFromDiskCoreAsync(
+        Workspace workspace,
+        string targetDirectory,
+        string? hostRepositoryPath,
+        IReadOnlyDictionary<int, TaskBaselineEntry>? baselineSnapshot,
+        string changeActor,
+        string? changeReason,
+        int? currentTaskId,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
         var tasksDir = Path.Combine(targetDirectory, TaskSyncConstants.DocsSegment, TaskSyncConstants.TasksSegment);
         if (!Directory.Exists(tasksDir))
         {
-            return Array.Empty<ForgeTask>();
+            return TaskMarkdownSyncReport.Empty;
         }
 
         var archiveDir = Path.Combine(tasksDir, TaskSyncConstants.ArchiveSegment);
@@ -1908,6 +1973,9 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 .ToList();
 
             var refreshedTasks = new List<ForgeTask>();
+            var createdItems = new List<TaskMarkdownSyncItem>();
+            var updatedItems = new List<TaskMarkdownSyncItem>();
+            var unchangedCount = 0;
             var newTaskIdMap = new Dictionary<int, int>();
             var createdNewTasks = new List<(int NewIndex, ForgeTask Task, List<int> FinalDepIds, IReadOnlyList<int> AttachmentIds, string? WorkflowCode)>();
 
@@ -2138,6 +2206,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 }
 
                 refreshedTasks.Add(created);
+                createdItems.Add(new TaskMarkdownSyncItem(created, newFilePath));
             }
 
             // 5. Stage updates for existing tasks so hierarchy invariants are validated against projected final state (order-independent!)
@@ -2221,6 +2290,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                     }
 
                     refreshedTasks.Add(task);
+                    unchangedCount++;
                     continue;
                 }
 
@@ -2669,9 +2739,17 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 }
 
                 refreshedTasks.Add(task);
+                if (anyFieldChanged)
+                {
+                    updatedItems.Add(new TaskMarkdownSyncItem(task, targetWritePath));
+                }
+                else
+                {
+                    unchangedCount++;
+                }
             }
 
-            return refreshedTasks;
+            return new TaskMarkdownSyncReport(createdItems, updatedItems, unchangedCount, refreshedTasks);
         }
         finally
         {
@@ -2721,17 +2799,28 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
     {
         if (!File.Exists(filePath)) return;
 
-        string content;
+        var wsLock = _workspaceSyncLocks.GetOrAdd(workspaceId, static _ => new SemaphoreSlim(1, 1));
+        await wsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            content = await File.ReadAllTextAsync(filePath, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            throw new TaskMarkdownSyncException($"Failed to read task markdown file '{filePath}': {ex.Message}", ex, filePath);
-        }
+            if (!File.Exists(filePath)) return;
 
-        await ProcessFileContentAsync(filePath, content, workspaceId, expectedTaskId, cancellationToken);
+            string content;
+            try
+            {
+                content = await File.ReadAllTextAsync(filePath, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                throw new TaskMarkdownSyncException($"Failed to read task markdown file '{filePath}': {ex.Message}", ex, filePath);
+            }
+
+            await ProcessFileContentAsync(filePath, content, workspaceId, expectedTaskId, cancellationToken);
+        }
+        finally
+        {
+            wsLock.Release();
+        }
     }
 
     public Task ProcessFileContentAsync(string filePath, string content, int workspaceId, CancellationToken cancellationToken = default)
@@ -3607,7 +3696,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             {
                 try
                 {
-                    kvp.Value.Cancel();
+                    kvp.Value.Cts.Cancel();
                 }
                 catch (ObjectDisposedException)
                 {
@@ -3616,6 +3705,36 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
             }
         }
     }
+
+    internal int CancelPendingDebounceForWorkspace(int workspaceId)
+    {
+        var cancelledCount = 0;
+        foreach (var kvp in _debounceTokens.ToArray())
+        {
+            if (kvp.Value.WorkspaceId != workspaceId)
+            {
+                continue;
+            }
+
+            if (_debounceTokens.TryRemove(kvp))
+            {
+                cancelledCount++;
+                try
+                {
+                    kvp.Value.Cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Already disposed by RunDebouncedFileEventAsync finally block
+                }
+            }
+        }
+
+        return cancelledCount;
+    }
+
+    internal int GetPendingDebounceCount(int workspaceId) =>
+        _debounceTokens.Count(kvp => kvp.Value.WorkspaceId == workspaceId);
 
     private void OnFileEvent(string fullPath, int workspaceId)
     {
@@ -3628,11 +3747,11 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         CancellationTokenSource? previousCts = null;
         _debounceTokens.AddOrUpdate(
             fullPath,
-            cts,
+            (workspaceId, cts),
             (_, existing) =>
             {
-                previousCts = existing;
-                return cts;
+                previousCts = existing.Cts;
+                return (workspaceId, cts);
             });
 
         if (previousCts != null)
@@ -3660,7 +3779,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
                 return;
             }
 
-            _debounceTokens.TryRemove(new KeyValuePair<string, CancellationTokenSource>(fullPath, cts));
+            _debounceTokens.TryRemove(new KeyValuePair<string, (int WorkspaceId, CancellationTokenSource Cts)>(fullPath, (workspaceId, cts)));
             await ProcessFileChangedAsync(fullPath, workspaceId).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -3673,7 +3792,7 @@ public partial class TaskMarkdownSyncService : ITaskMarkdownSyncService
         }
         finally
         {
-            _debounceTokens.TryRemove(new KeyValuePair<string, CancellationTokenSource>(fullPath, cts));
+            _debounceTokens.TryRemove(new KeyValuePair<string, (int WorkspaceId, CancellationTokenSource Cts)>(fullPath, (workspaceId, cts)));
             cts.Dispose();
         }
     }

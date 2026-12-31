@@ -207,8 +207,8 @@ public sealed class Step1190WebReadinessAndProvisioningTests : IDisposable
 
         var markdownMock = new Mock<ITaskMarkdownSyncService>();
         markdownMock
-            .Setup(m => m.SyncAllTasksFromDiskAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IReadOnlyDictionary<int, TaskBaselineEntry>?>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync([]);
+            .Setup(m => m.SyncAllTasksFromDiskWithReportAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IReadOnlyDictionary<int, TaskBaselineEntry>?>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TaskMarkdownSyncReport.Empty);
         markdownMock
             .Setup(m => m.SyncAllTasksToDiskAsync(It.IsAny<Workspace>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SyncAllToDiskResult(new Dictionary<int, string>(), new Dictionary<int, TaskBaselineEntry>()));

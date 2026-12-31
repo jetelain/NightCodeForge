@@ -522,6 +522,7 @@ public class WorkflowSpecIntegrationTests
             cancellationManager,
             streamer,
             mockTelemetryService.Object,
+            Mock.Of<IEnvironmentRemediationService>(),
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
         var orchestrator = new TaskOrchestrator(
             taskRepo,

@@ -480,6 +480,7 @@ public sealed class EpicPresentationAndLayoutTests
             Mock.Of<ITaskCancellationManager>(),
             Mock.Of<NightCodeForge.Core.Streaming.IAgentActivityStreamer>(),
             Mock.Of<IOperationsTelemetryService>(),
+            Mock.Of<NightCodeForge.Core.Services.IEnvironmentRemediationService>(),
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>

@@ -93,6 +93,56 @@ public class DevQueueServiceTests : IDisposable
 
         _serviceProvider = services.BuildServiceProvider();
 
+        // Wire CancelTaskAsync and RestartCurrentStageAsync on _taskOrchestrator mock to a real
+        // TaskLifecycleMutationCoordinator so DevQueue delegation tests exercise the promoted Core path.
+        var testPreparer = new Mock<ITaskWorkspacePreparer>();
+        testPreparer.Setup(p => p.AcquireTaskLockAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((int wsId, int tId, CancellationToken ct) => _lockProvider.AcquireTaskLockAsync(wsId, tId, ct));
+        testPreparer.Setup(p => p.GetWorkspaceAsync(It.IsAny<ForgeTask>(), It.IsAny<CancellationToken>()))
+            .Returns((ForgeTask t, CancellationToken ct) => _workspaceRepo.GetByIdAsync(t.WorkspaceId, ct));
+        testPreparer.Setup(p => p.SyncTaskMarkdownAndMirrorAsync(It.IsAny<ForgeTask>(), It.IsAny<Workspace>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ForgeTask t, Workspace ws, CancellationToken ct) =>
+            {
+                if (!string.IsNullOrWhiteSpace(ws.RepositoryPath))
+                {
+                    var deps = await _taskRepo.GetDependenciesAsync(t.Id, ct);
+                    await _markdownSync.SyncTaskToDiskAsync(t, ws.RepositoryPath, deps, cancellationToken: ct);
+                }
+            });
+        testPreparer.Setup(p => p.ArchiveTaskMarkdownSafeAsync(It.IsAny<Workspace>(), It.IsAny<ForgeTask>(), It.IsAny<CancellationToken>()))
+            .Returns(async (Workspace ws, ForgeTask t, CancellationToken ct) =>
+            {
+                if (!string.IsNullOrWhiteSpace(ws.RepositoryPath))
+                {
+                    await _markdownSync.ArchiveOrCleanupTaskFileAsync(t, ws.RepositoryPath, archive: true, ct);
+                }
+            });
+
+        var testMergeCoord = new Mock<ITaskMergeAndCascadeCoordinator>();
+        testMergeCoord.Setup(m => m.UpdateTaskStatusInStoreAsync(It.IsAny<int>(), It.IsAny<TaskOverallStatus>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, TaskOverallStatus s, CancellationToken ct) => _dependencyStore.UpdateTaskStatusAsync(id, s, ct));
+        testMergeCoord.Setup(m => m.SetWaitingForHumanInStoreAsync(It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, bool w, CancellationToken ct) => _dependencyStore.SetWaitingForHumanAsync(id, w, ct));
+
+        var lifecycleCoord = new TaskLifecycleMutationCoordinator(
+            _taskRepo,
+            testPreparer.Object,
+            testMergeCoord.Object,
+            _serviceProvider.GetRequiredService<IWorkflowPipelineProvider>(),
+            _jobQueue,
+            _cancellationManager.Object,
+            Mock.Of<NightCodeForge.Core.Streaming.IAgentActivityStreamer>(),
+            _telemetryService.Object,
+            Mock.Of<IEnvironmentRemediationService>(),
+            NullLogger<TaskLifecycleMutationCoordinator>.Instance);
+
+        _taskOrchestrator
+            .Setup(o => o.CancelTaskAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, string? reason, string actor, CancellationToken ct) => lifecycleCoord.CancelTaskAsync(id, reason, actor, ct));
+        _taskOrchestrator
+            .Setup(o => o.RestartCurrentStageAsync(It.IsAny<int>(), It.IsAny<StageRestartOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, StageRestartOptions opts, CancellationToken ct) => lifecycleCoord.RestartCurrentStageAsync(id, opts, ct));
+
         _tempDir = Path.Combine(Path.GetTempPath(), "ncf-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
 
@@ -501,10 +551,10 @@ public class DevQueueServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task RetryCurrentStageAsync_WhenTaskNotFound_ThrowsKeyNotFoundException()
+    public async Task RetryCurrentStageAsync_WhenTaskNotFound_ThrowsTaskNotFoundException()
     {
         var service = CreateService();
-        await Assert.ThrowsAsync<KeyNotFoundException>(() => service.RetryCurrentStageAsync(9999));
+        await Assert.ThrowsAsync<TaskNotFoundException>(() => service.RetryCurrentStageAsync(9999));
     }
 
     [Fact]
@@ -1295,6 +1345,28 @@ public class DevQueueServiceTests : IDisposable
             })
             .Returns("job-new-fresh");
 
+        var localPreparer = new Mock<ITaskWorkspacePreparer>();
+        localPreparer.Setup(p => p.AcquireTaskLockAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns((int wsId, int tId, CancellationToken ct) => _lockProvider.AcquireTaskLockAsync(wsId, tId, ct));
+        localPreparer.Setup(p => p.GetWorkspaceAsync(It.IsAny<ForgeTask>(), It.IsAny<CancellationToken>()))
+            .Returns((ForgeTask t, CancellationToken ct) => _workspaceRepo.GetByIdAsync(t.WorkspaceId, ct));
+        var localMergeCoord = new Mock<ITaskMergeAndCascadeCoordinator>();
+        var localLifecycle = new TaskLifecycleMutationCoordinator(
+            _taskRepo,
+            localPreparer.Object,
+            localMergeCoord.Object,
+            _serviceProvider.GetRequiredService<IWorkflowPipelineProvider>(),
+            mockQueue.Object,
+            _cancellationManager.Object,
+            Mock.Of<NightCodeForge.Core.Streaming.IAgentActivityStreamer>(),
+            _telemetryService.Object,
+            Mock.Of<IEnvironmentRemediationService>(),
+            NullLogger<TaskLifecycleMutationCoordinator>.Instance);
+        var localOrchestrator = new Mock<ITaskOrchestrator>();
+        localOrchestrator
+            .Setup(o => o.RestartCurrentStageAsync(It.IsAny<int>(), It.IsAny<StageRestartOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, StageRestartOptions opts, CancellationToken ct) => localLifecycle.RestartCurrentStageAsync(id, opts, ct));
+
         var service = new DevQueueService(
             _lockProvider,
             _jobClient,
@@ -1304,7 +1376,7 @@ public class DevQueueServiceTests : IDisposable
             _cancellationManager.Object,
             _pathResolver.Object,
             _skippedJobRegistry,
-            _taskOrchestrator.Object,
+            localOrchestrator.Object,
             NullLogger<DevQueueService>.Instance);
 
         var result = await service.RetryCurrentStageAsync(task.Id);

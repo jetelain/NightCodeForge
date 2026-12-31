@@ -23,6 +23,9 @@ public interface ITaskMarkdownSyncService : IDisposable
     Task<string?> ResolveCloneTasksDirectoryAsync(int workspaceId, Workspace? workspace = null, string? workspacePath = null, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
     Task<IReadOnlyList<ForgeTask>> SyncAllTasksFromDiskAsync(Workspace workspace, string targetDirectory, string? hostRepositoryPath, IReadOnlyDictionary<int, TaskBaselineEntry>? baselineSnapshot, string changeActor, string? changeReason, int? currentTaskId = null, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<ForgeTask>>(Array.Empty<ForgeTask>());
+    Task<TaskMarkdownSyncReport> SyncAllTasksFromDiskWithReportAsync(Workspace workspace, string targetDirectory, string? hostRepositoryPath, IReadOnlyDictionary<int, TaskBaselineEntry>? baselineSnapshot, string changeActor, string? changeReason, int? currentTaskId = null, CancellationToken cancellationToken = default)
+        => SyncAllTasksFromDiskAsync(workspace, targetDirectory, hostRepositoryPath, baselineSnapshot, changeActor, changeReason, currentTaskId, cancellationToken)
+            .ContinueWith(t => new TaskMarkdownSyncReport(Array.Empty<TaskMarkdownSyncItem>(), Array.Empty<TaskMarkdownSyncItem>(), 0, t.Result), cancellationToken, TaskContinuationOptions.ExecuteSynchronously | TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
     Task ProcessFileContentAsync(string filePath, string content, int workspaceId, CancellationToken cancellationToken = default);
     Task ProcessFileContentAsync(string filePath, string content, int workspaceId, int? expectedTaskId, CancellationToken cancellationToken = default)
         => ProcessFileContentAsync(filePath, content, workspaceId, cancellationToken);

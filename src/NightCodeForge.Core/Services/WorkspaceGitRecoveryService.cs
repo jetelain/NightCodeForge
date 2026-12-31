@@ -105,12 +105,13 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
     }
 
     public void PurgeStaleGitLocks(string repoPath, int workspaceId) =>
-        PurgeStaleGitLocksCore(repoPath, workspaceId, wslDistribution: null);
+        _ = PurgeStaleGitLocksCore(repoPath, workspaceId, wslDistribution: null);
 
-    private void PurgeStaleGitLocksCore(string repoPath, int workspaceId, string? wslDistribution)
-    {
-        GitLockPurgeHelper.PurgeDanglingLocks(repoPath, workspaceId, _pathResolver, _logger, wslDistribution);
-    }
+    public IReadOnlyList<string> PurgeStaleGitLocksWithPaths(string repoPath, int workspaceId, string? wslDistribution = null) =>
+        PurgeStaleGitLocksCore(repoPath, workspaceId, wslDistribution);
+
+    private IReadOnlyList<string> PurgeStaleGitLocksCore(string repoPath, int workspaceId, string? wslDistribution) =>
+        GitLockPurgeHelper.PurgeDanglingLocksWithPaths(repoPath, workspaceId, _pathResolver, _logger, wslDistribution);
 
     public async Task<IReadOnlyList<string>> GetWorktreesToRescueAsync(Workspace workspace, CancellationToken cancellationToken = default)
     {

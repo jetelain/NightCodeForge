@@ -226,11 +226,6 @@ public class DevQueueService : IDevQueueService
     {
         try
         {
-            if (taskId.HasValue && taskId.Value > 0)
-            {
-                _cancellationManager.Cancel(taskId.Value);
-            }
-
             if (!string.IsNullOrWhiteSpace(jobId))
             {
                 _backgroundJobClient.Delete(jobId);
@@ -240,56 +235,24 @@ public class DevQueueService : IDevQueueService
 
             if (taskId.HasValue && taskId.Value > 0)
             {
-                using var scope = _scopeFactory.CreateScope();
-                var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-                var task = await taskRepo.GetByIdAsync(taskId.Value, cancellationToken);
-                if (task != null && task.Status != TaskOverallStatus.Closed && task.Status != TaskOverallStatus.Cancelled)
+                try
                 {
-                    task.Status = TaskOverallStatus.Cancelled;
-                    task.IsWaitingForHuman = false;
-                    foreach (var q in task.Questions.Where(q => q.Status == QuestionStatus.Pending))
-                    {
-                        q.Status = QuestionStatus.Skipped;
-                    }
-                    await taskRepo.UpdateWithHistoryAsync(
-                        task,
-                        dependsOn: null,
-                        changedBy: AuditActors.User,
+                    await _taskOrchestrator.CancelTaskAsync(
+                        taskId.Value,
                         reason: "Job cancelled via DevQueue",
+                        changedBy: AuditActors.User,
                         cancellationToken: cancellationToken);
-                    _logger.LogInformation("Marked Task #{TaskId} status as Cancelled after job cancellation", taskId.Value);
-
-                    if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
-                    {
-                        var cascadeCoordinator = scope.ServiceProvider.GetRequiredService<ITaskMergeAndCascadeCoordinator>();
-                        await cascadeCoordinator.TryReevaluateParentEpicAsync(task.ParentTaskId.Value, cancellationToken);
-                    }
-
-                    var telemetryService = scope.ServiceProvider.GetRequiredService<IOperationsTelemetryService>();
-                    await TaskBadgeCounter.SynchronizeBadgeCountsAsync(taskRepo, telemetryService, cancellationToken);
-
-                    var convs = await taskRepo.GetConversationsAsync(task.Id, cancellationToken);
-                    foreach (var c in convs.Where(c =>
-                        c.Status == StageExecutionStatus.Running ||
-                        c.Status == StageExecutionStatus.WaitingForHuman ||
-                        c.Status == StageExecutionStatus.Interrupted))
-                    {
-                        await taskRepo.CompleteConversationAsync(c.Id, StageExecutionStatus.Cancelled, summary: "Execution was cancelled.", cancellationToken: cancellationToken);
-                    }
-
-                    var workspaceRepo = scope.ServiceProvider.GetService<IWorkspaceRepository>();
-                    var markdownSync = scope.ServiceProvider.GetService<ITaskMarkdownSyncService>();
-                    if (workspaceRepo != null && markdownSync != null)
-                    {
-                        var workspace = await workspaceRepo.GetByIdAsync(task.WorkspaceId, cancellationToken);
-                        if (workspace != null && !string.IsNullOrWhiteSpace(workspace.RepositoryPath))
-                        {
-                            var deps = await taskRepo.GetDependenciesAsync(task.Id, cancellationToken);
-                            await markdownSync.SyncTaskToDiskAsync(task, workspace.RepositoryPath, deps, cancellationToken: cancellationToken);
-                            await markdownSync.ArchiveOrCleanupTaskFileAsync(task, workspace.RepositoryPath, archive: true, cancellationToken);
-                            _logger.LogInformation("Archived task file for cancelled Task #{TaskId}", taskId.Value);
-                        }
-                    }
+                }
+                catch (TaskNotFoundException ex)
+                {
+                    _cancellationManager.Cancel(taskId.Value);
+                    _logger.LogDebug(ex, "Task #{TaskId} not found when cancelling Hangfire job {JobId}.", taskId.Value, jobId);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    // Task already in a terminal state (Closed / Rejected / Cancelled); Hangfire job cleanup already ran.
+                    _cancellationManager.Cancel(taskId.Value);
+                    _logger.LogDebug(ex, "Task #{TaskId} already terminal when cancelling Hangfire job {JobId}.", taskId.Value, jobId);
                 }
             }
 
@@ -375,144 +338,20 @@ public class DevQueueService : IDevQueueService
         }
     }
 
-    public async Task<bool> RetryCurrentStageAsync(int taskId, CancellationToken cancellationToken = default)
+    public Task<bool> RetryCurrentStageAsync(int taskId, CancellationToken cancellationToken = default)
     {
-        using var scope = _scopeFactory.CreateScope();
-        var taskRepo = scope.ServiceProvider.GetRequiredService<ITaskRepository>();
-        var initialTask = await taskRepo.GetByIdAsync(taskId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Task #{taskId} not found.");
-        if (initialTask.Status == TaskOverallStatus.Triage)
-        {
-            throw new TaskCannotBeModifiedException(taskId, "triage execution sessions are not pipeline tasks and cannot be retried.");
-        }
-
-        if (_cancellationManager.IsRegistered(taskId))
-        {
-            _cancellationManager.Cancel(taskId);
-        }
-
-        using var lockReleaser = await _lockProvider.AcquireTaskLockAsync(initialTask.WorkspaceId, taskId, cancellationToken);
-
-        var task = await taskRepo.GetByIdAsync(taskId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Task #{taskId} not found.");
-        if (task.Status == TaskOverallStatus.Triage)
-        {
-            throw new TaskCannotBeModifiedException(taskId, "triage execution sessions are not pipeline tasks and cannot be retried.");
-        }
-
-        var workspaceRepo = scope.ServiceProvider.GetRequiredService<IWorkspaceRepository>();
-        var workspace = task.Workspace ?? await workspaceRepo.GetByIdAsync(task.WorkspaceId, cancellationToken)
-            ?? throw new KeyNotFoundException($"Workspace #{task.WorkspaceId} for task #{taskId} not found.");
-
-        if (task.Status == TaskOverallStatus.Failed || task.Status == TaskOverallStatus.Cancelled)
-        {
-            task.Status = TaskOverallStatus.Open;
-        }
-
-        task.IsWaitingForHuman = false;
-        task.InterruptedAgentProfileId = null;
-        task.InterruptedStageId = null;
-        task.IsDeferredByPause = false;
-        task.UpdatedAt = DateTime.UtcNow;
-
-        if (task.Questions != null)
-        {
-            foreach (var question in task.Questions.Where(q =>
-                q.Status == QuestionStatus.Pending ||
-                (q.Status == QuestionStatus.Answered &&
-                 !string.IsNullOrWhiteSpace(q.BatchId) &&
-                 q.BatchId.StartsWith(GitHubClaimConflictConstants.ClaimConflictBatchPrefix, StringComparison.OrdinalIgnoreCase) &&
-                 GitHubClaimConflictConstants.IsCancelAnswer(q.Answer))))
-            {
-                question.Status = QuestionStatus.Skipped;
-            }
-        }
-
-        if (task.Checkpoints != null)
-        {
-            foreach (var checkpoint in task.Checkpoints.Where(c => !string.IsNullOrEmpty(c.SerializedMemory)))
-            {
-                checkpoint.SerializedMemory = string.Empty;
-            }
-        }
-
-        var pipelineContext = new PipelineContext(task, workspace);
-        pipelineContext.ResetRetries();
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveredSerializedMemory);
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.SerializedMemory);
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswer);
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.CompilerErrors);
-        pipelineContext.DataBag.Remove(PipelineDataBagKeys.FailedTests);
-        pipelineContext.SyncDataBagToTask();
-
-        var convs = await taskRepo.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
-        foreach (var c in convs.Where(c =>
-            c.Status == StageExecutionStatus.Running ||
-            c.Status == StageExecutionStatus.WaitingForHuman ||
-            c.Status == StageExecutionStatus.Interrupted ||
-            c.Status == StageExecutionStatus.Pending))
-        {
-            await taskRepo.CompleteConversationAsync(
-                c.Id,
-                StageExecutionStatus.Superseded,
-                summary: "Stage restarted; previous conversation superseded.",
-                cancellationToken: cancellationToken);
-        }
-
-        // Delete dangling/previous Hangfire job and clear LastHangfireJobId before saving so that
-        // if a Hangfire worker picks up the newly enqueued job before UpdateAsync completes,
-        // it does not read the old LastHangfireJobId and self-abort as superseded.
-        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
-        {
-            _taskJobQueue.Delete(task.LastHangfireJobId);
-            task.LastHangfireJobId = null;
-        }
-
-        var rescheduleReason = $"Rescheduled task execution via DevQueue (Status: {task.Status})";
-
-        await taskRepo.UpdateWithHistoryAsync(
-            task,
-            dependsOn: null,
-            changedBy: AuditActors.User,
-            reason: rescheduleReason,
-            cancellationToken: cancellationToken);
-
-        var dependencyStore = scope.ServiceProvider.GetRequiredService<ITaskDependencyStore>();
-        await dependencyStore.UpdateTaskStatusAsync(task.Id, task.Status, cancellationToken);
-        await dependencyStore.SetWaitingForHumanAsync(task.Id, false, cancellationToken);
-
-        var telemetryService = scope.ServiceProvider.GetRequiredService<IOperationsTelemetryService>();
-        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(taskRepo, telemetryService, cancellationToken);
-
-        var pipelineProvider = scope.ServiceProvider.GetRequiredService<IWorkflowPipelineProvider>();
-        var pipeline = await pipelineProvider.GetPipelineAsync(task, cancellationToken);
-        var stage = (!string.IsNullOrWhiteSpace(task.CurrentStageId) ? pipeline.GetStage(task.CurrentStageId) : null)
-            ?? pipeline.InitialStage
-            ?? throw new InvalidOperationException($"Task #{task.Id} has no initial or active stage.");
-
-        var jobId = _taskJobQueue.EnqueueStage(taskId, stage.QueueTier, task.Priority);
-        task.LastHangfireJobId = jobId;
-        await taskRepo.UpdateAsync(task, cancellationToken: cancellationToken);
-
-        if (!string.IsNullOrWhiteSpace(workspace.RepositoryPath))
-        {
-            var markdownSync = scope.ServiceProvider.GetRequiredService<ITaskMarkdownSyncService>();
-            var deps = await taskRepo.GetDependenciesAsync(task.Id, cancellationToken: cancellationToken);
-            try
-            {
-                await markdownSync.SyncTaskToDiskAsync(task, workspace.RepositoryPath, deps, cancellationToken: cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogWarning(ex, "Failed to sync retried task #{TaskId} markdown to disk in {Path}", task.Id, workspace.RepositoryPath);
-            }
-        }
-
-        _logger.LogInformation("Retried stage for Task #{TaskId} (Stage: {StageId}, JobId: {JobId}, Tier: {Tier})",
-            taskId, stage.StageId, jobId, stage.QueueTier);
-        return true;
+        _logger.LogInformation("Delegating stage retry for Task #{TaskId} to TaskOrchestrator", taskId);
+        return _taskOrchestrator.RestartCurrentStageAsync(
+            taskId,
+            new StageRestartOptions(
+                ChangedBy: AuditActors.User,
+                Reason: "Rescheduled task execution via DevQueue",
+                RecoveryHint: null,
+                PurgeGitLocks: false,
+                RecreateContainer: false,
+                ReleaseSessionAffinity: true,
+                ResetRetryCounters: true),
+            cancellationToken);
     }
 
     public async Task<bool> RestartPipelineAsync(

@@ -602,6 +602,7 @@ public class TaskHierarchyAndEpicGatingTests
             new Mock<ITaskCancellationManager>().Object,
             new Mock<IAgentActivityStreamer>().Object,
             new Mock<IOperationsTelemetryService>().Object,
+            new Mock<NightCodeForge.Core.Services.IEnvironmentRemediationService>().Object,
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
         var scheduled = await coordinator.TryScheduleOpenTaskIfReadyAsync(100);

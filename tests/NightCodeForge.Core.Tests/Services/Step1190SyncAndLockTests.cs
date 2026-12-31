@@ -51,7 +51,9 @@ public sealed class Step1190SyncAndLockTests : IDisposable
     public async Task GitLockPurgeHelper_TranslatesWorktreeRepoPathAndPosixGitdirPointerWithDistro()
     {
         var previousOverride = GitLockPurgeHelper.IsWindowsOverride;
+        var previousWslOverride = GitLockPurgeHelper.IsWslGitProcessActiveOverride;
         GitLockPurgeHelper.IsWindowsOverride = true;
+        GitLockPurgeHelper.IsWslGitProcessActiveOverride = (_, _, _) => false;
         try
         {
             var worktreeHostDir = Path.Combine(_tempDir, "host-task-42");
@@ -110,6 +112,7 @@ public sealed class Step1190SyncAndLockTests : IDisposable
         finally
         {
             GitLockPurgeHelper.IsWindowsOverride = previousOverride;
+            GitLockPurgeHelper.IsWslGitProcessActiveOverride = previousWslOverride;
         }
     }
 

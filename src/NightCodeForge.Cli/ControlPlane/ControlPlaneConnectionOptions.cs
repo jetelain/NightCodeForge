@@ -1,3 +1,5 @@
+using NightCodeForge.Core.Security;
+
 namespace NightCodeForge.Cli.ControlPlane;
 
 /// <summary>
@@ -22,6 +24,7 @@ public sealed class ControlPlaneConnectionOptions
     public bool ApiKeyStdin { get; set; }
     public bool AllowInsecureHttp { get; set; }
     public bool Json { get; set; }
+    public string? ActorHeader { get; set; }
 
     /// <summary>
     /// Parses a shared connection or output flag at <paramref name="args"/>[<paramref name="index"/>].
@@ -74,6 +77,27 @@ public sealed class ControlPlaneConnectionOptions
         if (TryReadValue(args, ref index, "--api-key-file", out var keyFileVal, out error))
         {
             if (error == null) ApiKeyFile = keyFileVal;
+            return true;
+        }
+
+        if (TryReadValue(args, ref index, "--as", out var asVal, out error))
+        {
+            if (error == null)
+            {
+                var normalized = asVal!.Trim().ToLowerInvariant();
+                if (normalized == "user")
+                {
+                    ActorHeader = ControlPlaneActorValues.CliUser;
+                }
+                else if (normalized == "agent")
+                {
+                    ActorHeader = ControlPlaneActorValues.CliAgent;
+                }
+                else
+                {
+                    error = $"Invalid '--as' value '{asVal}'. Expected 'user' or 'agent'.";
+                }
+            }
             return true;
         }
 

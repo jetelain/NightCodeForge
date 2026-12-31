@@ -225,10 +225,10 @@ public class BacklogPageTests : BunitContext
         _workspaceState.SetActiveWorkspace(workspace);
 
         _diskSyncCoordinator.ResultToReturn = new TaskDiskSyncResult(
-            TasksIngestedOrUpdatedFromDisk: 2,
-            TasksWrittenToDisk: 4,
-            RefreshedTasks: Array.Empty<ForgeTask>(),
-            WrittenPaths: new Dictionary<int, string>());
+            tasksIngestedOrUpdatedFromDisk: 2,
+            tasksWrittenToDisk: 4,
+            refreshedTasks: Array.Empty<ForgeTask>(),
+            writtenPaths: new Dictionary<int, string>());
 
         var cut = Render<Backlog>();
         var syncBtn = cut.Find("#btn-sync-docs-tasks");

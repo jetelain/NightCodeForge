@@ -26,10 +26,14 @@ public interface ITaskOrchestrator
     /// </summary>
     Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, CancellationToken cancellationToken = default);
 
+    Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, string changedBy, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Re-routes a task in review back to the implementation stage with reviewer notes and enqueues to llm-urgent.
     /// </summary>
     Task RequestChangesAsync(int taskId, string revisionNotes, CancellationToken cancellationToken = default);
+
+    Task RequestChangesAsync(int taskId, string revisionNotes, string changedBy, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Promotes a suggested task to Open (with priority, merge mode, and optional base branch, enqueuing if dependencies closed) or Rejected.
@@ -41,10 +45,14 @@ public interface ITaskOrchestrator
     /// </summary>
     Task PromoteSuggestedTaskAsync(int taskId, Domain.TaskOverallStatus targetStatus, int priority, Domain.MergeMode mergeMode, string? baseBranch, Domain.TaskDifficulty? difficulty, CancellationToken cancellationToken = default);
 
+    Task PromoteSuggestedTaskAsync(int taskId, Domain.TaskOverallStatus targetStatus, int priority, Domain.MergeMode mergeMode, string? baseBranch, Domain.TaskDifficulty? difficulty, string changedBy, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Atomically validates and promotes a batch of Suggested tasks to Open (committing all DB status transitions with rollback on failure before enqueuing any Hangfire jobs).
     /// </summary>
     Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(IReadOnlyList<int> taskIds, int priority, Domain.MergeMode mergeMode, string? baseBranch, Domain.TaskDifficulty? difficulty, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(IReadOnlyList<int> taskIds, int priority, Domain.MergeMode mergeMode, string? baseBranch, Domain.TaskDifficulty? difficulty, string changedBy, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Completes a task by squash-merging its branch into base branch and cascades unblocking to dependent DAG tasks.
@@ -52,22 +60,40 @@ public interface ITaskOrchestrator
     /// </summary>
     Task<Domain.CompleteTaskResult> CompleteTaskAndCascadeAsync(int taskId, string finalCommitMessage, CancellationToken cancellationToken = default);
 
+    Task<Domain.CompleteTaskResult> CompleteTaskAndCascadeAsync(int taskId, string finalCommitMessage, string changedBy, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Verifies that the task's GitHub Pull Request has been merged on GitHub, fast-forwards the local base branch,
     /// cleans up the task worktree/container/branch, transitions the task to Closed, and cascades unblocking to dependent DAG tasks.
     /// </summary>
     Task<Domain.CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, CancellationToken cancellationToken = default);
 
+    Task<Domain.CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, string changedBy, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Explicitly approves and closes an Epic whose <c>VerifyOnBaseBranch</c> verification run passed and is awaiting sign-off in <c>Ready</c>.
     /// </summary>
     Task<Domain.CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment = null, CancellationToken cancellationToken = default);
+
+    Task<Domain.CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment, string changedBy, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Transitions a non-terminal task to Rejected status, evicts/cancels any queued Hangfire jobs,
     /// records user audit history, updates dependency graph, and syncs markdown frontmatter to disk.
     /// </summary>
     Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default);
+
+    Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cancels an active or queued task execution, transitioning it to Cancelled status with audit attribution.
+    /// </summary>
+    Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Restarts execution of the task's current workflow stage with optional recovery hint and environment remediation.
+    /// </summary>
+    Task<bool> RestartCurrentStageAsync(int taskId, StageRestartOptions options, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Restarts execution of a task from the initial stage of its workflow,
@@ -76,6 +102,13 @@ public interface ITaskOrchestrator
     Task<bool> RestartTaskPipelineAsync(
         int taskId,
         Domain.TaskRestartGitMode gitMode = Domain.TaskRestartGitMode.PreserveWork,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> RestartTaskPipelineAsync(
+        int taskId,
+        Domain.TaskRestartGitMode gitMode,
+        string changedBy,
+        string? recoveryHint,
         CancellationToken cancellationToken = default);
 
     /// <summary>

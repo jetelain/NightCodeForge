@@ -174,12 +174,9 @@ public class Step1254AWorkflowUiTests : BunitContext
         var orchestrator = new MockTaskOrchestrator();
         var reviewService = new TaskReviewService(
             _taskRepo,
-            _workspaceRepo,
-            new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(),
             new TaskDiffReader(_taskRepo, _workspaceRepo, Mock.Of<IGitWorkspaceManager>(), NullLogger<TaskDiffReader>.Instance),
-            Mock.Of<IGitHubPullRequestDeliveryService>(),
+            new TaskPullRequestService(_taskRepo, _workspaceRepo, new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(), Mock.Of<IGitHubPullRequestDeliveryService>(), markdownSync, NullLogger<TaskPullRequestService>.Instance),
             orchestrator,
-            markdownSync,
             NullLogger<TaskReviewService>.Instance);
 
         Services.AddSingleton<ITaskDependencyStore>(depStore);

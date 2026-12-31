@@ -346,11 +346,19 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         return new Gate2MergeabilityOutcome(DispatchedConflictResolution: false, BaseHadAdvanced: baseHadAdvanced);
     }
 
+    public Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(
+        int taskId,
+        string finalCommitMessage,
+        CancellationToken cancellationToken = default) =>
+        CompleteTaskAndCascadeAsync(taskId, finalCommitMessage, AuditActors.TaskOrchestrator, cancellationToken);
+
     public async Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(
         int taskId,
         string finalCommitMessage,
+        string changedBy,
         CancellationToken cancellationToken = default)
     {
+        var effectiveActor = string.IsNullOrWhiteSpace(changedBy) ? AuditActors.TaskOrchestrator : changedBy.Trim();
         var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken);
         if (task == null)
         {
@@ -366,7 +374,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                 throw new InvalidOperationException($"Workspace #{task.WorkspaceId} not found.");
             }
 
-            result = await CompleteTaskAndCascadeInternalAsync(task, workspace, finalCommitMessage, cancellationToken);
+            result = await CompleteTaskAndCascadeInternalAsync(task, workspace, finalCommitMessage, effectiveActor, cancellationToken);
         }
 
         // Re-evaluate parent Epic strictly AFTER releasing WorkspaceLock to avoid AB-BA deadlock with TaskLock(epic) -> WorkspaceLock.
@@ -378,12 +386,21 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         return result;
     }
 
+    public Task<CompleteTaskResult> CompleteTaskAndCascadeInternalAsync(
+        ForgeTask task,
+        Workspace workspace,
+        string finalCommitMessage,
+        CancellationToken cancellationToken = default) =>
+        CompleteTaskAndCascadeInternalAsync(task, workspace, finalCommitMessage, AuditActors.TaskOrchestrator, cancellationToken);
+
     public async Task<CompleteTaskResult> CompleteTaskAndCascadeInternalAsync(
         ForgeTask task,
         Workspace workspace,
         string finalCommitMessage,
+        string changedBy,
         CancellationToken cancellationToken = default)
     {
+        var effectiveActor = string.IsNullOrWhiteSpace(changedBy) ? AuditActors.TaskOrchestrator : changedBy.Trim();
         int pushRetries = 0;
         while (true)
         {
@@ -474,7 +491,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             await _taskRepository.UpdateWithHistoryAsync(
                 task,
                 dependsOn: null,
-                changedBy: AuditActors.TaskOrchestrator,
+                changedBy: effectiveActor,
                 reason: $"ForgeTask #{task.Id} completed and squash-merged to {task.BaseBranch}.",
                 cancellationToken: cancellationToken);
             await _dependencyStore.UpdateTaskStatusAsync(task.Id, TaskOverallStatus.Closed, cancellationToken);
@@ -508,6 +525,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         {
             TaskId = task.Id,
             Level = LogLevel.Information,
+            Source = effectiveActor,
             Message = $"ForgeTask #{task.Id} completed and squash-merged to {task.BaseBranch}.",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
@@ -553,8 +571,6 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
                 $"ForgeTask #{initialTask.Id} cannot be closed because it is already in terminal status {initialTask.Status}.");
         }
 
-        cancelActiveExecution?.Invoke(taskId);
-
         int? parentEpicIdToReevaluate = null;
         CompleteTaskResult closeResult;
         using (await _workspacePreparer.AcquireWorkspaceLockAsync(initialTask.WorkspaceId, cancellationToken))
@@ -581,6 +597,9 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             }
 
             var pr = await _workspacePreparer.VerifyAndSyncExternallyMergedPullRequestAsync(task, workspace, cancellationToken);
+
+            // Cancel active execution only AFTER confirming the PR is actually merged on GitHub.
+            cancelActiveExecution?.Invoke(taskId);
 
             if (!string.IsNullOrWhiteSpace(pr.MergeCommitSha))
             {
@@ -650,6 +669,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             {
                 TaskId = task.Id,
                 Level = LogLevel.Information,
+                Source = changedBy,
                 Message = reason,
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
@@ -673,11 +693,19 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
         return closeResult;
     }
 
+    public Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
+        int epicTaskId,
+        string? reviewComment,
+        CancellationToken cancellationToken = default) =>
+        ApproveAndCloseEpicAsync(epicTaskId, reviewComment, AuditActors.User, cancellationToken);
+
     public async Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
         int epicTaskId,
         string? reviewComment,
+        string changedBy,
         CancellationToken cancellationToken = default)
     {
+        var effectiveActor = string.IsNullOrWhiteSpace(changedBy) ? AuditActors.User : changedBy.Trim();
         var initialEpic = await _taskRepository.GetByIdAsync(epicTaskId, cancellationToken)
             ?? throw new TaskNotFoundException(epicTaskId, $"Epic task #{epicTaskId} was not found.");
 
@@ -745,7 +773,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             await _taskRepository.UpdateWithHistoryAsync(
                 epic,
                 dependsOn: null,
-                changedBy: AuditActors.User,
+                changedBy: effectiveActor,
                 reason: reason,
                 cancellationToken: cancellationToken);
             await _dependencyStore.UpdateTaskStatusAsync(epic.Id, TaskOverallStatus.Closed, cancellationToken);
@@ -762,7 +790,7 @@ public class TaskMergeAndCascadeCoordinator : ITaskMergeAndCascadeCoordinator
             {
                 TaskId = epic.Id,
                 Level = LogLevel.Information,
-                Source = AuditActors.User,
+                Source = effectiveActor,
                 Message = reason,
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);

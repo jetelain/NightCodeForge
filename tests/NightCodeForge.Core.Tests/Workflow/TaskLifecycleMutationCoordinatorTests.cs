@@ -5,6 +5,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 using NightCodeForge.Core.Security;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 using NightCodeForge.Core.Tests.Fixtures;
 using NightCodeForge.Core.Workflow;
@@ -22,6 +23,7 @@ public class TaskLifecycleMutationCoordinatorTests
     private readonly Mock<ITaskCancellationManager> _cancellationManagerMock = new();
     private readonly InMemoryAgentActivityStreamer _streamer = new(SecretRedactor.CreatePatternOnly());
     private readonly Mock<IOperationsTelemetryService> _telemetryMock = new();
+    private readonly Mock<IEnvironmentRemediationService> _remediationMock = new();
     private readonly Workspace _workspace;
 
     public TaskLifecycleMutationCoordinatorTests()
@@ -57,21 +59,23 @@ public class TaskLifecycleMutationCoordinatorTests
         _cancellationManagerMock.Object,
         _streamer,
         _telemetryMock.Object,
+        _remediationMock.Object,
         NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
     [Fact]
     public void Constructor_WhenAnyDependencyIsNull_ThrowsArgumentNullException()
     {
         var logger = NullLogger<TaskLifecycleMutationCoordinator>.Instance;
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(null!, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, null!, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, null!, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, null!, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, null!, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, null!, _streamer, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, null!, _telemetryMock.Object, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, null!, logger));
-        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, null!));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(null!, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, null!, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, null!, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, null!, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, null!, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, null!, _streamer, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, null!, _telemetryMock.Object, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, null!, _remediationMock.Object, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, null!, logger));
+        Assert.Throws<ArgumentNullException>(() => new TaskLifecycleMutationCoordinator(_taskRepo, _preparerMock.Object, _mergeCoordinatorMock.Object, _pipelineProvider, _jobQueue, _cancellationManagerMock.Object, _streamer, _telemetryMock.Object, _remediationMock.Object, null!));
     }
 
     [Fact]
@@ -483,5 +487,81 @@ public class TaskLifecycleMutationCoordinatorTests
         var bag = PipelineDataBag.FromJson(updatedTask.PipelineDataJson);
         Assert.Equal("Please handle edge cases", bag.Get<string>(PipelineDataBagKeys.ReviewerFeedback));
         Assert.Null(bag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
+    }
+
+    [Fact]
+    public async Task RestartCurrentStageAsync_RunsRemediations_SetsRecoveryHint_AndRecordsActor()
+    {
+        var sut = CreateSut();
+        var task = await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            Id = 71,
+            WorkspaceId = 1,
+            Title = "Stage Retry Task",
+            Status = TaskOverallStatus.Failed,
+            CurrentStageId = StandardStageIds.Implementation,
+            Priority = TaskPriority.High,
+            LastHangfireJobId = "old-job-71"
+        }, null, AuditActors.System, "init");
+
+        _remediationMock.Setup(r => r.PurgeGitLocksForWorkspaceAsync(_workspace, 71, "cli:agent", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitLockPurgeResult(1, 71, ["/repo/.git/index.lock"], ["/repo"]));
+        _remediationMock.Setup(r => r.RecreateContainerForTaskAsync(_workspace, 71, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EnvironmentInspectionSnapshot(
+                SandboxScopeKind.TaskWorktree, 1, "WS", ExecutionMode.ContainerSandbox, ExecutionTier.ContainerSandbox, 71,
+                SandboxSecurityTier.Standard, "/ws", "ncf-71", "img", true, null, "1000:1000", false, null, "/usr/bin", []));
+        _remediationMock.Setup(r => r.ReleaseStageSessionAffinityAsync(71, StandardStageIds.Implementation, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var ok = await sut.RestartCurrentStageAsync(71, new StageRestartOptions(
+            ChangedBy: "cli:agent",
+            Reason: "Operator retry after lock issue",
+            RecoveryHint: "Re-run dotnet restore first",
+            PurgeGitLocks: true,
+            RecreateContainer: true,
+            ReleaseSessionAffinity: true,
+            ResetRetryCounters: true));
+
+        Assert.True(ok);
+        var updated = await _taskRepo.GetByIdAsync(71);
+        Assert.NotNull(updated);
+        Assert.Equal(TaskOverallStatus.Open, updated.Status);
+        var bag = PipelineDataBag.FromJson(updated.PipelineDataJson);
+        Assert.Equal("Re-run dotnet restore first", bag.Get<string>(PipelineDataBagKeys.RecoveryHint));
+
+        _remediationMock.Verify(r => r.PurgeGitLocksForWorkspaceAsync(_workspace, 71, "cli:agent", It.IsAny<CancellationToken>()), Times.Once);
+        _remediationMock.Verify(r => r.RecreateContainerForTaskAsync(_workspace, 71, false, It.IsAny<CancellationToken>()), Times.Once);
+        _remediationMock.Verify(r => r.ReleaseStageSessionAffinityAsync(71, StandardStageIds.Implementation, It.IsAny<CancellationToken>()), Times.Once);
+
+        var history = await _taskRepo.GetHistoryAsync(71);
+        Assert.Contains(history, h => h.ChangedBy == "cli:agent");
+    }
+
+    [Fact]
+    public async Task CancelTaskAsync_CancelsExecution_TransitionsToCancelled_AndRecordsActor()
+    {
+        var sut = CreateSut();
+        await _taskRepo.CreateWithBaselineAsync(new ForgeTask
+        {
+            Id = 72,
+            WorkspaceId = 1,
+            Title = "Cancel Me",
+            Status = TaskOverallStatus.Open,
+            CurrentStageId = StandardStageIds.Implementation,
+            IsWaitingForHuman = true,
+            Questions = [new Question { Id = 720, TaskId = 72, Prompt = "Q?", Status = QuestionStatus.Pending }]
+        }, null, AuditActors.User, "init");
+
+        await sut.CancelTaskAsync(72, "Superseded by new plan", "cli:agent");
+
+        var updated = await _taskRepo.GetByIdAsync(72);
+        Assert.NotNull(updated);
+        Assert.Equal(TaskOverallStatus.Cancelled, updated.Status);
+        Assert.False(updated.IsWaitingForHuman);
+        Assert.Equal(QuestionStatus.Skipped, Assert.Single(updated.Questions).Status);
+
+        _cancellationManagerMock.Verify(c => c.Cancel(72), Times.Once);
+        var history = await _taskRepo.GetHistoryAsync(72);
+        Assert.Contains(history, h => h.ChangedBy == "cli:agent" && h.ChangeReason == "Superseded by new plan");
     }
 }

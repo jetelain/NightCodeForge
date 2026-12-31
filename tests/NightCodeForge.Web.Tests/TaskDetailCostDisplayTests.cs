@@ -64,12 +64,9 @@ public class TaskDetailCostDisplayTests : BunitContext
         Services.AddSingleton<ITaskMutationService>(_mutationService);
         var reviewService = new TaskReviewService(
             _taskRepository,
-            _workspaceRepository,
-            new WorkspaceLockProvider(),
             new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskDiffReader>.Instance),
-            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            new TaskPullRequestService(_taskRepository, _workspaceRepository, new WorkspaceLockProvider(), new Mock<IGitHubPullRequestDeliveryService>().Object, _markdownSync, Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskPullRequestService>.Instance),
             _orchestrator,
-            _markdownSync,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<TaskReviewService>.Instance);
         Services.AddSingleton<ITaskReviewService>(reviewService);
         Services.AddSingleton<ITaskDiffService>(new TaskDiffService(reviewService));

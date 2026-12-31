@@ -320,10 +320,10 @@ public class WorkspaceProvisioningServiceTests : IDisposable
         Directory.CreateDirectory(repoDir);
 
         _diskSyncCoordinator.ResultToReturn = new TaskDiskSyncResult(
-            TasksIngestedOrUpdatedFromDisk: 5,
-            TasksWrittenToDisk: 5,
-            RefreshedTasks: Array.Empty<ForgeTask>(),
-            WrittenPaths: new Dictionary<int, string>());
+            tasksIngestedOrUpdatedFromDisk: 5,
+            tasksWrittenToDisk: 5,
+            refreshedTasks: Array.Empty<ForgeTask>(),
+            writtenPaths: new Dictionary<int, string>());
 
         var progressMessages = new List<string>();
         var progress = new SynchronousProgress<string>(msg => progressMessages.Add(msg));

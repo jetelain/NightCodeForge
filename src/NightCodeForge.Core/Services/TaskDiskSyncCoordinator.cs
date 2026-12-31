@@ -3,32 +3,52 @@ using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
-using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 
-namespace NightCodeForge.Web.Services;
+namespace NightCodeForge.Core.Services;
 
 /// <summary>
-/// Encapsulates the summary result of synchronizing database tasks with docs/tasks/*.md files.
+/// Encapsulates the summary result of synchronizing database tasks with <c>docs/tasks/*.md</c> files.
 /// </summary>
-public record TaskDiskSyncResult(
+public sealed record TaskDiskSyncResult(
     int TasksIngestedOrUpdatedFromDisk,
     int TasksWrittenToDisk,
     IReadOnlyList<ForgeTask> RefreshedTasks,
-    IReadOnlyDictionary<int, string> WrittenPaths);
+    IReadOnlyDictionary<int, string> WrittenPaths,
+    IReadOnlyList<TaskMarkdownSyncItem> Created,
+    IReadOnlyList<TaskMarkdownSyncItem> Updated,
+    int UnchangedCount)
+{
+    public TaskDiskSyncResult(
+        int tasksIngestedOrUpdatedFromDisk,
+        int tasksWrittenToDisk,
+        IReadOnlyList<ForgeTask> refreshedTasks,
+        IReadOnlyDictionary<int, string> writtenPaths)
+        : this(
+            tasksIngestedOrUpdatedFromDisk,
+            tasksWrittenToDisk,
+            refreshedTasks,
+            writtenPaths,
+            Array.Empty<TaskMarkdownSyncItem>(),
+            Array.Empty<TaskMarkdownSyncItem>(),
+            0)
+    {
+    }
+}
 
 /// <summary>
 /// Service contract for orchestrating immediate bidirectional synchronization between SQLite database
-/// tasks and disk markdown files in docs/tasks/*.
+/// tasks and disk markdown files in <c>docs/tasks/*</c>.
 /// </summary>
 public interface ITaskDiskSyncCoordinator
 {
     Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, CancellationToken cancellationToken = default);
+    Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, string changedBy, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
-/// Orchestrates immediate bidirectional synchronization between database tasks and repository markdown files in docs/tasks/*.md,
-/// keeping both host repository and agent clone/docs/tasks in sync.
+/// Orchestrates immediate bidirectional synchronization between database tasks and repository markdown files in <c>docs/tasks/*.md</c>,
+/// keeping both host repository and agent <c>clone/docs/tasks</c> in sync.
 /// First reads pending edits and new files from disk, then writes back the canonical state.
 /// </summary>
 public class TaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
@@ -53,9 +73,16 @@ public class TaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    public Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        SyncWorkspaceDocsTasksAsync(workspace, AuditActors.User, cancellationToken);
+
+    public async Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(
+        Workspace workspace,
+        string changedBy,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(workspace);
+        var effectiveActor = string.IsNullOrWhiteSpace(changedBy) ? AuditActors.User : changedBy.Trim();
 
         if (string.IsNullOrWhiteSpace(workspace.RepositoryPath) || !Directory.Exists(workspace.RepositoryPath))
         {
@@ -63,8 +90,8 @@ public class TaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
         }
 
         _logger.LogInformation(
-            "Initiating immediate docs/tasks sync for workspace #{WorkspaceId} ({WorkspaceName}) at '{RepoPath}'",
-            workspace.Id, workspace.Name, workspace.RepositoryPath);
+            "Initiating immediate docs/tasks sync for workspace #{WorkspaceId} ({WorkspaceName}) at '{RepoPath}' (actor: {Actor})",
+            workspace.Id, workspace.Name, workspace.RepositoryPath, effectiveActor);
 
         var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution)
             ? null
@@ -101,12 +128,12 @@ public class TaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
         }
 
         // 2. Ingest any new task files or edited markdown specs from host docs/tasks/
-        var fromDiskTasks = await _markdownSyncService.SyncAllTasksFromDiskAsync(
+        var report = await _markdownSyncService.SyncAllTasksFromDiskWithReportAsync(
             workspace,
             workspace.RepositoryPath,
             workspace.RepositoryPath,
             baselineSnapshot: null,
-            changeActor: AuditActors.User,
+            changeActor: effectiveActor,
             changeReason: TaskSyncConstants.DiskModificationsSync,
             cancellationToken: cancellationToken);
 
@@ -122,16 +149,19 @@ public class TaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
         var writtenCount = writtenPaths.Count;
 
         _logger.LogInformation(
-            "Completed docs/tasks sync for workspace #{WorkspaceId}: {IngestedCount} processed from disk, {WrittenCount} mirrored to disk (clone: {ClonePath}).",
-            workspace.Id, fromDiskTasks.Count, writtenCount, hostCloneDir ?? "none");
+            "Completed docs/tasks sync for workspace #{WorkspaceId}: {CreatedCount} created, {UpdatedCount} updated, {UnchangedCount} unchanged, {WrittenCount} mirrored to disk (clone: {ClonePath}).",
+            workspace.Id, report.Created.Count, report.Updated.Count, report.UnchangedCount, writtenCount, hostCloneDir ?? "none");
 
         await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
 
         return new TaskDiskSyncResult(
-            TasksIngestedOrUpdatedFromDisk: fromDiskTasks.Count,
+            TasksIngestedOrUpdatedFromDisk: report.RefreshedTasks.Count,
             TasksWrittenToDisk: writtenCount,
-            RefreshedTasks: fromDiskTasks,
-            WrittenPaths: writtenPaths);
+            RefreshedTasks: report.RefreshedTasks,
+            WrittenPaths: writtenPaths,
+            Created: report.Created,
+            Updated: report.Updated,
+            UnchangedCount: report.UnchangedCount);
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using NightCodeForge.Core.Security;
@@ -34,9 +35,15 @@ public sealed class ControlPlaneApiClient : IDisposable
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly string _baseUrl;
+    private readonly string? _actorHeader;
 
     public ControlPlaneApiClient(string baseUrl, string apiKey)
-        : this(new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, DefaultTimeout)
+        : this(new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, DefaultTimeout, actorHeader: null)
+    {
+    }
+
+    public ControlPlaneApiClient(string baseUrl, string apiKey, string? actorHeader)
+        : this(new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, DefaultTimeout, actorHeader)
     {
     }
 
@@ -46,7 +53,19 @@ public sealed class ControlPlaneApiClient : IDisposable
             baseUrl,
             apiKey,
             ownsHttpClient: true,
-            DefaultTimeout)
+            DefaultTimeout,
+            actorHeader: null)
+    {
+    }
+
+    public ControlPlaneApiClient(string baseUrl, string apiKey, HttpMessageHandler innerHandler, string? actorHeader)
+        : this(
+            new HttpClient(innerHandler ?? throw new ArgumentNullException(nameof(innerHandler)), disposeHandler: false),
+            baseUrl,
+            apiKey,
+            ownsHttpClient: true,
+            DefaultTimeout,
+            actorHeader)
     {
     }
 
@@ -56,16 +75,17 @@ public sealed class ControlPlaneApiClient : IDisposable
             baseUrl,
             apiKey,
             ownsHttpClient: true,
-            timeout)
+            timeout,
+            actorHeader: null)
     {
     }
 
     public ControlPlaneApiClient(HttpClient httpClient, string baseUrl, string apiKey)
-        : this(httpClient, baseUrl, apiKey, ownsHttpClient: false, httpClient?.Timeout ?? DefaultTimeout)
+        : this(httpClient, baseUrl, apiKey, ownsHttpClient: false, httpClient?.Timeout ?? DefaultTimeout, actorHeader: null)
     {
     }
 
-    private ControlPlaneApiClient(HttpClient httpClient, string baseUrl, string apiKey, bool ownsHttpClient, TimeSpan timeout)
+    private ControlPlaneApiClient(HttpClient httpClient, string baseUrl, string apiKey, bool ownsHttpClient, TimeSpan timeout, string? actorHeader)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         ArgumentException.ThrowIfNullOrWhiteSpace(baseUrl);
@@ -73,6 +93,7 @@ public sealed class ControlPlaneApiClient : IDisposable
 
         _baseUrl = baseUrl.Trim().TrimEnd('/');
         _ownsHttpClient = ownsHttpClient;
+        _actorHeader = string.IsNullOrWhiteSpace(actorHeader) ? null : actorHeader.Trim();
         if (_ownsHttpClient)
         {
             _httpClient.Timeout = timeout;
@@ -177,6 +198,207 @@ public sealed class ControlPlaneApiClient : IDisposable
         return GetAsync(path, ControlPlaneJsonContext.Default.DoctorResponseDto, cancellationToken);
     }
 
+    // ---- Step 12.68B Mutation Operations ----
+
+    public Task<ControlPlaneApiResult<SyncTasksResponseDto>> SyncTasksAsync(int workspaceId, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/workspaces/{workspaceId}/sync-tasks",
+            new EmptyRequestDto(),
+            ControlPlaneJsonContext.Default.EmptyRequestDto,
+            ControlPlaneJsonContext.Default.SyncTasksResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<PromoteResponseDto>> PromoteTaskAsync(int taskId, PromoteTaskRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/promote",
+            request,
+            ControlPlaneJsonContext.Default.PromoteTaskRequestDto,
+            ControlPlaneJsonContext.Default.PromoteResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<PromoteResponseDto>> PromoteBatchAsync(PromoteBatchRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/tasks/promote-batch",
+            request,
+            ControlPlaneJsonContext.Default.PromoteBatchRequestDto,
+            ControlPlaneJsonContext.Default.PromoteResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RejectTaskAsync(int taskId, ReasonRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/reject",
+            request,
+            ControlPlaneJsonContext.Default.ReasonRequestDto,
+            ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> CancelTaskAsync(int taskId, ReasonRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/cancel",
+            request,
+            ControlPlaneJsonContext.Default.ReasonRequestDto,
+            ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> AnswerTaskAsync(int taskId, AnswerTaskRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/answer",
+            request,
+            ControlPlaneJsonContext.Default.AnswerTaskRequestDto,
+            ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RequestChangesAsync(int taskId, RequestChangesRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/request-changes",
+            request,
+            ControlPlaneJsonContext.Default.RequestChangesRequestDto,
+            ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<ApproveTaskResponseDto>> ApproveTaskAsync(int taskId, ApproveTaskRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/approve",
+            request,
+            ControlPlaneJsonContext.Default.ApproveTaskRequestDto,
+            ControlPlaneJsonContext.Default.ApproveTaskResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RetryStageAsync(int taskId, RetryStageRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/tasks/{taskId}/retry-stage",
+            request,
+            ControlPlaneJsonContext.Default.RetryStageRequestDto,
+            ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RestartTaskAsync(int taskId, bool hardReset, RestartTaskRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            hardReset ? $"/api/v1/tasks/{taskId}/hard-reset" : $"/api/v1/tasks/{taskId}/restart",
+            request,
+            ControlPlaneJsonContext.Default.RestartTaskRequestDto,
+            ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<PurgeGitLocksResponseDto>> PurgeGitLocksAsync(PurgeGitLocksRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/remediation/purge-git-locks",
+            request,
+            ControlPlaneJsonContext.Default.PurgeGitLocksRequestDto,
+            ControlPlaneJsonContext.Default.PurgeGitLocksResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<RecreateContainerResponseDto>> RecreateContainerAsync(RecreateContainerRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/remediation/recreate-container",
+            request,
+            ControlPlaneJsonContext.Default.RecreateContainerRequestDto,
+            ControlPlaneJsonContext.Default.RecreateContainerResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<ResetRouterAffinityResponseDto>> ResetRouterAffinityAsync(ResetRouterAffinityRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/remediation/reset-router-affinity",
+            request,
+            ControlPlaneJsonContext.Default.ResetRouterAffinityRequestDto,
+            ControlPlaneJsonContext.Default.ResetRouterAffinityResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<OperationsResponseDto>> PauseOperationsAsync(OperationsRequestDto request, CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/operations/pause",
+            request,
+            ControlPlaneJsonContext.Default.OperationsRequestDto,
+            ControlPlaneJsonContext.Default.OperationsResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<OperationsResponseDto>> ResumeOperationsAsync(CancellationToken cancellationToken) =>
+        PostAsync(
+            "/api/v1/operations/resume",
+            new EmptyRequestDto(),
+            ControlPlaneJsonContext.Default.EmptyRequestDto,
+            ControlPlaneJsonContext.Default.OperationsResponseDto,
+            cancellationToken);
+
+    private async Task<ControlPlaneApiResult<TResponse>> PostAsync<TRequest, TResponse>(
+        string relativePath,
+        TRequest payload,
+        JsonTypeInfo<TRequest> requestTypeInfo,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken)
+    {
+        var url = $"{_baseUrl}{relativePath}";
+        var jsonBody = JsonSerializer.Serialize(payload, requestTypeInfo);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+        };
+
+        if (!string.IsNullOrWhiteSpace(_actorHeader))
+        {
+            request.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            return ControlPlaneApiResult<TResponse>.Fail(
+                null,
+                $"Unable to reach NightCodeForge server at '{_baseUrl}' ({ex.Message}). Run 'ncf server start' or check '--url'.");
+        }
+        catch (TaskCanceledException)
+        {
+            return ControlPlaneApiResult<TResponse>.Fail(
+                null,
+                $"Request to '{url}' timed out after {_httpClient.Timeout.TotalSeconds:0}s.");
+        }
+
+        return await ReadResponseAsync(response, relativePath, responseTypeInfo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ControlPlaneApiResult<T>> ReadResponseAsync<T>(
+        HttpResponseMessage response,
+        string relativePath,
+        JsonTypeInfo<T> jsonTypeInfo,
+        CancellationToken cancellationToken)
+    {
+        using (response)
+        {
+            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return BuildErrorResult<T>(response.StatusCode, body);
+            }
+
+            try
+            {
+                var dto = JsonSerializer.Deserialize(body, jsonTypeInfo);
+                if (dto is null)
+                {
+                    return ControlPlaneApiResult<T>.Fail(response.StatusCode, $"Server returned an empty JSON payload for '{relativePath}'.");
+                }
+
+                return ControlPlaneApiResult<T>.Ok(dto, response.StatusCode);
+            }
+            catch (JsonException ex)
+            {
+                return ControlPlaneApiResult<T>.Fail(
+                    response.StatusCode,
+                    $"Failed to parse JSON response from '{relativePath}': {ex.Message}");
+            }
+        }
+    }
+
     private async Task<ControlPlaneApiResult<T>> GetAsync<T>(
         string relativePath,
         JsonTypeInfo<T> jsonTypeInfo,
@@ -251,9 +473,11 @@ public sealed class ControlPlaneApiClient : IDisposable
 
         if (parsedError is not null && !string.IsNullOrWhiteSpace(parsedError.Error))
         {
+            var fileSuffix = !string.IsNullOrWhiteSpace(parsedError.File) ? $" [file: {parsedError.File}]" : string.Empty;
+            var detailsSuffix = !string.IsNullOrWhiteSpace(parsedError.Details) ? $" — {parsedError.Details}" : string.Empty;
             var message = statusCode == HttpStatusCode.Unauthorized
                 ? $"Authentication failed (401 {parsedError.Code}): {parsedError.Error}. Check your API key or regenerate 'default-key.dat'."
-                : $"{parsedError.Error} ({(int)statusCode} {parsedError.Code})";
+                : $"{parsedError.Error}{fileSuffix}{detailsSuffix} ({(int)statusCode} {parsedError.Code})";
             return ControlPlaneApiResult<T>.Fail(statusCode, message, parsedError.Code);
         }
 
@@ -265,7 +489,7 @@ public sealed class ControlPlaneApiClient : IDisposable
                 ApiAuthErrorCodes.Unauthorized),
             HttpStatusCode.Forbidden => ControlPlaneApiResult<T>.Fail(
                 statusCode,
-                "Access denied (403 FORBIDDEN). Ensure your API key has the 'api:read' or 'api' scope.",
+                "Access denied (403 FORBIDDEN). Ensure your API key has the required scope ('api:read', 'api:tasks', 'api:admin', or 'api').",
                 ApiAuthErrorCodes.Forbidden),
             _ => ControlPlaneApiResult<T>.Fail(
                 statusCode,

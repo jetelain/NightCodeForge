@@ -66,12 +66,9 @@ public class TaskDependencyBlockerUiTests : BunitContext
 
         var reviewService = new TaskReviewService(
             _taskRepository,
-            _workspaceRepository,
-            new WorkspaceLockProvider(),
             new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
-            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            new TaskPullRequestService(_taskRepository, _workspaceRepository, new WorkspaceLockProvider(), new Mock<IGitHubPullRequestDeliveryService>().Object, _markdownSync, NullLogger<TaskPullRequestService>.Instance),
             _orchestrator,
-            _markdownSync,
             NullLogger<TaskReviewService>.Instance);
         Services.AddSingleton<ITaskReviewService>(reviewService);
         Services.AddSingleton<ITaskDiffService>(new TaskDiffService(reviewService));

@@ -118,6 +118,20 @@ public sealed class ShowcaseTaskMarkdownSyncService : ITaskMarkdownSyncService
         return Task.FromResult<IReadOnlyList<ForgeTask>>(Array.Empty<ForgeTask>());
     }
 
+    public Task<TaskMarkdownSyncReport> SyncAllTasksFromDiskWithReportAsync(
+        Workspace workspace,
+        string targetDirectory,
+        string? hostRepositoryPath,
+        IReadOnlyDictionary<int, TaskBaselineEntry>? baselineSnapshot,
+        string changeActor,
+        string? changeReason,
+        int? currentTaskId = null,
+        CancellationToken cancellationToken = default)
+    {
+        _logger.LogWarning("Suppressed SyncAllTasksFromDiskWithReportAsync for Workspace #{WorkspaceId} in showcase mode.", workspace?.Id);
+        return Task.FromResult(TaskMarkdownSyncReport.Empty);
+    }
+
     public Task ProcessFileContentAsync(string filePath, string content, int workspaceId, CancellationToken cancellationToken = default)
     {
         _logger.LogWarning("Suppressed ProcessFileContentAsync for '{FilePath}' in showcase mode.", filePath);

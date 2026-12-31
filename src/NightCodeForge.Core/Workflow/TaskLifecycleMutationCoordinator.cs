@@ -5,6 +5,7 @@ using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Streaming;
 
 namespace NightCodeForge.Core.Workflow;
@@ -23,6 +24,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
     private readonly ITaskCancellationManager _cancellationManager;
     private readonly IAgentActivityStreamer _streamer;
     private readonly IOperationsTelemetryService _telemetryService;
+    private readonly IEnvironmentRemediationService _environmentRemediationService;
     private readonly ILogger<TaskLifecycleMutationCoordinator> _logger;
 
     public TaskLifecycleMutationCoordinator(
@@ -34,6 +36,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         ITaskCancellationManager cancellationManager,
         IAgentActivityStreamer streamer,
         IOperationsTelemetryService telemetryService,
+        IEnvironmentRemediationService environmentRemediationService,
         ILogger<TaskLifecycleMutationCoordinator> logger)
     {
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
@@ -44,8 +47,12 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         _cancellationManager = cancellationManager ?? throw new ArgumentNullException(nameof(cancellationManager));
         _streamer = streamer ?? throw new ArgumentNullException(nameof(streamer));
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+        _environmentRemediationService = environmentRemediationService ?? throw new ArgumentNullException(nameof(environmentRemediationService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
+
+    private static string NormalizeActor(string? changedBy) =>
+        string.IsNullOrWhiteSpace(changedBy) ? AuditActors.User : changedBy.Trim();
 
     public CancellationTokenSource RegisterExecutionCancellation(int taskId, CancellationToken externalToken = default) =>
         _cancellationManager.Register(taskId, externalToken);
@@ -84,8 +91,16 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         await SubmitAnswersAsync(question.TaskId, new Dictionary<int, string> { [questionId] = answer }, cancellationToken);
     }
 
-    public async Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, CancellationToken cancellationToken = default)
+    public Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, CancellationToken cancellationToken = default) =>
+        SubmitAnswersAsync(taskId, answers, AuditActors.User, cancellationToken);
+
+    public async Task SubmitAnswersAsync(
+        int taskId,
+        IReadOnlyDictionary<int, string> answers,
+        string changedBy,
+        CancellationToken cancellationToken = default)
     {
+        var effectiveActor = NormalizeActor(changedBy);
         if (answers == null || answers.Count == 0)
         {
             throw new ArgumentException("Answers collection cannot be null or empty.", nameof(answers));
@@ -182,6 +197,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             {
                 TaskId = task.Id,
                 Level = LogLevel.Information,
+                Source = effectiveActor,
                 Message = $"Partial human answers submitted for task #{taskId} ({answers.Count} question(s) answered; awaiting remaining batch questions)",
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
@@ -212,7 +228,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
 
         if (isClaimConflictBatch)
         {
-            await HandleClaimConflictSubmissionAsync(task, activeBatchId, batchQuestions, cancellationToken);
+            await HandleClaimConflictSubmissionAsync(task, activeBatchId, batchQuestions, effectiveActor, cancellationToken);
             return;
         }
 
@@ -385,15 +401,17 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             }
         ), cancellationToken);
 
-        await EnqueueResumedStageAsync(task, blockedStage, activeBatchId, cancellationToken);
+        await EnqueueResumedStageAsync(task, blockedStage, activeBatchId, effectiveActor, cancellationToken);
     }
 
     private async Task HandleClaimConflictSubmissionAsync(
         ForgeTask task,
         string? activeBatchId,
         IReadOnlyList<Question> batchQuestions,
+        string changedBy,
         CancellationToken cancellationToken)
     {
+        var effectiveActor = NormalizeActor(changedBy);
         task.InterruptedStageId = null;
         task.InterruptedAgentProfileId = null;
 
@@ -413,7 +431,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         await _taskRepository.UpdateWithHistoryAsync(
             task,
             dependsOn: null,
-            changedBy: AuditActors.User,
+            changedBy: effectiveActor,
             reason: $"Maintainer overrode GitHub issue claim conflict for task #{task.Id} and resumed at stage '{blockedStage.StageId}'.",
             cancellationToken: cancellationToken);
         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, cancellationToken);
@@ -425,7 +443,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             await _workspacePreparer.SyncMarkdownTaskSafeAsync(conflictWorkspace, task, cancellationToken);
         }
 
-        await EnqueueResumedStageAsync(task, blockedStage, activeBatchId, cancellationToken);
+        await EnqueueResumedStageAsync(task, blockedStage, activeBatchId, effectiveActor, cancellationToken);
     }
 
     private async Task<IWorkflowStage> ResolveBlockedStageAsync(ForgeTask task, CancellationToken cancellationToken)
@@ -440,12 +458,14 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         ForgeTask task,
         IWorkflowStage blockedStage,
         string? activeBatchId,
+        string changedBy,
         CancellationToken cancellationToken)
     {
         await _taskRepository.AddExecutionLogAsync(new ExecutionLog
         {
             TaskId = task.Id,
             Level = LogLevel.Information,
+            Source = NormalizeActor(changedBy),
             Message = $"Human answers submitted for task #{task.Id} (batch {activeBatchId ?? "default"} completed); resumed and enqueued to stage queue {blockedStage.QueueTier}",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
@@ -454,8 +474,16 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         await _taskRepository.UpdateAsync(task, cancellationToken: cancellationToken);
     }
 
-    public async Task RequestChangesAsync(int taskId, string revisionNotes, CancellationToken cancellationToken = default)
+    public Task RequestChangesAsync(int taskId, string revisionNotes, CancellationToken cancellationToken = default) =>
+        RequestChangesAsync(taskId, revisionNotes, AuditActors.User, cancellationToken);
+
+    public async Task RequestChangesAsync(
+        int taskId,
+        string revisionNotes,
+        string changedBy,
+        CancellationToken cancellationToken = default)
     {
+        var effectiveActor = NormalizeActor(changedBy);
         var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken);
         if (task == null)
         {
@@ -492,7 +520,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         await _taskRepository.UpdateWithHistoryAsync(
             task,
             dependsOn: null,
-            changedBy: AuditActors.User,
+            changedBy: effectiveActor,
             reason: $"Reviewer requested changes (routing back to '{targetStageId}'): {revisionNotes}",
             cancellationToken: cancellationToken);
         await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Open, cancellationToken);
@@ -502,6 +530,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         {
             TaskId = task.Id,
             Level = LogLevel.Information,
+            Source = effectiveActor,
             Message = $"Reviewer requested changes for task #{task.Id} (routing back to '{targetStageId}'): {revisionNotes}",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
@@ -521,6 +550,16 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         CancellationToken cancellationToken = default) =>
         PromoteSuggestedTaskAsync(taskId, targetStatus, priority, mergeMode, baseBranch, difficulty: null, cancellationToken);
 
+    public Task PromoteSuggestedTaskAsync(
+        int taskId,
+        TaskOverallStatus targetStatus,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        CancellationToken cancellationToken = default) =>
+        PromoteSuggestedTaskAsync(taskId, targetStatus, priority, mergeMode, baseBranch, difficulty, AuditActors.User, cancellationToken);
+
     public async Task PromoteSuggestedTaskAsync(
         int taskId,
         TaskOverallStatus targetStatus,
@@ -528,8 +567,10 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         MergeMode mergeMode,
         string? baseBranch,
         TaskDifficulty? difficulty,
+        string changedBy,
         CancellationToken cancellationToken = default)
     {
+        var effectiveActor = NormalizeActor(changedBy);
         var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken);
         if (task == null)
         {
@@ -559,7 +600,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             await _taskRepository.UpdateWithHistoryAsync(
                 task,
                 dependsOn: null,
-                changedBy: AuditActors.User,
+                changedBy: effectiveActor,
                 reason: $"Promoted task from Suggested to Open with Priority P{priority}, {mergeMode}, Difficulty {task.Difficulty}, and BaseBranch '{task.BaseBranch}'.",
                 cancellationToken: cancellationToken);
             await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Open, cancellationToken);
@@ -584,7 +625,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         }
         else if (targetStatus == TaskOverallStatus.Rejected)
         {
-            await RejectTaskAsync(taskId, "Rejected suggested task.", cancellationToken);
+            await RejectTaskAsync(taskId, "Rejected suggested task.", effectiveActor, cancellationToken);
             return;
         }
         else
@@ -596,10 +637,20 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         {
             TaskId = task.Id,
             Level = LogLevel.Information,
+            Source = effectiveActor,
             Message = $"ForgeTask #{task.Id} promoted to status {targetStatus} (Priority: {priority}, MergeMode: {mergeMode}, BaseBranch: {task.BaseBranch}).",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
     }
+
+    public Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
+        IReadOnlyList<int> taskIds,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        CancellationToken cancellationToken = default) =>
+        PromoteSuggestedBatchAsync(taskIds, priority, mergeMode, baseBranch, difficulty, AuditActors.User, cancellationToken);
 
     public async Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
         IReadOnlyList<int> taskIds,
@@ -607,8 +658,10 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         MergeMode mergeMode,
         string? baseBranch,
         TaskDifficulty? difficulty,
+        string changedBy,
         CancellationToken cancellationToken = default)
     {
+        var effectiveActor = NormalizeActor(changedBy);
         ArgumentNullException.ThrowIfNull(taskIds);
         var orderedUniqueIds = taskIds
             .Where(id => id > 0)
@@ -688,7 +741,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
                     await _taskRepository.UpdateWithHistoryAsync(
                         task,
                         dependsOn: null,
-                        changedBy: AuditActors.User,
+                        changedBy: effectiveActor,
                         reason: $"Batch-promoted task from Suggested to Open with Priority P{priority}, {mergeMode}, Difficulty {task.Difficulty}, and BaseBranch '{task.BaseBranch}'.",
                         cancellationToken: cancellationToken);
                     committed.Add(snapshot);
@@ -709,7 +762,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
                             await _taskRepository.UpdateWithHistoryAsync(
                                 prev.Task,
                                 dependsOn: null,
-                                changedBy: AuditActors.User,
+                                changedBy: effectiveActor,
                                 reason: "Rolled back batch promotion because a sibling task failed to promote.",
                                 cancellationToken: CancellationToken.None);
                         }
@@ -755,6 +808,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
                 {
                     TaskId = task.Id,
                     Level = LogLevel.Information,
+                    Source = effectiveActor,
                     Message = $"ForgeTask #{task.Id} batch-promoted to status Open (Priority: {priority}, MergeMode: {mergeMode}, BaseBranch: {task.BaseBranch}).",
                     Timestamp = DateTime.UtcNow
                 }, cancellationToken);
@@ -856,8 +910,12 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         IsCandidateOpenTask(task) &&
         !_jobQueue.IsJobActive(task.LastHangfireJobId);
 
-    public async Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default)
+    public Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default) =>
+        RejectTaskAsync(taskId, reason, AuditActors.User, cancellationToken);
+
+    public async Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default)
     {
+        var effectiveActor = NormalizeActor(changedBy);
         var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken);
         if (task == null)
         {
@@ -918,7 +976,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         await _taskRepository.UpdateWithHistoryAsync(
             task,
             dependsOn: null,
-            changedBy: AuditActors.User,
+            changedBy: effectiveActor,
             reason: rejectionReason,
             cancellationToken: cancellationToken);
 
@@ -940,6 +998,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         {
             TaskId = task.Id,
             Level = LogLevel.Warning,
+            Source = effectiveActor,
             Message = $"ForgeTask #{task.Id} was rejected by maintainer. Reason: {rejectionReason}",
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
@@ -950,11 +1009,296 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         }
     }
 
-    public async Task<bool> RestartTaskPipelineAsync(
+    public async Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default)
+    {
+        var effectiveActor = NormalizeActor(changedBy);
+        var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+            ?? throw new TaskNotFoundException(taskId);
+
+        if (task.Status == TaskOverallStatus.Triage)
+        {
+            throw new TaskCannotBeModifiedException(taskId, "triage session records cannot be cancelled as pipeline tasks.");
+        }
+
+        if (task.Status is TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled)
+        {
+            throw new InvalidOperationException($"Task #{taskId} is already in a terminal state ({task.Status}).");
+        }
+
+        try
+        {
+            _cancellationManager.Cancel(task.Id);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to cancel active execution token for cancelled Task #{TaskId}", taskId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
+        {
+            try
+            {
+                _jobQueue.Delete(task.LastHangfireJobId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to cancel Hangfire job {JobId} for cancelled Task #{TaskId}", task.LastHangfireJobId, taskId);
+            }
+            task.LastHangfireJobId = null;
+        }
+
+        var cancelReason = string.IsNullOrWhiteSpace(reason)
+            ? $"Task cancelled by {effectiveActor}."
+            : reason.Trim();
+
+        TaskTerminalStateHelper.ApplyTerminalState(task, TaskOverallStatus.Cancelled);
+        task.IsWaitingForHuman = false;
+        foreach (var q in task.Questions.Where(q => q.Status == QuestionStatus.Pending))
+        {
+            q.Status = QuestionStatus.Skipped;
+        }
+
+        var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken);
+        foreach (var c in convs.Where(c =>
+            c.Status == StageExecutionStatus.Running ||
+            c.Status == StageExecutionStatus.WaitingForHuman ||
+            c.Status == StageExecutionStatus.Interrupted))
+        {
+            await _taskRepository.CompleteConversationAsync(
+                c.Id,
+                StageExecutionStatus.Cancelled,
+                summary: cancelReason,
+                cancellationToken: cancellationToken);
+        }
+
+        await _taskRepository.UpdateWithHistoryAsync(
+            task,
+            dependsOn: null,
+            changedBy: effectiveActor,
+            reason: cancelReason,
+            cancellationToken: cancellationToken);
+
+        await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Cancelled, cancellationToken);
+        await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
+        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+        var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
+        if (workspace != null)
+        {
+            await _workspacePreparer.RemoveWorktreeSafeAsync(workspace, task.Id, "cancelled", cancellationToken);
+            await _workspacePreparer.CleanupTaskContainerSafeAsync(workspace, task.Id, "cancelled", cancellationToken);
+            await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+            await _workspacePreparer.ArchiveTaskMarkdownSafeAsync(workspace, task, cancellationToken);
+            await _workspacePreparer.MirrorTaskClosedAsync(task, workspace, cancellationToken);
+        }
+
+        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+        {
+            TaskId = task.Id,
+            Level = LogLevel.Warning,
+            Source = effectiveActor,
+            Message = $"ForgeTask #{task.Id} was cancelled by {effectiveActor}. Reason: {cancelReason}",
+            Timestamp = DateTime.UtcNow
+        }, cancellationToken);
+
+        if (task.ParentTaskId.HasValue && task.ParentTaskId.Value > 0)
+        {
+            await _mergeAndCascadeCoordinator.TryReevaluateParentEpicAsync(task.ParentTaskId.Value, cancellationToken);
+        }
+    }
+
+    public async Task<bool> RestartCurrentStageAsync(
         int taskId,
-        TaskRestartGitMode gitMode = TaskRestartGitMode.PreserveWork,
+        StageRestartOptions options,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        var effectiveActor = NormalizeActor(options.ChangedBy);
+
+        var initialTask = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+            ?? throw new TaskNotFoundException(taskId);
+
+        if (initialTask.Status == TaskOverallStatus.Triage)
+        {
+            throw new TaskCannotBeModifiedException(taskId, "triage execution sessions are not pipeline tasks and cannot be retried.");
+        }
+
+        if (initialTask.Status == TaskOverallStatus.Closed)
+        {
+            throw new InvalidOperationException($"Cannot retry stage for closed task #{taskId}.");
+        }
+
+        if (_cancellationManager.IsRegistered(taskId))
+        {
+            _cancellationManager.Cancel(taskId);
+        }
+
+        using var lockReleaser = await _workspacePreparer.AcquireTaskLockAsync(initialTask.WorkspaceId, taskId, cancellationToken);
+
+        var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+            ?? throw new TaskNotFoundException(taskId);
+
+        if (task.Status == TaskOverallStatus.Triage)
+        {
+            throw new TaskCannotBeModifiedException(taskId, "triage execution sessions are not pipeline tasks and cannot be retried.");
+        }
+
+        if (task.Status == TaskOverallStatus.Closed)
+        {
+            throw new InvalidOperationException($"Cannot retry stage for closed task #{taskId}.");
+        }
+
+        var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken)
+            ?? throw new WorkspaceNotFoundException(task.WorkspaceId);
+
+        if (options.PurgeGitLocks)
+        {
+            await _environmentRemediationService.PurgeGitLocksForWorkspaceAsync(workspace, task.Id, effectiveActor, cancellationToken);
+        }
+
+        if (options.RecreateContainer)
+        {
+            await _environmentRemediationService.RecreateContainerForTaskAsync(workspace, task.Id, readOnly: false, cancellationToken);
+        }
+
+        if (task.Status == TaskOverallStatus.Failed || task.Status == TaskOverallStatus.Cancelled)
+        {
+            task.Status = TaskOverallStatus.Open;
+        }
+
+        task.IsWaitingForHuman = false;
+        task.InterruptedAgentProfileId = null;
+        task.InterruptedStageId = null;
+        task.IsDeferredByPause = false;
+        task.UpdatedAt = DateTime.UtcNow;
+
+        if (task.Questions != null)
+        {
+            foreach (var question in task.Questions.Where(q =>
+                q.Status == QuestionStatus.Pending ||
+                (q.Status == QuestionStatus.Answered &&
+                 !string.IsNullOrWhiteSpace(q.BatchId) &&
+                 q.BatchId.StartsWith(GitHubClaimConflictConstants.ClaimConflictBatchPrefix, StringComparison.OrdinalIgnoreCase) &&
+                 GitHubClaimConflictConstants.IsCancelAnswer(q.Answer))))
+            {
+                question.Status = QuestionStatus.Skipped;
+            }
+        }
+
+        if (task.Checkpoints != null)
+        {
+            foreach (var checkpoint in task.Checkpoints.Where(c => !string.IsNullOrEmpty(c.SerializedMemory)))
+            {
+                checkpoint.SerializedMemory = string.Empty;
+            }
+        }
+
+        var pipelineContext = new PipelineContext(task, workspace);
+        if (options.ResetRetryCounters)
+        {
+            pipelineContext.ResetRetries();
+        }
+
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveredSerializedMemory);
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.SerializedMemory);
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswer);
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.CompilerErrors);
+        pipelineContext.DataBag.Remove(PipelineDataBagKeys.FailedTests);
+
+        if (!string.IsNullOrWhiteSpace(options.RecoveryHint))
+        {
+            pipelineContext.DataBag.Set(PipelineDataBagKeys.RecoveryHint, options.RecoveryHint.Trim());
+        }
+        else
+        {
+            pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveryHint);
+        }
+
+        pipelineContext.SyncDataBagToTask();
+
+        var convs = await _taskRepository.GetConversationsAsync(task.Id, cancellationToken) ?? Array.Empty<Conversation>();
+        foreach (var c in convs.Where(c =>
+            c.Status == StageExecutionStatus.Running ||
+            c.Status == StageExecutionStatus.WaitingForHuman ||
+            c.Status == StageExecutionStatus.Interrupted ||
+            c.Status == StageExecutionStatus.Pending))
+        {
+            await _taskRepository.CompleteConversationAsync(
+                c.Id,
+                StageExecutionStatus.Superseded,
+                summary: "Stage restarted; previous conversation superseded.",
+                cancellationToken: cancellationToken);
+        }
+
+        if (!string.IsNullOrWhiteSpace(task.LastHangfireJobId))
+        {
+            _jobQueue.Delete(task.LastHangfireJobId);
+            task.LastHangfireJobId = null;
+        }
+
+        var pipeline = await _pipelineProvider.GetPipelineAsync(task, cancellationToken);
+        var stage = (!string.IsNullOrWhiteSpace(task.CurrentStageId) ? pipeline.GetStage(task.CurrentStageId) : null)
+            ?? pipeline.InitialStage
+            ?? throw new InvalidOperationException($"Task #{task.Id} has no initial or active stage.");
+
+        if (options.ReleaseSessionAffinity)
+        {
+            await _environmentRemediationService.ReleaseStageSessionAffinityAsync(task.Id, stage.StageId, cancellationToken);
+        }
+
+        var rescheduleReason = !string.IsNullOrWhiteSpace(options.Reason)
+            ? options.Reason.Trim()
+            : $"Rescheduled task execution for stage '{stage.StageId}' by {effectiveActor} (Status: {task.Status})";
+
+        await _taskRepository.UpdateWithHistoryAsync(
+            task,
+            dependsOn: null,
+            changedBy: effectiveActor,
+            reason: rescheduleReason,
+            cancellationToken: cancellationToken);
+
+        await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, task.Status, cancellationToken);
+        await _mergeAndCascadeCoordinator.SetWaitingForHumanInStoreAsync(task.Id, false, cancellationToken);
+        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+
+        var jobId = _jobQueue.EnqueueStage(taskId, stage.QueueTier, task.Priority);
+        task.LastHangfireJobId = jobId;
+        await _taskRepository.UpdateAsync(task, cancellationToken: cancellationToken);
+
+        await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+        {
+            TaskId = task.Id,
+            StageId = stage.StageId,
+            Level = LogLevel.Information,
+            Source = effectiveActor,
+            Message = $"{rescheduleReason} (JobId: {jobId})",
+            Timestamp = DateTime.UtcNow
+        }, cancellationToken);
+
+        await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+
+        _logger.LogInformation(
+            "Retried stage for Task #{TaskId} (Stage: {StageId}, Actor: {Actor}, JobId: {JobId}, Tier: {Tier})",
+            taskId, stage.StageId, effectiveActor, jobId, stage.QueueTier);
+        return true;
+    }
+
+    public Task<bool> RestartTaskPipelineAsync(
+        int taskId,
+        TaskRestartGitMode gitMode = TaskRestartGitMode.PreserveWork,
+        CancellationToken cancellationToken = default) =>
+        RestartTaskPipelineAsync(taskId, gitMode, AuditActors.User, recoveryHint: null, cancellationToken);
+
+    public async Task<bool> RestartTaskPipelineAsync(
+        int taskId,
+        TaskRestartGitMode gitMode,
+        string changedBy,
+        string? recoveryHint,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveActor = NormalizeActor(changedBy);
         // 1. Initial snapshot check
         var initialSnapshot = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
             ?? throw new KeyNotFoundException($"Task #{taskId} not found.");
@@ -1048,6 +1392,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             modified |= bag.Remove(PipelineDataBagKeys.LastHumanAnswer);
             modified |= bag.Remove(PipelineDataBagKeys.LastHumanAnswerJson);
             modified |= bag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+            modified |= bag.Remove(PipelineDataBagKeys.RecoveryHint);
             modified |= bag.Remove(PipelineDataBagKeys.RetryCount);
             modified |= bag.Remove(PipelineDataBagKeys.StageRetries);
             modified |= bag.Remove(PipelineDataBagKeys.CompilerErrors);
@@ -1059,6 +1404,13 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
             {
                 task.PipelineDataJson = bag.ToJson();
             }
+        }
+
+        if (!string.IsNullOrWhiteSpace(recoveryHint))
+        {
+            var hintBag = PipelineDataBag.FromJson(task.PipelineDataJson);
+            hintBag.Set(PipelineDataBagKeys.RecoveryHint, recoveryHint.Trim());
+            task.PipelineDataJson = hintBag.ToJson();
         }
 
         // 7. Reset Task State
@@ -1114,7 +1466,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         await _taskRepository.UpdateWithHistoryAsync(
             task,
             dependsOn: null,
-            changedBy: AuditActors.User,
+            changedBy: effectiveActor,
             reason: changeReason,
             cancellationToken: cancellationToken);
 
@@ -1127,6 +1479,7 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         {
             TaskId = task.Id,
             Level = LogLevel.Information,
+            Source = effectiveActor,
             Message = changeReason,
             Timestamp = DateTime.UtcNow
         }, cancellationToken);

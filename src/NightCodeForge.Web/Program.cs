@@ -145,6 +145,7 @@ try
     builder.Services.AddScoped<ITaskDiffService, TaskDiffService>();
     builder.Services.AddSingleton<IControlPlaneQueueProbe, HangfireControlPlaneQueueProbe>();
     builder.Services.AddScoped<IControlPlaneQueryService, ControlPlaneQueryService>();
+    builder.Services.AddScoped<IControlPlaneMutationService, ControlPlaneMutationService>();
     builder.Services.AddScoped<IGlobalSkillsManagerService, GlobalSkillsManagerService>();
     builder.Services.AddScoped<ISandboxToolchainManagementService, SandboxToolchainManagementService>();
     builder.Services.AddScoped<ISandboxCustomizationUiService, SandboxCustomizationUiService>();

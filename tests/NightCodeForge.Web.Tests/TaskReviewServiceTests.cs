@@ -20,16 +20,23 @@ public class TaskReviewServiceTests
         IGitHubPullRequestDeliveryService? prDelivery = null,
         ITaskOrchestrator? orchestrator = null,
         ITaskMarkdownSyncService? markdownSync = null,
-        IWorkspaceLockProvider? workspaceLockProvider = null) =>
-        new(
+        IWorkspaceLockProvider? workspaceLockProvider = null)
+    {
+        var prService = new TaskPullRequestService(
             taskRepo,
             workspaceRepo,
             workspaceLockProvider ?? new WorkspaceLockProvider(),
-            new NightCodeForge.Core.Services.TaskDiffReader(taskRepo, workspaceRepo, gitManager, NullLogger<NightCodeForge.Core.Services.TaskDiffReader>.Instance),
             prDelivery ?? new Mock<IGitHubPullRequestDeliveryService>().Object,
-            orchestrator ?? new MockTaskOrchestrator(),
             markdownSync ?? new MockTaskMarkdownSyncService(),
+            NullLogger<TaskPullRequestService>.Instance);
+
+        return new TaskReviewService(
+            taskRepo,
+            new NightCodeForge.Core.Services.TaskDiffReader(taskRepo, workspaceRepo, gitManager, NullLogger<NightCodeForge.Core.Services.TaskDiffReader>.Instance),
+            prService,
+            orchestrator ?? new MockTaskOrchestrator(),
             NullLogger<TaskReviewService>.Instance);
+    }
     [Fact]
     public void ParseGitDiff_ParsesModifiedFileDiffCorrectly()
     {

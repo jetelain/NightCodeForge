@@ -284,12 +284,9 @@ public class WorkspaceUrlRoutingTests : BunitContext
 
         var reviewService = new TaskReviewService(
             taskRepo,
-            workspaceRepo,
-            new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(),
             new TaskDiffReader(taskRepo, workspaceRepo, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
-            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            new TaskPullRequestService(taskRepo, workspaceRepo, new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(), new Mock<IGitHubPullRequestDeliveryService>().Object, markdownSync, NullLogger<TaskPullRequestService>.Instance),
             orchestrator,
-            markdownSync,
             NullLogger<TaskReviewService>.Instance);
 
         Services.AddSingleton<ITaskRepository>(taskRepo);
@@ -350,12 +347,9 @@ public class WorkspaceUrlRoutingTests : BunitContext
 
         var reviewService = new TaskReviewService(
             taskRepo,
-            workspaceRepo,
-            new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(),
             new TaskDiffReader(taskRepo, workspaceRepo, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
-            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            new TaskPullRequestService(taskRepo, workspaceRepo, new NightCodeForge.Core.Concurrency.WorkspaceLockProvider(), new Mock<IGitHubPullRequestDeliveryService>().Object, new MockTaskMarkdownSyncService(), NullLogger<TaskPullRequestService>.Instance),
             new MockTaskOrchestrator(),
-            new MockTaskMarkdownSyncService(),
             NullLogger<TaskReviewService>.Instance);
 
         Services.AddSingleton<ITaskRepository>(taskRepo);

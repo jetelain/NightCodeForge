@@ -4,7 +4,9 @@ namespace NightCodeForge.Cli.ControlPlane;
 
 public sealed record ControlPlaneErrorDto(
     [property: JsonPropertyName("error")] string Error,
-    [property: JsonPropertyName("code")] string Code);
+    [property: JsonPropertyName("code")] string Code,
+    [property: JsonPropertyName("file")] string? File = null,
+    [property: JsonPropertyName("details")] string? Details = null);
 
 public sealed record StatusResponseDto(
     [property: JsonPropertyName("version")] string Version,
@@ -315,3 +317,134 @@ public sealed record DoctorCheckDto(
     [property: JsonPropertyName("summary")] string Summary,
     [property: JsonPropertyName("diagnosticOutput")] string? DiagnosticOutput,
     [property: JsonPropertyName("remediationHint")] string? RemediationHint);
+
+// ---- Step 12.68B Mutation Request / Response DTOs ----
+
+public sealed record SyncTaskItemDto(
+    [property: JsonPropertyName("id")] int Id,
+    [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("markdownPath")] string MarkdownPath);
+
+public sealed record SyncTasksResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("created")] IReadOnlyList<SyncTaskItemDto> Created,
+    [property: JsonPropertyName("updated")] IReadOnlyList<SyncTaskItemDto> Updated,
+    [property: JsonPropertyName("unchangedCount")] int UnchangedCount,
+    [property: JsonPropertyName("writtenCount")] int WrittenCount);
+
+public sealed record PromoteTaskRequestDto(
+    [property: JsonPropertyName("priority")] int? Priority = null,
+    [property: JsonPropertyName("mergeMode")] string? MergeMode = null,
+    [property: JsonPropertyName("baseBranch")] string? BaseBranch = null,
+    [property: JsonPropertyName("difficulty")] string? Difficulty = null);
+
+public sealed record PromoteBatchRequestDto(
+    [property: JsonPropertyName("taskIds")] IReadOnlyList<int>? TaskIds = null,
+    [property: JsonPropertyName("allSuggested")] bool AllSuggested = false,
+    [property: JsonPropertyName("workspaceId")] int? WorkspaceId = null,
+    [property: JsonPropertyName("priority")] int? Priority = null,
+    [property: JsonPropertyName("mergeMode")] string? MergeMode = null,
+    [property: JsonPropertyName("baseBranch")] string? BaseBranch = null,
+    [property: JsonPropertyName("difficulty")] string? Difficulty = null,
+    [property: JsonPropertyName("dryRun")] bool DryRun = false);
+
+public sealed record PromoteBatchItemDto(
+    [property: JsonPropertyName("taskId")] int TaskId,
+    [property: JsonPropertyName("title")] string Title,
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("reason")] string? Reason = null);
+
+public sealed record PromoteResponseDto(
+    [property: JsonPropertyName("dryRun")] bool DryRun,
+    [property: JsonPropertyName("promotedTaskIds")] IReadOnlyList<int> PromotedTaskIds,
+    [property: JsonPropertyName("items")] IReadOnlyList<PromoteBatchItemDto> Items);
+
+public sealed record ReasonRequestDto(
+    [property: JsonPropertyName("reason")] string? Reason = null);
+
+public sealed record AnswerEntryDto(
+    [property: JsonPropertyName("questionId")] int QuestionId,
+    [property: JsonPropertyName("answer")] string Answer);
+
+public sealed record AnswerTaskRequestDto(
+    [property: JsonPropertyName("answers")] IReadOnlyList<AnswerEntryDto> Answers);
+
+public sealed record RequestChangesRequestDto(
+    [property: JsonPropertyName("notes")] string Notes);
+
+public sealed record ApproveTaskRequestDto(
+    [property: JsonPropertyName("commitMessage")] string? CommitMessage = null);
+
+public sealed record ApproveTaskResponseDto(
+    [property: JsonPropertyName("taskId")] int TaskId,
+    [property: JsonPropertyName("outcome")] string Outcome,
+    [property: JsonPropertyName("taskStatus")] string TaskStatus,
+    [property: JsonPropertyName("commitSha")] string? CommitSha = null,
+    [property: JsonPropertyName("pullRequestNumber")] int? PullRequestNumber = null,
+    [property: JsonPropertyName("pullRequestUrl")] string? PullRequestUrl = null,
+    [property: JsonPropertyName("conflictFiles")] IReadOnlyList<string>? ConflictFiles = null,
+    [property: JsonPropertyName("message")] string? Message = null);
+
+public sealed record RetryStageRequestDto(
+    [property: JsonPropertyName("hint")] string? Hint = null,
+    [property: JsonPropertyName("reason")] string? Reason = null,
+    [property: JsonPropertyName("purgeGitLocks")] bool PurgeGitLocks = false,
+    [property: JsonPropertyName("recreateContainer")] bool RecreateContainer = false,
+    [property: JsonPropertyName("releaseSessionAffinity")] bool ReleaseSessionAffinity = true,
+    [property: JsonPropertyName("resetRetryCounters")] bool ResetRetryCounters = true);
+
+public sealed record RestartTaskRequestDto(
+    [property: JsonPropertyName("hint")] string? Hint = null);
+
+public sealed record TaskMutationResponseDto(
+    [property: JsonPropertyName("taskId")] int TaskId,
+    [property: JsonPropertyName("action")] string Action,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("actor")] string Actor,
+    [property: JsonPropertyName("message")] string Message);
+
+public sealed record PurgeGitLocksRequestDto(
+    [property: JsonPropertyName("workspaceId")] int? WorkspaceId = null,
+    [property: JsonPropertyName("taskId")] int? TaskId = null);
+
+public sealed record PurgeGitLocksResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("taskId")] int? TaskId,
+    [property: JsonPropertyName("removedLockPaths")] IReadOnlyList<string> RemovedLockPaths,
+    [property: JsonPropertyName("inspectedPaths")] IReadOnlyList<string> InspectedPaths);
+
+public sealed record RecreateContainerRequestDto(
+    [property: JsonPropertyName("workspaceId")] int? WorkspaceId = null,
+    [property: JsonPropertyName("taskId")] int? TaskId = null,
+    [property: JsonPropertyName("readOnly")] bool ReadOnly = false);
+
+public sealed record RecreateContainerResponseDto(
+    [property: JsonPropertyName("scopeKind")] string ScopeKind,
+    [property: JsonPropertyName("workspaceId")] int? WorkspaceId,
+    [property: JsonPropertyName("taskId")] int? TaskId,
+    [property: JsonPropertyName("containerName")] string? ContainerName,
+    [property: JsonPropertyName("containerImage")] string? ContainerImage,
+    [property: JsonPropertyName("isContainerRunning")] bool? IsContainerRunning,
+    [property: JsonPropertyName("driftDescription")] string? DriftDescription);
+
+public sealed record ResetRouterAffinityRequestDto(
+    [property: JsonPropertyName("sessionId")] string? SessionId = null,
+    [property: JsonPropertyName("taskId")] int? TaskId = null,
+    [property: JsonPropertyName("stageId")] string? StageId = null);
+
+public sealed record ResetRouterAffinityResponseDto(
+    [property: JsonPropertyName("sessionId")] string SessionId,
+    [property: JsonPropertyName("released")] bool Released);
+
+public sealed record OperationsRequestDto(
+    [property: JsonPropertyName("reason")] string? Reason = null);
+
+public sealed record OperationsResponseDto(
+    [property: JsonPropertyName("isPaused")] bool IsPaused,
+    [property: JsonPropertyName("changed")] bool Changed,
+    [property: JsonPropertyName("reclaimStatus")] string ReclaimStatus,
+    [property: JsonPropertyName("actor")] string Actor,
+    [property: JsonPropertyName("message")] string Message);
+
+public sealed record EmptyRequestDto();

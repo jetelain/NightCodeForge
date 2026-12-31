@@ -577,7 +577,9 @@ public partial class GitHubPullRequestDeliveryService : IGitHubPullRequestDelive
         var pr = await _gitHubClient.GetPullRequestAsync(owner, repo, prNumber, cancellationToken).ConfigureAwait(false);
         if (!pr.Merged)
         {
-            throw new InvalidOperationException(
+            throw new PullRequestNotMergedException(
+                prNumber,
+                pr.State,
                 $"GitHub Pull Request #{prNumber} has not been merged on GitHub (current state: '{pr.State}'). Please merge it on GitHub first, or use 'Approve & Merge Locally'.");
         }
 

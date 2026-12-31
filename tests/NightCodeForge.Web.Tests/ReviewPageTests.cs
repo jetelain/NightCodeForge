@@ -33,12 +33,9 @@ public class ReviewPageTests : BunitContext
         _orchestrator = new MockTaskOrchestrator();
         _reviewService = new TaskReviewService(
             _taskRepository,
-            _workspaceRepository,
-            new WorkspaceLockProvider(),
             new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
-            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            new TaskPullRequestService(_taskRepository, _workspaceRepository, new WorkspaceLockProvider(), new Mock<IGitHubPullRequestDeliveryService>().Object, new MockTaskMarkdownSyncService(), NullLogger<TaskPullRequestService>.Instance),
             _orchestrator,
-            new MockTaskMarkdownSyncService(),
             NullLogger<TaskReviewService>.Instance);
         _commentState = new ReviewCommentStateService();
         _toastService = TestServices.CreateToastService();

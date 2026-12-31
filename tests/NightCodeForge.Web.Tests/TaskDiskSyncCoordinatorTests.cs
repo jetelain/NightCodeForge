@@ -114,7 +114,7 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
         var callOrder = new List<string>();
 
         _mockMarkdownSync
-            .Setup(s => s.SyncAllTasksFromDiskAsync(
+            .Setup(s => s.SyncAllTasksFromDiskWithReportAsync(
                 workspace,
                 _tempDir,
                 _tempDir,
@@ -123,7 +123,7 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
                 TaskSyncConstants.DiskModificationsSync,
                 It.IsAny<int?>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(refreshedTasks)
+            .ReturnsAsync(new TaskMarkdownSyncReport(Array.Empty<TaskMarkdownSyncItem>(), Array.Empty<TaskMarkdownSyncItem>(), 0, refreshedTasks))
             .Callback(() => callOrder.Add("FromDisk"));
 
         _mockMarkdownSync
@@ -159,7 +159,7 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
         };
 
         _mockMarkdownSync
-            .Setup(s => s.SyncAllTasksFromDiskAsync(
+            .Setup(s => s.SyncAllTasksFromDiskWithReportAsync(
                 workspace,
                 _tempDir,
                 _tempDir,
@@ -205,7 +205,7 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
         };
 
         _mockMarkdownSync
-            .Setup(s => s.SyncAllTasksFromDiskAsync(
+            .Setup(s => s.SyncAllTasksFromDiskWithReportAsync(
                 workspace,
                 _tempDir,
                 _tempDir,
@@ -214,7 +214,7 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
                 TaskSyncConstants.DiskModificationsSync,
                 It.IsAny<int?>(),
                 It.IsAny<CancellationToken>()))
-            .ReturnsAsync(refreshedTasks);
+            .ReturnsAsync(new TaskMarkdownSyncReport(Array.Empty<TaskMarkdownSyncItem>(), Array.Empty<TaskMarkdownSyncItem>(), 0, refreshedTasks));
 
         _mockMarkdownSync
             .Setup(s => s.SyncAllTasksToDiskAsync(
@@ -227,8 +227,8 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
 
         var result = await _coordinator.SyncWorkspaceDocsTasksAsync(workspace);
 
-        // Verify SyncAllTasksFromDiskAsync was called ONLY for the host repo (_tempDir), never for cloneDir
-        _mockMarkdownSync.Verify(s => s.SyncAllTasksFromDiskAsync(
+        // Verify SyncAllTasksFromDiskWithReportAsync was called ONLY for the host repo (_tempDir), never for cloneDir
+        _mockMarkdownSync.Verify(s => s.SyncAllTasksFromDiskWithReportAsync(
             workspace,
             _tempDir,
             _tempDir,
@@ -238,7 +238,7 @@ public class TaskDiskSyncCoordinatorTests : IDisposable
             It.IsAny<int?>(),
             It.IsAny<CancellationToken>()), Times.Once);
 
-        _mockMarkdownSync.Verify(s => s.SyncAllTasksFromDiskAsync(
+        _mockMarkdownSync.Verify(s => s.SyncAllTasksFromDiskWithReportAsync(
             workspace,
             cloneDir,
             It.IsAny<string?>(),

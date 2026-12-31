@@ -832,6 +832,7 @@ public class BacklogMutationToolServiceTests
             cancellationManager,
             _streamer.Object,
             telemetry,
+            Mock.Of<IEnvironmentRemediationService>(),
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
         var service = new BacklogMutationToolService(

@@ -303,12 +303,9 @@ public class ShowcaseUiRenderingTests : BunitContext
         var showcaseWsRepo = new EfCoreWorkspaceRepository(_dbFactory);
         var reviewService = new TaskReviewService(
             showcaseTaskRepo,
-            showcaseWsRepo,
-            new WorkspaceLockProvider(),
             new NightCodeForge.Core.Services.TaskDiffReader(showcaseTaskRepo, showcaseWsRepo, gitMgr, NullLogger<NightCodeForge.Core.Services.TaskDiffReader>.Instance),
-            new ShowcaseGitHubPullRequestDeliveryService(NullLogger<ShowcaseGitHubPullRequestDeliveryService>.Instance),
+            new TaskPullRequestService(showcaseTaskRepo, showcaseWsRepo, new WorkspaceLockProvider(), new ShowcaseGitHubPullRequestDeliveryService(NullLogger<ShowcaseGitHubPullRequestDeliveryService>.Instance), new MockTaskMarkdownSyncService(), NullLogger<TaskPullRequestService>.Instance),
             new ShowcaseTaskOrchestrator(NullLogger<ShowcaseTaskOrchestrator>.Instance),
-            new MockTaskMarkdownSyncService(),
             NullLogger<TaskReviewService>.Instance);
 
         var reviewSnapshot = await reviewService.GetSnapshotAsync(readyTask.Id);

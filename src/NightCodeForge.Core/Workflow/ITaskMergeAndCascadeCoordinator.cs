@@ -61,10 +61,23 @@ public interface ITaskMergeAndCascadeCoordinator
         string finalCommitMessage,
         CancellationToken cancellationToken = default);
 
+    Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(
+        int taskId,
+        string finalCommitMessage,
+        string changedBy,
+        CancellationToken cancellationToken = default);
+
     Task<CompleteTaskResult> CompleteTaskAndCascadeInternalAsync(
         ForgeTask task,
         Workspace workspace,
         string finalCommitMessage,
+        CancellationToken cancellationToken = default);
+
+    Task<CompleteTaskResult> CompleteTaskAndCascadeInternalAsync(
+        ForgeTask task,
+        Workspace workspace,
+        string finalCommitMessage,
+        string changedBy,
         CancellationToken cancellationToken = default);
 
     Task<CompleteTaskResult> CloseExternallyMergedTaskAsync(
@@ -79,6 +92,12 @@ public interface ITaskMergeAndCascadeCoordinator
     Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
         int epicTaskId,
         string? reviewComment,
+        CancellationToken cancellationToken = default);
+
+    Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
+        int epicTaskId,
+        string? reviewComment,
+        string changedBy,
         CancellationToken cancellationToken = default);
 
     Task CascadeUnblockDependentsAsync(

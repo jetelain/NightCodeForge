@@ -96,6 +96,7 @@ public class ScheduleOpenTaskIntegrationTests : IDisposable
             cancellationManager,
             streamer,
             telemetry,
+            Mock.Of<IEnvironmentRemediationService>(),
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
         var orchestrator = new TaskOrchestrator(

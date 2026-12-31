@@ -25,8 +25,10 @@ public class SkillsInstaller
     };
     private static readonly Assembly Assembly = typeof(SkillsInstaller).Assembly;
     public static readonly string[] RequiredSkills = ["ncf-backlog", "ncf-backlog-migrator", "ncf-project-readiness"];
+    public static readonly string[] OptionalSkills = ["ncf-operator"];
 
     public static IReadOnlyList<string> GetRequiredSkillNames() => RequiredSkills;
+    public static IReadOnlyList<string> GetOptionalSkillNames() => OptionalSkills;
 
     public static IReadOnlyList<string> GetEmbeddedSkillNames()
     {
@@ -135,22 +137,42 @@ public class SkillsInstaller
 
     public static void InstallSkills(string workspaceRoot, bool dryRun = false, Action<string>? log = null)
     {
+        InstallSkills(workspaceRoot, dryRun, log, includeOptional: false, skillNames: null);
+    }
+
+    public static void InstallSkills(
+        string workspaceRoot,
+        bool dryRun,
+        Action<string>? log,
+        bool includeOptional,
+        IReadOnlyCollection<string>? skillNames)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
         var targetBaseDir = Path.Combine(workspaceRoot, WorkspaceAgentsFolder, SkillsFolder);
-        InstallSkillsToDirectory(targetBaseDir, dryRun, log);
+        InstallSkillsToDirectory(targetBaseDir, dryRun, log, includeOptional, skillNames);
     }
 
     public static IReadOnlyList<string> InstallGlobalSkills(bool dryRun = false, Action<string>? log = null)
     {
-        return InstallGlobalSkills(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), dryRun, log);
+        return InstallGlobalSkills(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), dryRun, log, includeOptional: false, skillNames: null);
     }
 
     public static IReadOnlyList<string> InstallGlobalSkills(string userProfilePath, bool dryRun = false, Action<string>? log = null)
     {
+        return InstallGlobalSkills(userProfilePath, dryRun, log, includeOptional: false, skillNames: null);
+    }
+
+    public static IReadOnlyList<string> InstallGlobalSkills(
+        string userProfilePath,
+        bool dryRun,
+        Action<string>? log,
+        bool includeOptional,
+        IReadOnlyCollection<string>? skillNames)
+    {
         var targetDirs = GetGlobalSkillDirectories(userProfilePath);
         foreach (var dir in targetDirs)
         {
-            InstallSkillsToDirectory(dir, dryRun, log);
+            InstallSkillsToDirectory(dir, dryRun, log, includeOptional, skillNames);
         }
 
         return targetDirs;
@@ -158,7 +180,20 @@ public class SkillsInstaller
 
     public static void InstallSkillsToDirectory(string targetBaseDir, bool dryRun = false, Action<string>? log = null)
     {
+        InstallSkillsToDirectory(targetBaseDir, dryRun, log, includeOptional: false, skillNames: null);
+    }
+
+    public static void InstallSkillsToDirectory(
+        string targetBaseDir,
+        bool dryRun,
+        Action<string>? log,
+        bool includeOptional,
+        IReadOnlyCollection<string>? skillNames)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetBaseDir);
+
+        var allEmbedded = GetEmbeddedSkillNames();
+        var allowedSkills = ResolveTargetSkillSet(allEmbedded, includeOptional, skillNames);
 
         var allResourceNames = Assembly.GetManifestResourceNames()
             .Where(n => n.Replace('\\', '/').StartsWith(SkillsResourcePrefix, StringComparison.OrdinalIgnoreCase))
@@ -174,6 +209,18 @@ public class SkillsInstaller
         {
             var normalizedResourceName = rawResourceName.Replace('\\', '/');
             var relativePath = normalizedResourceName.Substring(SkillsResourcePrefix.Length);
+            var slashIndex = relativePath.IndexOf('/');
+            if (slashIndex <= 0)
+            {
+                continue;
+            }
+
+            var skillFolder = relativePath.Substring(0, slashIndex);
+            if (!allowedSkills.Contains(skillFolder))
+            {
+                continue;
+            }
+
             var targetFilePath = Path.Combine(targetBaseDir, relativePath.Replace('/', Path.DirectorySeparatorChar));
             var targetDir = Path.GetDirectoryName(targetFilePath);
 
@@ -351,5 +398,45 @@ public class SkillsInstaller
 
             return sb.ToString();
         }
+    }
+
+    private static HashSet<string> ResolveTargetSkillSet(
+        IReadOnlyList<string> allEmbedded,
+        bool includeOptional,
+        IReadOnlyCollection<string>? skillNames)
+    {
+        if (skillNames is { Count: > 0 })
+        {
+            var embeddedSet = new HashSet<string>(allEmbedded, StringComparer.OrdinalIgnoreCase);
+            var resolved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in skillNames)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var trimmed = raw.Trim();
+                if (!embeddedSet.Contains(trimmed))
+                {
+                    throw new ArgumentException($"Unknown skill '{trimmed}'. Available skills: {string.Join(", ", allEmbedded)}", nameof(skillNames));
+                }
+
+                resolved.Add(trimmed);
+            }
+
+            return resolved;
+        }
+
+        var set = new HashSet<string>(RequiredSkills, StringComparer.OrdinalIgnoreCase);
+        if (includeOptional)
+        {
+            foreach (var optional in OptionalSkills)
+            {
+                set.Add(optional);
+            }
+        }
+
+        return set;
     }
 }

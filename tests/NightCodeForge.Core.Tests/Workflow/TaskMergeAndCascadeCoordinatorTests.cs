@@ -620,4 +620,44 @@ public class TaskMergeAndCascadeCoordinatorTests
         var persistedBag = PipelineDataBag.FromJson(reloaded.PipelineDataJson);
         Assert.Null(persistedBag.Get<SyntheticPrimingExecution>(PipelineDataBagKeys.PendingSyntheticPriming));
     }
+
+    [Fact]
+    public async Task CompleteTaskAndCloseExternallyMerged_AttributeExecutionLogSourceToChangedBy()
+    {
+        var sut = CreateSut();
+
+        var localTask = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 51,
+            WorkspaceId = 1,
+            Title = "Local merge",
+            Status = TaskOverallStatus.Ready,
+            BaseBranch = "main"
+        });
+        _depStore.AddTask(51, 1, TaskOverallStatus.Ready);
+        _preparerMock.Setup(p => p.GetBranchShaAsync(_workspace, "main", It.IsAny<CancellationToken>())).ReturnsAsync("base-sha");
+        _preparerMock.Setup(p => p.SquashAndMergeAsync(_workspace, 51, "main", "commit", It.IsAny<CancellationToken>())).ReturnsAsync("squash-sha");
+
+        var localResult = await sut.CompleteTaskAndCascadeInternalAsync(localTask, _workspace, "commit", "cli:agent");
+        Assert.Equal(CompleteTaskStatus.Completed, localResult.Status);
+        Assert.Contains(_taskRepo.GetAllLogs(), l => l.TaskId == 51 && l.Source == "cli:agent");
+
+        var prTask = await _taskRepo.CreateAsync(new ForgeTask
+        {
+            Id = 52,
+            WorkspaceId = 1,
+            Title = "PR merge",
+            Status = TaskOverallStatus.Ready,
+            BaseBranch = "main",
+            MergeMode = MergeMode.ExternalPullRequest,
+            PullRequestNumber = 99
+        });
+        _depStore.AddTask(52, 1, TaskOverallStatus.Ready);
+        _preparerMock.Setup(p => p.VerifyAndSyncExternallyMergedPullRequestAsync(It.Is<ForgeTask>(t => t.Id == 52), _workspace, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitHubPullRequest { Number = 99, Merged = true, State = "closed", MergeCommitSha = "pr-sha" });
+
+        var prResult = await sut.CloseExternallyMergedTaskAsync(52, "cli:user");
+        Assert.Equal(CompleteTaskStatus.Completed, prResult.Status);
+        Assert.Contains(_taskRepo.GetAllLogs(), l => l.TaskId == 52 && l.Source == "cli:user");
+    }
 }

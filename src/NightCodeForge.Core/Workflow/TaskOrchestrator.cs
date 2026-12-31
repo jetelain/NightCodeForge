@@ -718,6 +718,16 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                                     var bootstrapPrompt = stage.BuildBootstrapPrompt(task, pipelineContext, stageDirective);
 
+                                    // Inject one-shot recovery notice (from RetryCurrentStageAsync / RestartTaskPipelineAsync) into bootstrap prompt.
+                                    var recoveryHint = pipelineContext.DataBag.Get<string>(PipelineDataBagKeys.RecoveryHint);
+                                    if (!string.IsNullOrWhiteSpace(recoveryHint))
+                                    {
+                                        var recoveryNotice = $"[Recovery Notice]\n{recoveryHint.Trim()}";
+                                        bootstrapPrompt = string.IsNullOrWhiteSpace(bootstrapPrompt)
+                                            ? recoveryNotice
+                                            : $"{recoveryNotice}\n\n{bootstrapPrompt}";
+                                    }
+
                                     var effectiveOptimizationFlags = pipelineContext.DataBag.Get<LocalOptimizationFlags>(PipelineDataBagKeys.OptimizationFlags)
                                         ?? profile.OptimizationFlags ?? new LocalOptimizationFlags();
 
@@ -756,11 +766,12 @@ public class TaskOrchestrator : ITaskOrchestrator
 
                                     var runResult = await harness.RunStageAsync(agentContext, cancellationToken);
 
-                                    // Consume once after non-cancelled execution: a failed/completed run must not replay stale recovered history, answers, or priming later.
+                                    // Consume once after non-cancelled execution: a failed/completed run must not replay stale recovered history, answers, priming, or recovery hints later.
                                     if (runResult.Status != AgentRunStatus.Cancelled)
                                     {
                                         pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveredSerializedMemory);
                                         pipelineContext.DataBag.Remove(PipelineDataBagKeys.PendingSyntheticPriming);
+                                        pipelineContext.DataBag.Remove(PipelineDataBagKeys.RecoveryHint);
                                         if (isInterruptedStage)
                                         {
                                             pipelineContext.DataBag.Remove(PipelineDataBagKeys.LastHumanAnswer);
@@ -2525,8 +2536,14 @@ public class TaskOrchestrator : ITaskOrchestrator
     public Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.SubmitAnswersAsync(taskId, answers, cancellationToken);
 
+    public Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, string changedBy, CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.SubmitAnswersAsync(taskId, answers, changedBy, cancellationToken);
+
     public Task RequestChangesAsync(int taskId, string revisionNotes, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.RequestChangesAsync(taskId, revisionNotes, cancellationToken);
+
+    public Task RequestChangesAsync(int taskId, string revisionNotes, string changedBy, CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.RequestChangesAsync(taskId, revisionNotes, changedBy, cancellationToken);
 
     public Task PromoteSuggestedTaskAsync(
         int taskId,
@@ -2547,6 +2564,17 @@ public class TaskOrchestrator : ITaskOrchestrator
         CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.PromoteSuggestedTaskAsync(taskId, targetStatus, priority, mergeMode, baseBranch, difficulty, cancellationToken);
 
+    public Task PromoteSuggestedTaskAsync(
+        int taskId,
+        TaskOverallStatus targetStatus,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        string changedBy,
+        CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.PromoteSuggestedTaskAsync(taskId, targetStatus, priority, mergeMode, baseBranch, difficulty, changedBy, cancellationToken);
+
     public Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
         IReadOnlyList<int> taskIds,
         int priority,
@@ -2556,26 +2584,66 @@ public class TaskOrchestrator : ITaskOrchestrator
         CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.PromoteSuggestedBatchAsync(taskIds, priority, mergeMode, baseBranch, difficulty, cancellationToken);
 
+    public Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
+        IReadOnlyList<int> taskIds,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        string changedBy,
+        CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.PromoteSuggestedBatchAsync(taskIds, priority, mergeMode, baseBranch, difficulty, changedBy, cancellationToken);
+
     public Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.RejectTaskAsync(taskId, reason, cancellationToken);
+
+    public Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.RejectTaskAsync(taskId, reason, changedBy, cancellationToken);
+
+    public Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.CancelTaskAsync(taskId, reason, changedBy, cancellationToken);
+
+    public Task<bool> RestartCurrentStageAsync(int taskId, StageRestartOptions options, CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.RestartCurrentStageAsync(taskId, options, cancellationToken);
 
     public Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(int taskId, string finalCommitMessage, CancellationToken cancellationToken = default) =>
         _mergeAndCascadeCoordinator.CompleteTaskAndCascadeAsync(taskId, finalCommitMessage, cancellationToken);
 
-    public Task<CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, CancellationToken cancellationToken = default)
+    public Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(int taskId, string finalCommitMessage, string changedBy, CancellationToken cancellationToken = default) =>
+        _mergeAndCascadeCoordinator.CompleteTaskAndCascadeAsync(taskId, finalCommitMessage, changedBy, cancellationToken);
+
+    public Task<CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, CancellationToken cancellationToken = default) =>
+        CloseExternallyMergedTaskAsync(taskId, AuditActors.User, cancellationToken);
+
+    public async Task<CompleteTaskResult> CloseExternallyMergedTaskAsync(int taskId, string changedBy, CancellationToken cancellationToken = default)
     {
-        _lifecycleMutationCoordinator.CancelExecution(taskId);
-        return _mergeAndCascadeCoordinator.CloseExternallyMergedTaskAsync(taskId, AuditActors.User, cancellationToken);
+        var result = await _mergeAndCascadeCoordinator.CloseExternallyMergedTaskAsync(taskId, changedBy, cancellationToken);
+        if (result.Status == CompleteTaskStatus.Completed)
+        {
+            _lifecycleMutationCoordinator.CancelExecution(taskId);
+        }
+        return result;
     }
 
     public Task<CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment = null, CancellationToken cancellationToken = default) =>
         _mergeAndCascadeCoordinator.ApproveAndCloseEpicAsync(epicTaskId, reviewComment, cancellationToken);
+
+    public Task<CompleteTaskResult> ApproveAndCloseEpicAsync(int epicTaskId, string? reviewComment, string changedBy, CancellationToken cancellationToken = default) =>
+        _mergeAndCascadeCoordinator.ApproveAndCloseEpicAsync(epicTaskId, reviewComment, changedBy, cancellationToken);
 
     public Task<bool> RestartTaskPipelineAsync(
         int taskId,
         TaskRestartGitMode gitMode = TaskRestartGitMode.PreserveWork,
         CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.RestartTaskPipelineAsync(taskId, gitMode, cancellationToken);
+
+    public Task<bool> RestartTaskPipelineAsync(
+        int taskId,
+        TaskRestartGitMode gitMode,
+        string changedBy,
+        string? recoveryHint,
+        CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.RestartTaskPipelineAsync(taskId, gitMode, changedBy, recoveryHint, cancellationToken);
 
     public Task<bool> TryScheduleOpenTaskIfReadyAsync(int taskId, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.TryScheduleOpenTaskIfReadyAsync(taskId, cancellationToken);

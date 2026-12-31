@@ -57,6 +57,54 @@ public static class ApiAuthErrorCodes
 }
 
 /// <summary>
+/// Standard HTTP header names used by <c>/api/v1/*</c> control-plane endpoints.
+/// </summary>
+public static class ControlPlaneHeaders
+{
+    public const string Actor = "X-Ncf-Actor";
+}
+
+/// <summary>
+/// Strict allowlist of advisory operator actor header values for mutating <c>/api/v1/*</c> endpoints.
+/// </summary>
+public static class ControlPlaneActorValues
+{
+    public const string CliUser = "cli:user";
+    public const string CliAgent = "cli:agent";
+
+    public static readonly IReadOnlyList<string> AllowedValues =
+    [
+        CliUser,
+        CliAgent
+    ];
+
+    public static bool TryValidate(string? headerValue, out string resolvedActor)
+    {
+        if (string.IsNullOrWhiteSpace(headerValue))
+        {
+            resolvedActor = Domain.AuditActors.Cli;
+            return true;
+        }
+
+        var trimmed = headerValue.Trim();
+        if (string.Equals(trimmed, CliUser, StringComparison.Ordinal))
+        {
+            resolvedActor = CliUser;
+            return true;
+        }
+
+        if (string.Equals(trimmed, CliAgent, StringComparison.Ordinal))
+        {
+            resolvedActor = CliAgent;
+            return true;
+        }
+
+        resolvedActor = string.Empty;
+        return false;
+    }
+}
+
+/// <summary>
 /// Standard machine-readable error codes returned by <c>/api/v1/*</c> control-plane endpoints and CLI validation.
 /// </summary>
 public static class ControlPlaneErrorCodes
@@ -65,8 +113,16 @@ public static class ControlPlaneErrorCodes
     public const string MethodNotAllowed = "METHOD_NOT_ALLOWED";
     public const string BadRequest = "BAD_REQUEST";
     public const string Conflict = "CONFLICT";
+    public const string ValidationError = "VALIDATION_ERROR";
     public const string WorkspaceNotFound = "WORKSPACE_NOT_FOUND";
     public const string TaskNotFound = "TASK_NOT_FOUND";
+    public const string QuestionNotFound = "QUESTION_NOT_FOUND";
     public const string DiffUnavailable = "DIFF_UNAVAILABLE";
     public const string AmbiguousWorkspaceName = "AMBIGUOUS_WORKSPACE_NAME";
+    public const string InstanceStandby = "INSTANCE_STANDBY";
+    public const string InvalidActorHeader = "INVALID_ACTOR_HEADER";
+    public const string InvalidTransition = "INVALID_TRANSITION";
+    public const string SyncValidationFailed = "SYNC_VALIDATION_FAILED";
+    public const string MergeConflict = "MERGE_CONFLICT";
+    public const string OperationFailed = "OPERATION_FAILED";
 }

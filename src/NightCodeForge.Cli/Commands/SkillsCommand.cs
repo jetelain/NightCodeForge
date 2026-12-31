@@ -17,6 +17,8 @@ public class SkillsOptions
     public string TargetPath { get; set; } = Directory.GetCurrentDirectory();
     public bool DryRun { get; set; }
     public string? SkillName { get; set; }
+    public bool IncludeOptional { get; set; }
+    public List<string> SelectedSkills { get; } = [];
 }
 
 public class SkillsCommand
@@ -92,35 +94,45 @@ public class SkillsCommand
                     return Task.FromResult(ExitCodeValidationError);
                 }
 
-                if (!string.IsNullOrWhiteSpace(options.CustomDirectory))
+                IReadOnlyCollection<string>? selected = options.SelectedSkills.Count > 0 ? options.SelectedSkills : null;
+
+                try
                 {
-                    var customDir = Path.GetFullPath(options.CustomDirectory);
-                    if (File.Exists(customDir))
+                    if (!string.IsNullOrWhiteSpace(options.CustomDirectory))
                     {
-                        log($"[ncf] Error: Custom directory path points to an existing file: {customDir}");
+                        var customDir = Path.GetFullPath(options.CustomDirectory);
+                        if (File.Exists(customDir))
+                        {
+                            log($"[ncf] Error: Custom directory path points to an existing file: {customDir}");
+                            return Task.FromResult(ExitCodeValidationError);
+                        }
+
+                        SkillsInstaller.InstallSkillsToDirectory(customDir, options.DryRun, log, options.IncludeOptional, selected);
+                        return Task.FromResult(ExitCodeSuccess);
+                    }
+
+                    if (options.Global)
+                    {
+                        SkillsInstaller.InstallGlobalSkills(_userProfileProvider(), options.DryRun, log, options.IncludeOptional, selected);
+                        return Task.FromResult(ExitCodeSuccess);
+                    }
+
+                    var rawPath = string.IsNullOrWhiteSpace(options.TargetPath) ? Directory.GetCurrentDirectory() : options.TargetPath;
+                    var targetDir = Path.GetFullPath(rawPath);
+                    if (!Directory.Exists(targetDir))
+                    {
+                        log($"[ncf] Error: Directory not found: {targetDir}");
                         return Task.FromResult(ExitCodeValidationError);
                     }
 
-                    SkillsInstaller.InstallSkillsToDirectory(customDir, options.DryRun, log);
+                    SkillsInstaller.InstallSkills(targetDir, options.DryRun, log, options.IncludeOptional, selected);
                     return Task.FromResult(ExitCodeSuccess);
                 }
-
-                if (options.Global)
+                catch (ArgumentException ex)
                 {
-                    SkillsInstaller.InstallGlobalSkills(_userProfileProvider(), options.DryRun, log);
-                    return Task.FromResult(ExitCodeSuccess);
-                }
-
-                var rawPath = string.IsNullOrWhiteSpace(options.TargetPath) ? Directory.GetCurrentDirectory() : options.TargetPath;
-                var targetDir = Path.GetFullPath(rawPath);
-                if (!Directory.Exists(targetDir))
-                {
-                    log($"[ncf] Error: Directory not found: {targetDir}");
+                    log($"[ncf] Error: {ex.Message}");
                     return Task.FromResult(ExitCodeValidationError);
                 }
-
-                SkillsInstaller.InstallSkills(targetDir, options.DryRun, log);
-                return Task.FromResult(ExitCodeSuccess);
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(options), options.Action, "Unsupported skills action.");

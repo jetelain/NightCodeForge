@@ -227,6 +227,7 @@ public class PrerequisiteSuspensionGitIntegrationTests : IDisposable
             cancellationManager,
             streamer,
             telemetry,
+            Mock.Of<IEnvironmentRemediationService>(),
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
         var harnessCalls = 0;

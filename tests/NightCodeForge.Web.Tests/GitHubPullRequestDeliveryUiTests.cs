@@ -47,12 +47,9 @@ public class GitHubPullRequestDeliveryUiTests : BunitContext
 
         _reviewService = new TaskReviewService(
             _taskRepository,
-            _workspaceRepository,
-            new WorkspaceLockProvider(),
             new TaskDiffReader(_taskRepository, _workspaceRepository, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
-            _prDeliveryMock.Object,
+            new TaskPullRequestService(_taskRepository, _workspaceRepository, new WorkspaceLockProvider(), _prDeliveryMock.Object, _markdownSync, NullLogger<TaskPullRequestService>.Instance),
             _orchestrator,
-            _markdownSync,
             NullLogger<TaskReviewService>.Instance);
 
         Services.AddSingleton<ITaskRepository>(_taskRepository);

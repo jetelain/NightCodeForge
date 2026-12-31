@@ -70,6 +70,8 @@ public static class PipelineDataBagKeys
     public const string DiscoveredSymbols = "DiscoveredSymbols";
     public const string OptimizationFlags = "OptimizationFlags";
     public const string PendingSyntheticPriming = "PendingSyntheticPriming";
+    /// <summary>One-shot operator or remediation recovery hint injected into the next stage execution context and cleared upon consumption.</summary>
+    public const string RecoveryHint = "RecoveryHint";
     /// <summary>Conversation history rebuilt from database turns by startup recovery; consumed once by the orchestrator.</summary>
     public const string RecoveredSerializedMemory = "RecoveredSerializedMemory";
 

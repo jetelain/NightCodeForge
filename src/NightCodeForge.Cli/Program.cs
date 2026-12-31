@@ -140,6 +140,54 @@ public static class Program
                 return await doctorCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
             }
 
+            if (firstArg.Equals("env", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintEnvHelp();
+                    return 0;
+                }
+
+                var options = EnvCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintEnvHelp();
+                    return 2;
+                }
+
+                var envCommand = new EnvCommand();
+                return await envCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
+            if (firstArg.Equals("ops", StringComparison.OrdinalIgnoreCase))
+            {
+                var remainingArgs = args.Skip(1).ToArray();
+                if (remainingArgs.Length == 0 ||
+                    remainingArgs.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+                                           a.Equals("-h", StringComparison.OrdinalIgnoreCase)) ||
+                    (remainingArgs.Length == 1 && remainingArgs[0].Equals("help", StringComparison.OrdinalIgnoreCase)))
+                {
+                    PrintOpsHelp();
+                    return 0;
+                }
+
+                var options = OpsCommand.ParseOptions(remainingArgs, out var error);
+                if (options == null)
+                {
+                    Console.Error.WriteLine($"[ncf] Error: {error}\n");
+                    PrintOpsHelp();
+                    return 2;
+                }
+
+                var opsCommand = new OpsCommand();
+                return await opsCommand.ExecuteAsync(options, Console.WriteLine, Console.Error.WriteLine, cts.Token);
+            }
+
             if (firstArg.Equals("init", StringComparison.OrdinalIgnoreCase))
             {
                 var remainingArgs = args.Skip(1).ToArray();
@@ -595,6 +643,29 @@ public static class Program
             else if (arg.Equals("--dry-run", StringComparison.OrdinalIgnoreCase))
             {
                 options.DryRun = true;
+            }
+            else if (arg.Equals("--include-optional", StringComparison.OrdinalIgnoreCase))
+            {
+                options.IncludeOptional = true;
+            }
+            else if (arg.Equals("--skill", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].Trim().StartsWith('-'))
+                {
+                    error = "Missing value for '--skill' option.";
+                    return null;
+                }
+                options.SelectedSkills.Add(args[++i].Trim());
+            }
+            else if (arg.StartsWith("--skill=", StringComparison.OrdinalIgnoreCase))
+            {
+                var val = arg["--skill=".Length..].Trim();
+                if (string.IsNullOrWhiteSpace(val))
+                {
+                    error = "Missing value for '--skill' option.";
+                    return null;
+                }
+                options.SelectedSkills.Add(val);
             }
             else if (arg.Equals("--dir", StringComparison.OrdinalIgnoreCase) || arg.Equals("-d", StringComparison.OrdinalIgnoreCase))
             {
@@ -1271,7 +1342,9 @@ USAGE:
 COMMANDS:
   status [options]                 Show live orchestrator, queue & task snapshot via /api/v1/status
   workspace <list|show> [options]  List or inspect workspaces via /api/v1/workspaces
-  task <subcommand> [options]      Inspect tasks (list|show|logs|diff|conversations) via /api/v1/tasks
+  task <subcommand> [options]      Inspect & mutate tasks via /api/v1/tasks
+  env <subcommand> [options]       Remediate locks, containers & router affinity via /api/v1/remediation
+  ops <pause|resume> [options]     Pause or resume global queue admission via /api/v1/operations
   doctor [options]                 Run environment diagnostics via /api/v1/diagnostics/doctor (exit 3 if unhealthy)
   init [path] [options]            Prepare repository: gitignore, editorconfig, stack, format, skills
   audit [path]                     Audit repository readiness across the 5 pillars (0/1/2 exit codes)
@@ -1331,6 +1404,8 @@ OPTIONS:
   [path]                           Repository root for .agents/skills/ (default: current directory)
   --global, -g                     Install globally into ~/.gemini/config/skills/ and ~/.agents/skills/
   --dir, -d <path>                 Install into a custom destination directory
+  --skill <name>                   Install only the specified embedded skill(s) (repeatable; supports optional skills like ncf-operator)
+  --include-optional               Install optional embedded skills alongside required skills
   --dry-run                        Preview skill writes without modifying disk
   --help, -h                       Display this help message
 ");
@@ -1502,6 +1577,15 @@ CONNECTION OPTIONS:
   ncf task logs <id> [--stage <stageId>] [--level <level>] [--tail <N>] [--include-stage-output] [--json]
   ncf task diff <id> [--stat] [--json]
   ncf task conversations <id> [--stage <stageId>] [--tail <N>] [--json]   (alias: conversation)
+  ncf task sync [--workspace <id|name>] [--as user|agent] [--json]
+  ncf task promote [<id...>] [--all-suggested --workspace <w>] [--priority 1-5] [--merge-mode manual|auto|pr] [--difficulty <d>] [--base-branch <b>] [--dry-run] [--as user|agent] [--json]
+  ncf task reject <id> [--reason ""...""] --confirm [--as user|agent] [--json]
+  ncf task cancel <id> [--reason ""...""] --confirm [--as user|agent] [--json]
+  ncf task answer <id> (--question <qid> --answer ""..."" | -f|--file <json> | --stdin) [--as user|agent] [--json]
+  ncf task approve <id> [--commit-message ""...""] --confirm [--as user|agent] [--json]
+  ncf task request-changes <id> --notes ""..."" [--as user|agent] [--json]
+  ncf task retry-stage <id> [--hint ""...""] [--reason ""...""] [--purge-locks] [--recreate-container] [--no-release-affinity] [--as user|agent] [--json]
+  ncf task restart <id> --mode preserve-work|hard-reset [--hint ""...""] [--confirm] [--as user|agent] [--json]
 
 CONNECTION OPTIONS:
   --install-dir <path>             Explicit NightCodeForge installation directory
@@ -1509,6 +1593,44 @@ CONNECTION OPTIONS:
   --api-key-file <path>            Read API key from file
   --api-key-stdin                  Read API key from standard input
   --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --as <user|agent>                Advisory operator tag sent via X-Ncf-Actor
+  --json                           Output deterministic camelCase JSON
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintEnvHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf env purge-locks [--workspace <id|name>] [--task <id>] [--as user|agent] [--json]
+  ncf env recreate-container [--workspace <id|name>] [--task <id>] [--readonly] [--as user|agent] [--json]
+  ncf env reset-affinity (--session-id <id> | --task <id> --stage <stageId>) [--as user|agent] [--json]
+
+CONNECTION OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --url <url>                      Explicit server base URL
+  --api-key-file <path>            Read API key from file
+  --api-key-stdin                  Read API key from standard input
+  --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --as <user|agent>                Advisory operator tag sent via X-Ncf-Actor
+  --json                           Output deterministic camelCase JSON
+  --help, -h                       Display this help message
+");
+    }
+
+    private static void PrintOpsHelp()
+    {
+        Console.WriteLine(@"USAGE:
+  ncf ops pause [--reason ""...""] [--as user|agent] [--json]
+  ncf ops resume [--as user|agent] [--json]
+
+CONNECTION OPTIONS:
+  --install-dir <path>             Explicit NightCodeForge installation directory
+  --url <url>                      Explicit server base URL
+  --api-key-file <path>            Read API key from file
+  --api-key-stdin                  Read API key from standard input
+  --allow-insecure-http            Allow plaintext HTTP to non-loopback --url
+  --as <user|agent>                Advisory operator tag sent via X-Ncf-Actor
   --json                           Output deterministic camelCase JSON
   --help, -h                       Display this help message
 ");

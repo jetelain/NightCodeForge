@@ -179,6 +179,22 @@ public class Step1238TriageWebAndInspectorTests : BunitContext
         services.AddSingleton<ITaskRepository>(taskRepo);
         var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
 
+        var lifecycle = new TaskLifecycleMutationCoordinator(
+            taskRepo,
+            Mock.Of<ITaskWorkspacePreparer>(),
+            Mock.Of<ITaskMergeAndCascadeCoordinator>(),
+            Mock.Of<IWorkflowPipelineProvider>(),
+            Mock.Of<ITaskJobQueue>(),
+            Mock.Of<ITaskCancellationManager>(),
+            Mock.Of<NightCodeForge.Core.Streaming.IAgentActivityStreamer>(),
+            Mock.Of<IOperationsTelemetryService>(),
+            Mock.Of<IEnvironmentRemediationService>(),
+            NullLogger<TaskLifecycleMutationCoordinator>.Instance);
+        var orchestratorMock = new Mock<ITaskOrchestrator>();
+        orchestratorMock
+            .Setup(o => o.RestartCurrentStageAsync(It.IsAny<int>(), It.IsAny<StageRestartOptions>(), It.IsAny<CancellationToken>()))
+            .Returns((int id, StageRestartOptions opts, CancellationToken ct) => lifecycle.RestartCurrentStageAsync(id, opts, ct));
+
         var devQueue = new DevQueueService(
             new WorkspaceLockProvider(),
             Mock.Of<IBackgroundJobClient>(),
@@ -188,7 +204,7 @@ public class Step1238TriageWebAndInspectorTests : BunitContext
             Mock.Of<ITaskCancellationManager>(),
             Mock.Of<IWorkspacePathResolver>(),
             Mock.Of<IDevQueueSkippedJobRegistry>(),
-            Mock.Of<ITaskOrchestrator>(),
+            orchestratorMock.Object,
             NullLogger<DevQueueService>.Instance);
 
         await Assert.ThrowsAsync<TaskCannotBeModifiedException>(() => devQueue.RetryCurrentStageAsync(triageTask.Id));

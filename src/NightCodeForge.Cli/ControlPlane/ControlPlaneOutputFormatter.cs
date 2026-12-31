@@ -36,6 +36,109 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(DoctorResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.DoctorResponseDto);
 
+    public static string FormatJson(SyncTasksResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SyncTasksResponseDto);
+
+    public static string FormatJson(PromoteResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.PromoteResponseDto);
+
+    public static string FormatJson(TaskMutationResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.TaskMutationResponseDto);
+
+    public static string FormatJson(ApproveTaskResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.ApproveTaskResponseDto);
+
+    public static string FormatJson(PurgeGitLocksResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.PurgeGitLocksResponseDto);
+
+    public static string FormatJson(RecreateContainerResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.RecreateContainerResponseDto);
+
+    public static string FormatJson(ResetRouterAffinityResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.ResetRouterAffinityResponseDto);
+
+    public static string FormatJson(OperationsResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.OperationsResponseDto);
+
+    public static string FormatSyncTasks(SyncTasksResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Workspace #{dto.WorkspaceId} sync complete: {dto.Created.Count} created, {dto.Updated.Count} updated, {dto.UnchangedCount} unchanged ({dto.WrittenCount} mirrored).");
+        foreach (var item in dto.Created)
+        {
+            sb.AppendLine($"  + #{item.Id} [{item.Status}] {item.Title} ({item.MarkdownPath})");
+        }
+        foreach (var item in dto.Updated)
+        {
+            sb.AppendLine($"  ~ #{item.Id} [{item.Status}] {item.Title} ({item.MarkdownPath})");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatPromote(PromoteResponseDto dto)
+    {
+        var prefix = dto.DryRun ? "[dry-run] " : string.Empty;
+        if (dto.Items.Count == 0)
+        {
+            return $"{prefix}No tasks matched promotion criteria.";
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"{prefix}Promotion result ({dto.PromotedTaskIds.Count} task(s)):");
+        foreach (var item in dto.Items)
+        {
+            var reason = string.IsNullOrWhiteSpace(item.Reason) ? string.Empty : $" — {item.Reason}";
+            sb.AppendLine($"  - #{item.TaskId} [{item.Action}] {item.Title}{reason}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatTaskMutation(TaskMutationResponseDto dto) =>
+        $"Task #{dto.TaskId}: {dto.Message} (status={dto.Status}, actor={dto.Actor})";
+
+    public static string FormatApprove(ApproveTaskResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Task #{dto.TaskId}: {dto.Outcome} (status={dto.TaskStatus})");
+        if (!string.IsNullOrWhiteSpace(dto.CommitSha))
+        {
+            sb.AppendLine($"  Commit SHA: {dto.CommitSha}");
+        }
+        if (dto.PullRequestNumber.HasValue)
+        {
+            sb.AppendLine($"  PR: #{dto.PullRequestNumber} {dto.PullRequestUrl}");
+        }
+        if (dto.ConflictFiles is { Count: > 0 })
+        {
+            sb.AppendLine($"  Conflicts: {string.Join(", ", dto.ConflictFiles)}");
+        }
+        if (!string.IsNullOrWhiteSpace(dto.Message))
+        {
+            sb.AppendLine($"  {dto.Message}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatPurgeGitLocks(PurgeGitLocksResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Purged {dto.RemovedLockPaths.Count} stale Git lock(s) for workspace #{dto.WorkspaceId}" + (dto.TaskId.HasValue ? $" (task #{dto.TaskId})" : string.Empty) + ".");
+        foreach (var path in dto.RemovedLockPaths)
+        {
+            sb.AppendLine($"  - {path}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatRecreateContainer(RecreateContainerResponseDto dto) =>
+        $"Recreated container ({dto.ScopeKind}, workspace={dto.WorkspaceId?.ToString() ?? "system"}, task={dto.TaskId?.ToString() ?? "-"}): name={dto.ContainerName ?? "-"} running={dto.IsContainerRunning?.ToString() ?? "unknown"}";
+
+    public static string FormatResetRouterAffinity(ResetRouterAffinityResponseDto dto) =>
+        $"Router session affinity for '{dto.SessionId}': {(dto.Released ? "released" : "not found / already released")}.";
+
+    public static string FormatOperations(OperationsResponseDto dto) =>
+        $"{dto.Message} (paused={dto.IsPaused}, changed={dto.Changed}, reclaim={dto.ReclaimStatus}, actor={dto.Actor})";
+
     public static string FormatStatus(StatusResponseDto dto)
     {
         var sb = new StringBuilder();

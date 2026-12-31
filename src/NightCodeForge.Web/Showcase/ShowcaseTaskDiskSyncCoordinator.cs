@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
-using NightCodeForge.Web.Services;
+using NightCodeForge.Core.Services;
 
 namespace NightCodeForge.Web.Showcase;
 
@@ -16,14 +16,17 @@ public sealed class ShowcaseTaskDiskSyncCoordinator : ITaskDiskSyncCoordinator
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    public Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        SyncWorkspaceDocsTasksAsync(workspace, AuditActors.User, cancellationToken);
+
+    public Task<TaskDiskSyncResult> SyncWorkspaceDocsTasksAsync(Workspace workspace, string changedBy, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(workspace);
-        _logger.LogWarning("Suppressed SyncWorkspaceDocsTasksAsync for Workspace #{WorkspaceId} in showcase mode.", workspace.Id);
+        _logger.LogWarning("Suppressed SyncWorkspaceDocsTasksAsync for Workspace #{WorkspaceId} in showcase mode (actor: {Actor}).", workspace.Id, changedBy);
         return Task.FromResult(new TaskDiskSyncResult(
-            TasksIngestedOrUpdatedFromDisk: 0,
-            TasksWrittenToDisk: 0,
-            RefreshedTasks: Array.Empty<ForgeTask>(),
-            WrittenPaths: new Dictionary<int, string>()));
+            tasksIngestedOrUpdatedFromDisk: 0,
+            tasksWrittenToDisk: 0,
+            refreshedTasks: Array.Empty<ForgeTask>(),
+            writtenPaths: new Dictionary<int, string>()));
     }
 }

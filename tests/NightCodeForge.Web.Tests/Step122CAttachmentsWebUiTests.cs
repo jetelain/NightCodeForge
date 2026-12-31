@@ -1720,12 +1720,9 @@ public class Step122CAttachmentsWebUiTests : BunitContext, IDisposable
             NullLogger<TaskMutationService>.Instance);
         var reviewService = new TaskReviewService(
             harness.TaskRepo,
-            harness.WorkspaceRepo,
-            new WorkspaceLockProvider(),
             new TaskDiffReader(harness.TaskRepo, harness.WorkspaceRepo, new Mock<IGitWorkspaceManager>().Object, NullLogger<TaskDiffReader>.Instance),
-            new Mock<IGitHubPullRequestDeliveryService>().Object,
+            new TaskPullRequestService(harness.TaskRepo, harness.WorkspaceRepo, new WorkspaceLockProvider(), new Mock<IGitHubPullRequestDeliveryService>().Object, markdownSync, NullLogger<TaskPullRequestService>.Instance),
             orchestrator,
-            markdownSync,
             NullLogger<TaskReviewService>.Instance);
 
         Services.AddSingleton(wsState);

@@ -161,6 +161,8 @@ public class TestOrchestratorBuilder
         TelemetryService,
         NullLogger<TaskMergeAndCascadeCoordinator>.Instance);
 
+    public IEnvironmentRemediationService EnvironmentRemediationService { get; set; } = new Mock<IEnvironmentRemediationService>().Object;
+
     public TaskLifecycleMutationCoordinator BuildLifecycleMutationCoordinator(
         ITaskWorkspacePreparer? workspacePreparer = null,
         ITaskMergeAndCascadeCoordinator? mergeAndCascadeCoordinator = null)
@@ -176,6 +178,7 @@ public class TestOrchestratorBuilder
             CancellationManager,
             Streamer,
             TelemetryService,
+            EnvironmentRemediationService,
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
     }
 

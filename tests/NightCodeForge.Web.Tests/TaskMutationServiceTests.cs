@@ -412,6 +412,7 @@ public class TaskMutationServiceTests
             cancellationManager,
             streamer,
             telemetry,
+            Mock.Of<IEnvironmentRemediationService>(),
             NullLogger<TaskLifecycleMutationCoordinator>.Instance);
 
         var orchestrator = new TaskOrchestrator(

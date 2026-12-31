@@ -201,12 +201,15 @@ public static class TestServices
             NullLogger<TaskDiffReader>.Instance));
         services.TryAddSingleton<ITaskReviewService>(sp => new TaskReviewService(
             sp.GetRequiredService<ITaskRepository>(),
-            sp.GetRequiredService<IWorkspaceRepository>(),
-            new WorkspaceLockProvider(),
             sp.GetRequiredService<ITaskDiffReader>(),
-            sp.GetRequiredService<IGitHubPullRequestDeliveryService>(),
+            new TaskPullRequestService(
+                sp.GetRequiredService<ITaskRepository>(),
+                sp.GetRequiredService<IWorkspaceRepository>(),
+                new WorkspaceLockProvider(),
+                sp.GetRequiredService<IGitHubPullRequestDeliveryService>(),
+                sp.GetRequiredService<ITaskMarkdownSyncService>(),
+                NullLogger<TaskPullRequestService>.Instance),
             sp.GetRequiredService<ITaskOrchestrator>(),
-            sp.GetRequiredService<ITaskMarkdownSyncService>(),
             NullLogger<TaskReviewService>.Instance));
         services.TryAddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);
         services.TryAddSingleton<IHandoffHostRestartService>(_ => Mock.Of<IHandoffHostRestartService>());

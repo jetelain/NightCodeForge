@@ -25,6 +25,16 @@ public interface IWorkspaceGitRecoveryService
     void PurgeStaleGitLocks(string repoPath, int workspaceId);
 
     /// <summary>
+    /// Purges stale .git/*.lock files from the specified repository or worktree directory,
+    /// skipping locks held by active <c>git</c> processes and returning the exact removed paths.
+    /// </summary>
+    IReadOnlyList<string> PurgeStaleGitLocksWithPaths(string repoPath, int workspaceId, string? wslDistribution = null)
+    {
+        PurgeStaleGitLocks(repoPath, workspaceId);
+        return Array.Empty<string>();
+    }
+
+    /// <summary>
     /// Aligns the workspace's ext4 mirror with its host-origin base branch.
     /// </summary>
     Task AlignMirrorWithHostOriginAsync(Workspace workspace, CancellationToken cancellationToken = default);

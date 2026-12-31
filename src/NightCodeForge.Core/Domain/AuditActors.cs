@@ -7,6 +7,7 @@ public static class AuditActors
 {
     public const string System = "system";
     public const string User = "User";
+    public const string Cli = "Cli";
     public const string TaskOrchestrator = "TaskOrchestrator";
     public const string IdeationAgent = "IdeationAgent";
     public const string Orchestrator = "TaskOrchestrator";

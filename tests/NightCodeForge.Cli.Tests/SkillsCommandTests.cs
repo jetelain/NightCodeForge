@@ -234,4 +234,37 @@ public class SkillsCommandTests
             }
         }
     }
+
+    [Fact]
+    public async Task ExecuteAsync_ListAndShow_IncludeNcfOperator_AndInstallSupportsOptIn()
+    {
+        var cmd = new SkillsCommand();
+        var listLogs = new List<string>();
+        Assert.Equal(0, await cmd.ExecuteAsync(new SkillsOptions { Action = SkillsAction.List }, listLogs.Add));
+        Assert.Contains(listLogs, l => l.StartsWith("ncf-operator (v", StringComparison.Ordinal));
+
+        var showLogs = new List<string>();
+        Assert.Equal(0, await cmd.ExecuteAsync(new SkillsOptions { Action = SkillsAction.Show, SkillName = "ncf-operator" }, showLogs.Add));
+        Assert.Contains("name: ncf-operator", string.Join("\n", showLogs), StringComparison.Ordinal);
+
+        var targetDir = Path.Combine(Path.GetTempPath(), "ncf-cmd-opt-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(targetDir);
+        try
+        {
+            var opts = Program.ParseSkillsOptions(["install", targetDir, "--include-optional"], out var error);
+            Assert.Null(error);
+            Assert.NotNull(opts);
+            Assert.True(opts!.IncludeOptional);
+            Assert.Equal(0, await cmd.ExecuteAsync(opts, _ => { }));
+            Assert.True(File.Exists(Path.Combine(targetDir, ".agents", "skills", "ncf-operator", "SKILL.md")));
+
+            var singleOpts = Program.ParseSkillsOptions(["install", targetDir, "--skill", "ncf-operator"], out var singleError);
+            Assert.Null(singleError);
+            Assert.Equal(["ncf-operator"], singleOpts!.SelectedSkills);
+        }
+        finally
+        {
+            Directory.Delete(targetDir, true);
+        }
+    }
 }

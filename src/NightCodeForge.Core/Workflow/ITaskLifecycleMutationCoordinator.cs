@@ -4,8 +4,20 @@ using NightCodeForge.Core.Interfaces;
 namespace NightCodeForge.Core.Workflow;
 
 /// <summary>
+/// Options controlling stage-level restart orchestration and optional environment remediation.
+/// </summary>
+public sealed record StageRestartOptions(
+    string ChangedBy,
+    string? Reason = null,
+    string? RecoveryHint = null,
+    bool PurgeGitLocks = false,
+    bool RecreateContainer = false,
+    bool ReleaseSessionAffinity = true,
+    bool ResetRetryCounters = true);
+
+/// <summary>
 /// Collaborator encapsulating human interaction state transitions (answer submission, change requests,
-/// suggested task promotion, rejection, pipeline restart) and task cancellation registration.
+/// suggested task promotion, rejection, cancellation, stage/pipeline restart) and task cancellation registration.
 /// </summary>
 public interface ITaskLifecycleMutationCoordinator
 {
@@ -19,7 +31,9 @@ public interface ITaskLifecycleMutationCoordinator
 
     Task SubmitHumanAnswerAsync(int questionId, string answer, CancellationToken cancellationToken = default);
     Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, CancellationToken cancellationToken = default);
+    Task SubmitAnswersAsync(int taskId, IReadOnlyDictionary<int, string> answers, string changedBy, CancellationToken cancellationToken = default);
     Task RequestChangesAsync(int taskId, string revisionNotes, CancellationToken cancellationToken = default);
+    Task RequestChangesAsync(int taskId, string revisionNotes, string changedBy, CancellationToken cancellationToken = default);
     Task PromoteSuggestedTaskAsync(
         int taskId,
         TaskOverallStatus targetStatus,
@@ -35,6 +49,15 @@ public interface ITaskLifecycleMutationCoordinator
         string? baseBranch,
         TaskDifficulty? difficulty,
         CancellationToken cancellationToken = default);
+    Task PromoteSuggestedTaskAsync(
+        int taskId,
+        TaskOverallStatus targetStatus,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        string changedBy,
+        CancellationToken cancellationToken = default);
     Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
         IReadOnlyList<int> taskIds,
         int priority,
@@ -42,10 +65,30 @@ public interface ITaskLifecycleMutationCoordinator
         string? baseBranch,
         TaskDifficulty? difficulty,
         CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
+        IReadOnlyList<int> taskIds,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        string changedBy,
+        CancellationToken cancellationToken = default);
     Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default);
+    Task RejectTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
+    Task CancelTaskAsync(int taskId, string? reason, string changedBy, CancellationToken cancellationToken = default);
+    Task<bool> RestartCurrentStageAsync(
+        int taskId,
+        StageRestartOptions options,
+        CancellationToken cancellationToken = default);
     Task<bool> RestartTaskPipelineAsync(
         int taskId,
         TaskRestartGitMode gitMode = TaskRestartGitMode.PreserveWork,
+        CancellationToken cancellationToken = default);
+    Task<bool> RestartTaskPipelineAsync(
+        int taskId,
+        TaskRestartGitMode gitMode,
+        string changedBy,
+        string? recoveryHint,
         CancellationToken cancellationToken = default);
     Task<bool> TryScheduleOpenTaskIfReadyAsync(int taskId, CancellationToken cancellationToken = default);
     Task<bool> TryReevaluateParentEpicAsync(int parentEpicTaskId, CancellationToken cancellationToken = default);

@@ -325,4 +325,31 @@ My existing custom instructions written before NCF.";
         Assert.True(canonicalVersion > 1);
         Assert.Equal(canonicalVersion, paddedVersion);
     }
+
+    [Fact]
+    public void OptionalSkills_NcfOperator_ExcludedFromDefaultInstall_AndOptInInstallable()
+    {
+        Assert.DoesNotContain("ncf-operator", SkillsInstaller.GetRequiredSkillNames());
+        Assert.Contains("ncf-operator", SkillsInstaller.GetOptionalSkillNames());
+        Assert.Contains("ncf-operator", SkillsInstaller.GetEmbeddedSkillNames());
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-optional-skill-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            // Default install (used by ncf init) must exclude ncf-operator.
+            SkillsInstaller.InstallSkills(tempDir);
+            Assert.False(Directory.Exists(Path.Combine(tempDir, ".agents", "skills", "ncf-operator")));
+
+            // Explicit opt-in by --skill name installs ncf-operator.
+            SkillsInstaller.InstallSkills(tempDir, dryRun: false, log: null, includeOptional: false, skillNames: ["ncf-operator"]);
+            var operatorSkillPath = Path.Combine(tempDir, ".agents", "skills", "ncf-operator", "SKILL.md");
+            Assert.True(File.Exists(operatorSkillPath));
+            Assert.Contains("name: ncf-operator", File.ReadAllText(operatorSkillPath));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
 }
