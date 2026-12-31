@@ -251,3 +251,21 @@
         max-width: calc(100vw - 3rem);
     }
 }
+
+.legend-dot.status-external-ghost {
+    background: var(--accent-amber);
+    border: 1px dashed var(--text-amber-soft);
+}
+
+.legend-dot.status-epic-sink {
+    background: var(--accent-purple);
+    border: 1px solid var(--text-purple-soft);
+}
+
+.node-external-ghost {
+    opacity: 0.9;
+}
+
+.node-epic-sink {
+    cursor: pointer;
+}

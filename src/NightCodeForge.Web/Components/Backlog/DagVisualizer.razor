@@ -13,7 +13,7 @@
     <div class="dag-overlay dag-overlay-left @(_showLegend ? "legend-open" : "")"
          @onkeydown="HandleLegendKeyDown">
         <span class="dag-node-count-badge" title="Directed Acyclic Dependency Graph">
-            @Tasks.Count Nodes &bull; @_validDependenciesCount Edges
+            @_graphLayout.Nodes.Count Nodes &bull; @_validDependenciesCount Edges
         </span>
         <button type="button"
                 class="forge-btn forge-btn-secondary forge-btn-xs dag-legend-toggle-btn @(_showLegend ? "active" : "")"
@@ -37,6 +37,11 @@
                 <div class="legend-item"><span class="legend-dot status-closed"></span><span>Closed</span></div>
                 <div class="legend-item"><span class="legend-line edge-completed"></span><span>Satisfied Prereq</span></div>
                 <div class="legend-item"><span class="legend-line edge-pending"></span><span>Pending Prereq</span></div>
+                @if (ScopedEpic != null)
+                {
+                    <div class="legend-item"><span class="legend-dot status-external-ghost"></span><span>External Prereq</span></div>
+                    <div class="legend-item"><span class="legend-dot status-epic-sink"></span><span>Epic Verification Gate</span></div>
+                }
             </div>
         }
     </div>
@@ -55,7 +60,7 @@
     <!-- Interactive Full-Canvas SVG Graph Surface -->
     <div class="dag-canvas-viewport" id="@ViewportElementId">
 
-        @if (Tasks.Count == 0)
+        @if (Tasks.Count == 0 && ScopedEpic == null)
         {
             <div class="dag-empty-state">
                 <span class="dag-empty-icon">🕸️</span>
@@ -74,12 +79,19 @@
                 <g class="dag-edges-layer">
                     @foreach (var edge in _graphLayout.Edges)
                     {
+                        var isDashed = !edge.IsCompleted || edge.EdgeKind == DagEdgeKind.EpicConvergence;
+                        var edgeClass = edge.EdgeKind switch
+                        {
+                            DagEdgeKind.ExternalPrerequisite => "dag-edge edge-external",
+                            DagEdgeKind.EpicConvergence => "dag-edge edge-convergence",
+                            _ => edge.IsCompleted ? "dag-edge edge-completed" : "dag-edge edge-pending"
+                        };
                         <path d="@edge.PathData"
-                              class="dag-edge @(edge.IsCompleted ? "edge-completed" : "edge-pending")"
+                              class="@edgeClass"
                               fill="none"
                               stroke="@edge.StrokeColor"
-                              stroke-width="2.2"
-                              stroke-dasharray="@(edge.IsCompleted ? "none" : "5,3")"
+                              stroke-width="@(edge.EdgeKind == DagEdgeKind.EpicConvergence ? "2.4" : "2.2")"
+                              stroke-dasharray="@(isDashed ? "6,4" : "none")"
                               opacity="0.85" />
                         <polygon points="@edge.ArrowPoints"
                                  fill="@edge.StrokeColor"
@@ -92,10 +104,19 @@
                     @foreach (var node in _graphLayout.Nodes)
                     {
                         var task = node.Task;
+                        var isGhost = node.NodeKind == DagNodeKind.ExternalPrerequisiteGhost;
+                        var isSink = node.NodeKind == DagNodeKind.EpicVerificationSink;
+                        var nodeKindClass = isGhost ? "node-external-ghost" : isSink ? "node-epic-sink" : "";
+                        var nodeTestId = isGhost
+                            ? $"dag-ghost-node-{task.Id}"
+                            : isSink
+                                ? $"dag-epic-sink-{task.Id}"
+                                : $"dag-node-{task.Id}";
 
-                        <g class="dag-node-group status-@task.Status.ToString().ToLowerInvariant() @(node.IsRunning ? "node-running" : "") @(node.IsBlocked ? "node-blocked" : "") @(node.IsReadyToExecute ? "node-ready" : "") @(node.IsInFlight ? "node-inflight" : "")"
+                        <g class="dag-node-group status-@task.Status.ToString().ToLowerInvariant() @nodeKindClass @(node.IsRunning ? "node-running" : "") @(node.IsBlocked ? "node-blocked" : "") @(node.IsReadyToExecute ? "node-ready" : "") @(node.IsInFlight ? "node-inflight" : "")"
+                           data-testid="@nodeTestId"
                            transform="@node.Transform"
-                           @onclick="() => HandleNodeClick(task)">
+                           @onclick="() => HandleNodeClickAsync(node)">
 
                             <!-- Node Box Container -->
                             <rect width="220"
@@ -104,24 +125,44 @@
                                   ry="8"
                                   fill="@node.FillColor"
                                   stroke="@node.StrokeColor"
-                                  stroke-width="@(node.IsRunning || node.IsReadyToExecute || task.IsWaitingForHuman || node.IsInFlight ? "2" : "1.2")"
+                                  stroke-dasharray="@(isGhost ? "5,3" : "none")"
+                                  stroke-width="@(isSink || node.IsRunning || node.IsReadyToExecute || task.IsWaitingForHuman || node.IsInFlight ? "2.2" : "1.4")"
                                   class="dag-node-box" />
 
-                            <!-- Task ID -->
-                            @SvgText(12, 20, $"#{task.Id}", className: "dag-node-id font-mono", fill: "#94a3b8", fontSize: 11, fontWeight: "700")
-
-                            <!-- Priority Badge Pill -->
-                            <rect x="54" y="9" width="28" height="15" rx="3" fill="@node.PriorityBg" />
-                            @SvgText(68, 20, $"P{task.Priority}", fill: node.PriorityText, fontSize: 10, fontWeight: "700", textAnchor: "middle")
-
-                            <!-- MergeMode Pill -->
-                            @SvgText(208, 20, MergeModeHelper.GetShortLabel(task.MergeMode), fill: MergeModeHelper.GetSvgPillColor(task.MergeMode), fontSize: 10, textAnchor: "end")
+                            <!-- Task ID / Node Kind Header -->
+                            @if (isSink)
+                            {
+                                @SvgText(12, 20, $"🎯 EPIC #{task.Id}", className: "dag-node-id font-mono", fill: "#c4b5fd", fontSize: 10, fontWeight: "700")
+                                @SvgText(208, 20, "VERIFY GATE", fill: "#d8b4fe", fontSize: 9, fontWeight: "700", textAnchor: "end")
+                            }
+                            else if (isGhost)
+                            {
+                                @SvgText(12, 20, $"↗ #{task.Id}", className: "dag-node-id font-mono", fill: "#fde68a", fontSize: 10, fontWeight: "700")
+                                @SvgText(208, 20, "EXTERNAL", fill: "#94a3b8", fontSize: 9, fontWeight: "700", textAnchor: "end")
+                            }
+                            else
+                            {
+                                @SvgText(12, 20, $"#{task.Id}", className: "dag-node-id font-mono", fill: "#94a3b8", fontSize: 11, fontWeight: "700")
+                                <!-- Priority Badge Pill -->
+                                <rect x="54" y="9" width="28" height="15" rx="3" fill="@node.PriorityBg" />
+                                @SvgText(68, 20, $"P{task.Priority}", fill: node.PriorityText, fontSize: 10, fontWeight: "700", textAnchor: "middle")
+                                <!-- MergeMode Pill -->
+                                @SvgText(208, 20, MergeModeHelper.GetShortLabel(task.MergeMode), fill: MergeModeHelper.GetSvgPillColor(task.MergeMode), fontSize: 10, textAnchor: "end")
+                            }
 
                             <!-- Title (clipped with ellipsis) -->
                             @SvgText(12, 42, node.TruncatedTitle, className: "dag-node-title", fill: "#f8fafc", fontSize: 12, fontWeight: "600")
 
                             <!-- Status Footer Badge -->
-                            @if (node.IsRunning)
+                            @if (isSink)
+                            {
+                                @SvgText(12, 64, node.SinkStateLabel ?? node.StatusLabel, fill: node.StatusTextColor, fontSize: 10, fontWeight: "700")
+                            }
+                            else if (isGhost)
+                            {
+                                @SvgText(12, 64, node.StatusLabel, fill: node.StatusTextColor, fontSize: 10, fontWeight: "600")
+                            }
+                            else if (node.IsRunning)
                             {
                                 var inspectorUrl = !string.IsNullOrWhiteSpace(node.InspectorUrl)
                                     ? node.InspectorUrl
@@ -180,11 +221,13 @@
     [Parameter] public IReadOnlyList<ForgeTask> Tasks { get; set; } = Array.Empty<ForgeTask>();
     [Parameter] public IReadOnlyList<ForgeTask>? AllTasks { get; set; }
     [Parameter] public IReadOnlyList<(int TaskId, int DependsOnTaskId)> Dependencies { get; set; } = Array.Empty<(int, int)>();
+    [Parameter] public ForgeTask? ScopedEpic { get; set; }
     [Parameter] public int? ActiveTaskId { get; set; }
     [Parameter] public IReadOnlyCollection<int>? RunningTaskIds { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnTaskSelected { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnInspectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
+    [Parameter] public EventCallback<int> OnExternalEpicSelected { get; set; }
 
     private const string EscapeKey = "Escape";
 
@@ -195,9 +238,23 @@
 
     protected override void OnParametersSet()
     {
-        var taskIds = Tasks.Select(t => t.Id).ToHashSet();
-        _validDependenciesCount = Dependencies.Count(d => taskIds.Contains(d.TaskId) && taskIds.Contains(d.DependsOnTaskId));
-        _graphLayout = LayoutEngine.ComputeLayout(Tasks, Dependencies, ActiveTaskId, AllTasks ?? Tasks, RunningTaskIds);
+        if (ScopedEpic != null)
+        {
+            _graphLayout = LayoutEngine.ComputeEpicScopedLayout(
+                ScopedEpic,
+                Tasks,
+                Dependencies,
+                AllTasks ?? Tasks,
+                ActiveTaskId,
+                RunningTaskIds);
+            _validDependenciesCount = _graphLayout.Edges.Count;
+        }
+        else
+        {
+            var taskIds = Tasks.Select(t => t.Id).ToHashSet();
+            _validDependenciesCount = Dependencies.Count(d => taskIds.Contains(d.TaskId) && taskIds.Contains(d.DependsOnTaskId));
+            _graphLayout = LayoutEngine.ComputeLayout(Tasks, Dependencies, ActiveTaskId, AllTasks ?? Tasks, RunningTaskIds);
+        }
     }
 
     private void ToggleLegend() => _showLegend = !_showLegend;
@@ -243,9 +300,17 @@
         _zoomScale = DagFitZoomCalculator.DefaultZoom;
     }
 
-    private async Task HandleNodeClick(ForgeTask task)
+    private async Task HandleNodeClickAsync(DagLayoutNode node)
     {
-        await OnTaskSelected.InvokeAsync(task);
+        if (node.NodeKind == DagNodeKind.ExternalPrerequisiteGhost &&
+            node.ExternalParentEpicId.HasValue &&
+            OnExternalEpicSelected.HasDelegate)
+        {
+            await OnExternalEpicSelected.InvokeAsync(node.ExternalParentEpicId.Value);
+            return;
+        }
+
+        await OnTaskSelected.InvokeAsync(node.Task);
     }
 
     private async Task HandleInspectClick(DagLayoutNode node)

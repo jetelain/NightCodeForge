@@ -26,6 +26,18 @@ public interface ITaskMutationService
     Task UpdateBaseBranchAsync(int taskId, string newBaseBranch, CancellationToken cancellationToken = default);
     Task UpdateDependenciesAsync(ForgeTask task, IEnumerable<int> prerequisiteIds, CancellationToken cancellationToken = default);
     Task RejectTaskAsync(ForgeTask task, string? reason = null, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<int>> PromoteEpicWithChildrenAsync(
+        int epicTaskId,
+        int priority,
+        MergeMode mergeMode,
+        string baseBranch,
+        TaskDifficulty? difficulty,
+        IReadOnlyList<int> childTaskIdsToPromote,
+        CancellationToken cancellationToken = default);
+    Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
+        int epicTaskId,
+        string? reviewComment = null,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -64,6 +76,129 @@ public class TaskMutationService : ITaskMutationService
         _telemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
         _ideationCoordinator = ideationCoordinator ?? throw new ArgumentNullException(nameof(ideationCoordinator));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    public async Task<IReadOnlyList<int>> PromoteEpicWithChildrenAsync(
+        int epicTaskId,
+        int priority,
+        MergeMode mergeMode,
+        string baseBranch,
+        TaskDifficulty? difficulty,
+        IReadOnlyList<int> childTaskIdsToPromote,
+        CancellationToken cancellationToken = default)
+    {
+        if (epicTaskId <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(epicTaskId), "Epic task ID must be positive.");
+        }
+
+        var trimmedBaseBranch = baseBranch?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmedBaseBranch))
+        {
+            throw new ArgumentException("Base branch cannot be empty.", nameof(baseBranch));
+        }
+
+        // 1. Validate Epic before mutating any state.
+        var epic = await _taskRepository.GetByIdAsync(epicTaskId, cancellationToken)
+            ?? throw new TaskNotFoundException(epicTaskId, $"Epic #{epicTaskId} was not found.");
+
+        if (epic.Kind != TaskKind.Epic)
+        {
+            throw new TaskHierarchyValidationException(
+                $"Task #{epicTaskId} has kind '{epic.Kind}' and cannot be promoted as an Epic.",
+                epicTaskId);
+        }
+
+        if (epic.Status != TaskOverallStatus.Suggested)
+        {
+            throw new TaskCannotBeModifiedException(
+                epicTaskId,
+                $"Epic #{epicTaskId} must be in Suggested status to promote (current status: {epic.Status}).");
+        }
+
+        // 2. Validate every requested child task BEFORE mutating any task (all-or-nothing validation).
+        var distinctChildIds = (childTaskIdsToPromote ?? Array.Empty<int>())
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+
+        if (distinctChildIds.Count > 0)
+        {
+            var children = await _taskRepository.GetByIdsAsync(distinctChildIds, cancellationToken)
+                ?? Array.Empty<ForgeTask>();
+            var childMap = children.ToDictionary(c => c.Id);
+
+            foreach (var childId in distinctChildIds)
+            {
+                if (!childMap.TryGetValue(childId, out var child))
+                {
+                    throw new TaskNotFoundException(childId, $"Child task #{childId} was not found.");
+                }
+
+                if (child.WorkspaceId != epic.WorkspaceId)
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Child task #{childId} belongs to workspace #{child.WorkspaceId}, not Epic #{epicTaskId}'s workspace #{epic.WorkspaceId}.",
+                        childId,
+                        epicTaskId);
+                }
+
+                if (child.ParentTaskId != epicTaskId)
+                {
+                    throw new TaskHierarchyValidationException(
+                        $"Task #{childId} does not belong to Epic #{epicTaskId}.",
+                        childId,
+                        epicTaskId);
+                }
+
+                if (child.Status != TaskOverallStatus.Suggested)
+                {
+                    throw new TaskCannotBeModifiedException(
+                        childId,
+                        $"Child task #{childId} must be in Suggested status to promote with Epic #{epicTaskId} (current status: {child.Status}).");
+                }
+            }
+        }
+
+        // 3. Promote children BEFORE the Epic atomically via orchestrator (all DB transitions commit with rollback before any Hangfire enqueue).
+        var batchIds = new List<int>(distinctChildIds.Count + 1);
+        batchIds.AddRange(distinctChildIds);
+        batchIds.Add(epicTaskId);
+
+        var promotedIds = await _taskOrchestrator.PromoteSuggestedBatchAsync(
+            batchIds,
+            priority,
+            mergeMode,
+            trimmedBaseBranch,
+            difficulty,
+            cancellationToken);
+
+        _ideationCoordinator.MarkWorkspaceContextDirty(epic.WorkspaceId);
+        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+        _logger.LogInformation(
+            "Atomically promoted {ChildCount} child task(s) and Epic #{EpicTaskId} to Open.",
+            distinctChildIds.Count,
+            epicTaskId);
+
+        return promotedIds;
+    }
+
+    public async Task<CompleteTaskResult> ApproveAndCloseEpicAsync(
+        int epicTaskId,
+        string? reviewComment = null,
+        CancellationToken cancellationToken = default)
+    {
+        var epic = await _taskRepository.GetByIdAsync(epicTaskId, cancellationToken)
+            ?? throw new TaskNotFoundException(epicTaskId, $"Epic #{epicTaskId} was not found.");
+
+        var result = await _taskOrchestrator.ApproveAndCloseEpicAsync(
+            epicTaskId,
+            reviewComment,
+            cancellationToken);
+
+        _ideationCoordinator.MarkWorkspaceContextDirty(epic.WorkspaceId);
+        await TaskBadgeCounter.SynchronizeBadgeCountsAsync(_taskRepository, _telemetryService, cancellationToken);
+        return result;
     }
 
     public async Task RejectTaskAsync(
@@ -284,6 +419,8 @@ public class TaskMutationService : ITaskMutationService
             throw new WorkflowValidationException(
                 $"Workflow '{workflow.Code}' (#{workflow.Id}) belongs to workspace #{workflow.WorkspaceId.Value} and cannot be assigned to task #{task.Id} in workspace #{task.WorkspaceId}.");
         }
+
+        TaskHierarchyValidator.ValidateWorkflowCompatibility(task.Kind, workflow, task.Id);
 
         if (task.WorkflowId == workflow.Id)
         {

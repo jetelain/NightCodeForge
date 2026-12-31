@@ -601,6 +601,176 @@ public class TaskLifecycleMutationCoordinator : ITaskLifecycleMutationCoordinato
         }, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
+        IReadOnlyList<int> taskIds,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(taskIds);
+        var orderedUniqueIds = taskIds
+            .Where(id => id > 0)
+            .Distinct()
+            .ToList();
+
+        if (orderedUniqueIds.Count == 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        // Acquire per-task locks in deterministic sorted ID order to prevent deadlocks.
+        var lockOrderIds = orderedUniqueIds.OrderBy(id => id).ToList();
+        var lockReleasers = new List<IDisposable>(lockOrderIds.Count);
+        var snapshots = new List<(ForgeTask Task, TaskOverallStatus Status, int Priority, MergeMode MergeMode, TaskDifficulty Difficulty, string BaseBranch, DateTime UpdatedAt)>(orderedUniqueIds.Count);
+        var committed = new List<(ForgeTask Task, TaskOverallStatus Status, int Priority, MergeMode MergeMode, TaskDifficulty Difficulty, string BaseBranch, DateTime UpdatedAt)>(orderedUniqueIds.Count);
+
+        try
+        {
+            var initialTasks = await _taskRepository.GetByIdsAsync(lockOrderIds, cancellationToken)
+                ?? Array.Empty<ForgeTask>();
+            var initialMap = initialTasks.ToDictionary(t => t.Id);
+
+            foreach (var taskId in lockOrderIds)
+            {
+                if (!initialMap.TryGetValue(taskId, out var initial))
+                {
+                    throw new TaskNotFoundException(taskId, $"ForgeTask #{taskId} was not found.");
+                }
+
+                lockReleasers.Add(await _workspacePreparer.AcquireTaskLockAsync(initial.WorkspaceId, taskId, cancellationToken));
+            }
+
+            // Re-read and validate EVERY task under lock before mutating ANY task.
+            var lockedTasks = new Dictionary<int, ForgeTask>(orderedUniqueIds.Count);
+            foreach (var taskId in orderedUniqueIds)
+            {
+                var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)
+                    ?? throw new TaskNotFoundException(taskId, $"ForgeTask #{taskId} was not found.");
+
+                if (task.Status == TaskOverallStatus.Triage)
+                {
+                    throw new TaskCannotBeModifiedException(taskId, "triage session records cannot be promoted or dispatched into the coding pipeline.");
+                }
+
+                if (task.Status != TaskOverallStatus.Suggested)
+                {
+                    throw new TaskCannotBeModifiedException(
+                        taskId,
+                        $"task #{taskId} must be in Suggested status to be promoted in a batch (current status: {task.Status}).");
+                }
+
+                lockedTasks[taskId] = task;
+                snapshots.Add((task, task.Status, task.Priority, task.MergeMode, task.Difficulty, task.BaseBranch, task.UpdatedAt));
+            }
+
+            // Phase A: Commit ALL DB status transitions (in caller order: children before Epic) with rollback on failure.
+            var trimmedBranch = string.IsNullOrWhiteSpace(baseBranch) ? null : baseBranch.Trim();
+            foreach (var snapshot in snapshots)
+            {
+                var task = snapshot.Task;
+                task.Status = TaskOverallStatus.Open;
+                task.Priority = priority;
+                task.MergeMode = mergeMode;
+                if (difficulty.HasValue)
+                {
+                    task.Difficulty = difficulty.Value;
+                }
+                if (trimmedBranch != null)
+                {
+                    task.BaseBranch = trimmedBranch;
+                }
+                task.UpdatedAt = DateTime.UtcNow;
+
+                try
+                {
+                    await _taskRepository.UpdateWithHistoryAsync(
+                        task,
+                        dependsOn: null,
+                        changedBy: AuditActors.User,
+                        reason: $"Batch-promoted task from Suggested to Open with Priority P{priority}, {mergeMode}, Difficulty {task.Difficulty}, and BaseBranch '{task.BaseBranch}'.",
+                        cancellationToken: cancellationToken);
+                    committed.Add(snapshot);
+                }
+                catch
+                {
+                    // Roll back previously committed tasks so no partial batch remains in Open.
+                    foreach (var prev in committed.AsEnumerable().Reverse())
+                    {
+                        try
+                        {
+                            prev.Task.Status = prev.Status;
+                            prev.Task.Priority = prev.Priority;
+                            prev.Task.MergeMode = prev.MergeMode;
+                            prev.Task.Difficulty = prev.Difficulty;
+                            prev.Task.BaseBranch = prev.BaseBranch;
+                            prev.Task.UpdatedAt = prev.UpdatedAt;
+                            await _taskRepository.UpdateWithHistoryAsync(
+                                prev.Task,
+                                dependsOn: null,
+                                changedBy: AuditActors.User,
+                                reason: "Rolled back batch promotion because a sibling task failed to promote.",
+                                cancellationToken: CancellationToken.None);
+                        }
+                        catch (Exception rollbackEx)
+                        {
+                            _logger.LogError(rollbackEx, "Failed rolling back Task #{TaskId} after batch promotion failure.", prev.Task.Id);
+                        }
+                    }
+
+                    throw;
+                }
+            }
+
+            // Phase B: Update dependency store & mirror/sync markdown AFTER all DB transitions succeeded.
+            foreach (var snapshot in committed)
+            {
+                var task = snapshot.Task;
+                await _mergeAndCascadeCoordinator.UpdateTaskStatusInStoreAsync(task.Id, TaskOverallStatus.Open, cancellationToken);
+
+                var workspace = await _workspacePreparer.GetWorkspaceAsync(task, cancellationToken);
+                if (workspace != null)
+                {
+                    await _workspacePreparer.MirrorTaskOpenedAsync(task, workspace, cancellationToken);
+                    await _workspacePreparer.SyncTaskMarkdownAndMirrorAsync(task, workspace, cancellationToken);
+                }
+            }
+
+            // Phase C: Enqueue Hangfire jobs strictly AFTER all DB & dependency transitions committed.
+            foreach (var snapshot in committed)
+            {
+                var task = snapshot.Task;
+                var isReady = await _mergeAndCascadeCoordinator.IsReadyForExecutionAsync(task.Id, cancellationToken);
+                if (isReady)
+                {
+                    var pipeline = await _pipelineProvider.GetPipelineAsync(task, cancellationToken);
+                    var initialStage = pipeline.InitialStage
+                        ?? throw new WorkflowValidationException($"Workflow does not contain an initial stage for task #{task.Id}.");
+                    task.LastHangfireJobId = _jobQueue.EnqueueStage(task.Id, initialStage.QueueTier, task.Priority);
+                    await _taskRepository.UpdateAsync(task, cancellationToken: cancellationToken);
+                }
+
+                await _taskRepository.AddExecutionLogAsync(new ExecutionLog
+                {
+                    TaskId = task.Id,
+                    Level = LogLevel.Information,
+                    Message = $"ForgeTask #{task.Id} batch-promoted to status Open (Priority: {priority}, MergeMode: {mergeMode}, BaseBranch: {task.BaseBranch}).",
+                    Timestamp = DateTime.UtcNow
+                }, cancellationToken);
+            }
+
+            return orderedUniqueIds;
+        }
+        finally
+        {
+            for (int i = lockReleasers.Count - 1; i >= 0; i--)
+            {
+                lockReleasers[i].Dispose();
+            }
+        }
+    }
+
     public async Task<bool> TryScheduleOpenTaskIfReadyAsync(int taskId, CancellationToken cancellationToken = default)
     {
         var task = await _taskRepository.GetByIdAsync(taskId, cancellationToken)

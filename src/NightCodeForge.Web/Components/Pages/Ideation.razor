@@ -172,6 +172,20 @@
 
     <GatewayOfflineWarningBanner />
 
+    @if (Session.ActiveEpicTask is { } activeEpic)
+    {
+        <div class="ideation-epic-context-strip" id="ideation-epic-context-strip" data-testid="ideation-epic-context-strip">
+            <span class="ideation-epic-strip-label">
+                🎯 Maturing Epic <strong>#@activeEpic.Id @activeEpic.Title</strong>
+            </span>
+            <a href="@EpicPresentationHelper.BuildEpicRouteUrl(activeEpic.WorkspaceId, activeEpic.Id)"
+               class="forge-btn forge-btn-secondary forge-btn-xs"
+               id="btn-ideation-back-to-epic">
+                ← Back to Epic
+            </a>
+        </div>
+    }
+
     @if (_isRenamingSession && Session.ActiveConversationId.HasValue)
     {
         <div class="session-rename-bar" role="region" aria-label="Rename ideation session">
@@ -1299,6 +1313,9 @@
     [SupplyParameterFromQuery(Name = IdeationRefinementHelper.TaskIdQueryParameter)]
     public int? TaskId { get; set; }
 
+    [SupplyParameterFromQuery(Name = EpicPresentationHelper.EpicRouteParameter)]
+    public int? EpicId { get; set; }
+
     [SupplyParameterFromQuery(Name = IdeationRefinementHelper.DraftIdQueryParameter)]
     public string? DraftId { get; set; }
 
@@ -1312,6 +1329,7 @@
     public string? MemoryPath { get; set; }
 
     private int? _handledRefinementTaskId;
+    private int? _handledEpicId;
     private string _userInput = string.Empty;
     private IdeationMobilePane _mobilePane = IdeationMobilePane.Chat;
     private IdeationSideTab _activeSideTab = IdeationSideTab.Proposals;
@@ -1369,9 +1387,11 @@
             WorkspaceState.ActiveWorkspace,
             TaskId,
             DraftId,
-            new IdeationMemoryActionRequest(MemoryAction, MemoryScope, MemoryPath));
+            new IdeationMemoryActionRequest(MemoryAction, MemoryScope, MemoryPath),
+            epicId: EpicId);
         _splitPane.InitializeForProposals(Session.Proposals);
-        _handledRefinementTaskId = result.HandledTaskId;
+        _handledRefinementTaskId = TaskId.HasValue ? result.HandledTaskId : null;
+        _handledEpicId = !TaskId.HasValue && EpicId.HasValue ? EpicId : null;
         if (!string.IsNullOrEmpty(result.SeedPrompt))
         {
             _userInput = result.SeedPrompt;
@@ -1412,6 +1432,11 @@
             _handledRefinementTaskId = null;
         }
 
+        if (!EpicId.HasValue)
+        {
+            _handledEpicId = null;
+        }
+
         if (string.IsNullOrWhiteSpace(DraftId))
         {
             Session.ClearDraftDeduplication();
@@ -1434,6 +1459,15 @@
             if (handled)
             {
                 await SetComposerInputAndSaveDraftAsync(seedPrompt ?? string.Empty);
+            }
+        }
+        else if (!TaskId.HasValue && EpicId.HasValue && EpicId != _handledEpicId && WorkspaceState.ActiveWorkspace != null)
+        {
+            _handledEpicId = EpicId;
+            var (handled, seedPrompt) = await Session.TryInitializeEpicIdeationAsync(WorkspaceState.ActiveWorkspace.Id, EpicId.Value);
+            if (handled && !string.IsNullOrEmpty(seedPrompt))
+            {
+                await SetComposerInputAndSaveDraftAsync(seedPrompt);
             }
         }
 

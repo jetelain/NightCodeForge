@@ -384,3 +384,88 @@
 .timeline-content {
     flex: 1;
 }
+
+.tdd-parent-epic-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-wrap: wrap;
+}
+
+.tdd-parent-epic-link {
+    text-decoration: none;
+}
+
+.tdd-epic-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.tdd-epic-list,
+.tdd-epic-rounds {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.tdd-epic-list-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.65rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    text-decoration: none;
+    font-size: 0.82rem;
+}
+
+.tdd-epic-list-item:hover {
+    border-color: var(--border-indigo);
+}
+
+.tdd-epic-item-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tdd-round-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.6rem 0.75rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+}
+
+.tdd-round-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+}
+
+.tdd-round-stats {
+    font-size: 0.76rem;
+}
+
+.tdd-round-pre {
+    margin: 0;
+    padding: 0.5rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-terminal);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 160px;
+    overflow-y: auto;
+    color: var(--text-code);
+}

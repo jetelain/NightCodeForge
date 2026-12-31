@@ -16,6 +16,7 @@
 @inject ITaskReviewService TaskReviewService
 @inject IGitHubPullRequestDeliveryService GitHubPrDeliveryService
 @inject IAttachmentUiService AttachmentUiService
+@inject IIdeationConversationCoordinator IdeationCoordinator
 @inject IOptions<SecurityOptions> SecurityOptions
 @inject ToastService ToastService
 @inject ILogger<TaskDetailDrawer> Logger
@@ -30,6 +31,10 @@
                     <div>
                         <div class="tdd-badges-row">
                             <span class="font-mono text-secondary tdd-task-id">#@Task.Id</span>
+                            @if (Task.Kind == TaskKind.Epic)
+                            {
+                                <span class="forge-badge badge-purple" data-testid="drawer-epic-kind-badge">🎯 Epic</span>
+                            }
                             <span class="forge-badge @GetStatusBadgeClass(Task.Status)">@Task.Status</span>
                             <span class="forge-badge badge-priority-@Task.Priority">P@(Task.Priority)</span>
                             <span class="forge-badge @TaskDifficultyPresentationHelper.GetBadgeCssClass(Task.Difficulty)"
@@ -37,9 +42,12 @@
                                   title="@TaskDifficultyPresentationHelper.GetDescription(Task.Difficulty)">
                                 @TaskDifficultyPresentationHelper.GetDisplayLabel(Task.Difficulty)
                             </span>
-                            <span class="forge-badge @MergeModeHelper.GetBadgeClass(Task.MergeMode)">
-                                @MergeModeHelper.GetBadgeLabel(Task.MergeMode)
-                            </span>
+                            @if (!TaskInspectorPresentationHelper.IsEpic(Task))
+                            {
+                                <span class="forge-badge @MergeModeHelper.GetBadgeClass(Task.MergeMode)">
+                                    @MergeModeHelper.GetBadgeLabel(Task.MergeMode)
+                                </span>
+                            }
                             @{
                                 var drawerWorkflow = TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, _availableWorkflows);
                             }
@@ -184,7 +192,9 @@
                             </small>
                         </div>
 
-                        <!-- Editable MergeMode -->
+                        <!-- Editable MergeMode (hidden for Epics) -->
+                        @if (!TaskInspectorPresentationHelper.IsEpic(Task))
+                        {
                         <div>
                             <label class="meta-label tdd-field-label">
                                 Merge Delivery Mode
@@ -220,6 +230,7 @@
                                 @MergeModeHelper.GetLabel(Task.MergeMode)
                             </small>
                         </div>
+                        }
                     </div>
 
                     <!-- Editable Workflow -->
@@ -229,12 +240,13 @@
                         </label>
                         @if (TaskWorkflowPresentationHelper.CanEditWorkflow(Task))
                         {
+                            var compatibleWorkflows = TaskWorkflowPresentationHelper.FilterCompatibleWorkflows(_availableWorkflows, Task.Kind);
                             <select id="drawer-workflow-select"
                                     class="forge-select"
                                     value="@(TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, _availableWorkflows)?.Id.ToString() ?? string.Empty)"
                                     @onchange="HandleWorkflowChangedAsync"
-                                    disabled="@(_isUpdatingWorkflow || _availableWorkflows.Count == 0)">
-                                @foreach (var wf in _availableWorkflows)
+                                    disabled="@(_isUpdatingWorkflow || compatibleWorkflows.Count == 0)">
+                                @foreach (var wf in compatibleWorkflows)
                                 {
                                     <option value="@wf.Id">@TaskWorkflowPresentationHelper.GetOptionLabel(wf)</option>
                                 }
@@ -313,6 +325,111 @@
                         <span class="meta-val">@Task.CreatedAt.ToLocalTime().ToString("g")</span>
                     </div>
                 </div>
+
+                @if (Task.ParentTaskId.HasValue)
+                {
+                    var parentEpic = AllTasks.FirstOrDefault(t => t.Id == Task.ParentTaskId.Value);
+                    <div class="drawer-section tdd-parent-epic-bar">
+                        <span class="meta-label">Parent Epic</span>
+                        <a href="@EpicPresentationHelper.BuildEpicRouteUrl(Task.WorkspaceId > 0 ? Task.WorkspaceId : WorkspaceState.ActiveWorkspace?.Id, Task.ParentTaskId.Value)"
+                           class="forge-badge badge-indigo tdd-parent-epic-link"
+                           data-testid="drawer-parent-epic-link">
+                            🎯 #@(Task.ParentTaskId.Value) @(parentEpic?.Title ?? $"Epic #{Task.ParentTaskId.Value}")
+                        </a>
+                    </div>
+                }
+
+                @if (Task.Kind == TaskKind.Epic)
+                {
+                    var epicChildren = EpicPresentationHelper.GetVisibleChildren(Task.Id, AllTasks);
+                    var epicRounds = EpicPresentationHelper.ReadVerificationRounds(Task);
+
+                    <div class="drawer-section tdd-epic-section" id="drawer-epic-children-section" data-testid="drawer-epic-children">
+                        <div class="tdd-section-header">
+                            <h4 class="section-title tdd-section-title-reset">🎯 Child Tasks (@epicChildren.Count)</h4>
+                            <a href="@EpicPresentationHelper.BuildNewChildTaskUrl(Task.WorkspaceId > 0 ? Task.WorkspaceId : WorkspaceState.ActiveWorkspace?.Id, Task.Id)"
+                               class="forge-btn forge-btn-secondary forge-btn-xs">
+                                ➕ New Child Task
+                            </a>
+                        </div>
+                        @if (epicChildren.Count == 0)
+                        {
+                            <p class="text-muted tdd-hint-text">No child tasks linked to this Epic yet.</p>
+                        }
+                        else
+                        {
+                            <div class="tdd-epic-list">
+                                @foreach (var child in epicChildren)
+                                {
+                                    <a href="@WorkspaceUrlHelper.BuildPath(Task.WorkspaceId, $"tasks/{child.Id}")" class="tdd-epic-list-item">
+                                        <span class="font-mono">#@child.Id</span>
+                                        <span class="tdd-epic-item-title">@child.Title</span>
+                                        <span class="forge-badge @GetStatusBadgeClass(child.Status)">@child.Status</span>
+                                    </a>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="drawer-section tdd-epic-section" id="drawer-epic-rounds-section" data-testid="drawer-epic-rounds">
+                        <h4 class="section-title tdd-section-title-reset">🧪 Verification Round Reports (@epicRounds.Count)</h4>
+                        @if (epicRounds.Count == 0)
+                        {
+                            <p class="text-muted tdd-hint-text">No automated verification rounds recorded yet.</p>
+                        }
+                        else
+                        {
+                            <div class="tdd-epic-rounds">
+                                @foreach (var round in epicRounds)
+                                {
+                                    <div class="tdd-round-card" data-testid="drawer-verification-round-@round.RoundIndex">
+                                        <div class="tdd-round-header">
+                                            <strong>Round #@round.RoundIndex</strong>
+                                            <span class="forge-badge @round.VerdictBadgeCssClass">@round.VerdictLabel</span>
+                                            <span class="text-muted font-mono">@round.CompletedAtUtc.ToString("yyyy-MM-dd HH:mm") UTC</span>
+                                        </div>
+                                        <div class="text-secondary tdd-round-stats">
+                                            Build: @(round.BuildSucceeded ? "Passed" : "Failed") · Tests: @round.TestsPassed/@round.TestsTotal (Failed: @round.TestsFailed)
+                                        </div>
+                                        @if (!string.IsNullOrWhiteSpace(round.ReportBody))
+                                        {
+                                            <pre class="tdd-round-pre">@round.ReportBody</pre>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div class="drawer-section tdd-epic-section" id="drawer-epic-ideation-section" data-testid="drawer-epic-ideation">
+                        <div class="tdd-section-header">
+                            <h4 class="section-title tdd-section-title-reset">💡 Linked Ideation Sessions (@_epicConversations.Count)</h4>
+                            <a href="@EpicPresentationHelper.BuildIdeationUrl(Task.WorkspaceId > 0 ? Task.WorkspaceId : WorkspaceState.ActiveWorkspace?.Id, Task.Id)"
+                               class="forge-btn forge-btn-secondary forge-btn-xs"
+                               id="btn-drawer-continue-epic-ideation">
+                                💡 Continue in Ideation
+                            </a>
+                        </div>
+                        @if (_epicConversations.Count == 0)
+                        {
+                            <p class="text-muted tdd-hint-text">No Epic-linked ideation sessions yet.</p>
+                        }
+                        else
+                        {
+                            <div class="tdd-epic-list">
+                                @foreach (var conv in _epicConversations)
+                                {
+                                    <a href="@EpicPresentationHelper.BuildIdeationUrl(Task.WorkspaceId > 0 ? Task.WorkspaceId : WorkspaceState.ActiveWorkspace?.Id, Task.Id)"
+                                       class="tdd-epic-list-item">
+                                        <span class="font-mono">#@conv.Id</span>
+                                        <span class="tdd-epic-item-title">@(string.IsNullOrWhiteSpace(conv.Title) ? "Untitled Session" : conv.Title)</span>
+                                        <span class="text-muted font-mono">@conv.StartedAt.ToLocalTime().ToString("g")</span>
+                                    </a>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
 
                 <!-- Description -->
                 <div class="drawer-section">
@@ -527,7 +644,17 @@
 
             <!-- Drawer Footer Actions -->
             <div class="task-drawer-footer">
-                @if (Task.Status == TaskOverallStatus.Ready)
+                @if (Task.Status == TaskOverallStatus.Ready && Task.Kind == TaskKind.Epic)
+                {
+                    <button type="button"
+                            class="forge-btn forge-btn-primary"
+                            id="btn-drawer-approve-close-epic"
+                            disabled="@_isApprovingEpic"
+                            @onclick="ApproveAndCloseEpicAsync">
+                        @(_isApprovingEpic ? "Closing..." : "✅ Approve & Close Epic")
+                    </button>
+                }
+                else if (Task.Status == TaskOverallStatus.Ready && TaskInspectorPresentationHelper.ShouldShowOpenInReviewCta(Task))
                 {
                     @if (_isPrDeliveryAvailable)
                     {
@@ -603,7 +730,9 @@
     private bool _isUpdatingDifficulty;
     private bool _isUpdatingMergeMode;
     private bool _isUpdatingWorkflow;
+    private bool _isApprovingEpic;
     private IReadOnlyList<WorkflowDefinition> _availableWorkflows = Array.Empty<WorkflowDefinition>();
+    private IReadOnlyList<Conversation> _epicConversations = Array.Empty<Conversation>();
     private bool _isPrDeliveryAvailable;
     private bool _isPrActionBusy;
     private string _activeDrawerTab = "details";
@@ -623,10 +752,14 @@
                 workspace);
             _availableWorkflows = await WorkflowRepository.GetWorkflowsAsync(Task.WorkspaceId > 0 ? Task.WorkspaceId : null);
             _taskAttachments = await AttachmentUiService.LoadTaskAttachmentsAsync(Task);
+            _epicConversations = Task.Kind == TaskKind.Epic && Task.WorkspaceId > 0
+                ? (await IdeationCoordinator.GetWorkspaceConversationsAsync(Task.WorkspaceId, taskId: Task.Id) ?? Array.Empty<Conversation>())
+                : Array.Empty<Conversation>();
         }
         else
         {
             _taskAttachments = Array.Empty<TaskAttachment>();
+            _epicConversations = Array.Empty<Conversation>();
             _previewAttachmentId = null;
         }
     }
@@ -811,6 +944,38 @@
         finally
         {
             _isUpdatingWorkflow = false;
+        }
+    }
+
+    private async Task ApproveAndCloseEpicAsync()
+    {
+        if (Task == null || _isApprovingEpic) return;
+
+        _isApprovingEpic = true;
+        try
+        {
+            var result = await TaskMutationService.ApproveAndCloseEpicAsync(Task.Id);
+            if (result.Status == CompleteTaskStatus.Completed)
+            {
+                ToastService.Show("Epic Closed", $"Epic #{Task.Id} approved and closed.", ToastLevel.Success);
+                await OnTaskUpdated.InvokeAsync(Task);
+            }
+            else
+            {
+                var detail = string.IsNullOrWhiteSpace(result.Message)
+                    ? $"Epic sign-off returned status '{result.Status}'."
+                    : result.Message;
+                ToastService.Show("Epic Not Closed", detail, ToastLevel.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed approving Epic #{EpicId}.", Task.Id);
+            ToastService.Show("Epic Sign-Off Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isApprovingEpic = false;
         }
     }
 

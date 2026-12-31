@@ -449,6 +449,17 @@
     gap: 0.5rem;
 }
 
+.ct-kind-select,
+.ct-parent-epic-select {
+    margin-bottom: 0.75rem;
+    font-size: 0.9rem;
+}
+
+.ct-parent-epic-label,
+.ct-title-field-label {
+    margin-top: 0.25rem;
+}
+
 .mergemode-card {
     padding: 0.75rem;
     border-radius: var(--radius-md);

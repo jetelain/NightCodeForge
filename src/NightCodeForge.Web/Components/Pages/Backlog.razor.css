@@ -390,3 +390,42 @@
         gap: 0.35rem;
     }
 }
+
+.swimlane-toggle-btn.active {
+    border-color: var(--border-indigo);
+    color: var(--text-indigo);
+    background: var(--tint-indigo-sm);
+}
+
+.epics-summary-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    padding: 0.55rem 0.85rem;
+    margin-bottom: 0.75rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+}
+
+.epics-summary-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.epics-summary-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    flex: 1 1 auto;
+}
+
+.epic-summary-pill {
+    cursor: pointer;
+    border: 1px solid var(--border-subtle);
+}
+
+.epic-summary-pill:hover {
+    border-color: var(--border-indigo);
+}

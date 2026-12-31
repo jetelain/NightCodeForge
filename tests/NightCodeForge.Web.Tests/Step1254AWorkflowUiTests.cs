@@ -49,6 +49,7 @@ public class Step1254AWorkflowUiTests : BunitContext
         Services.AddSingleton<IWorkspaceRepository>(_workspaceRepo);
         Services.AddSingleton<IWorkflowRepository>(_workflowRepo);
         Services.AddSingleton<ITaskMutationService>(_mutationService);
+        Services.AddSingleton(Mock.Of<IIdeationConversationCoordinator>());
         Services.AddSingleton(Mock.Of<IDevQueueService>());
         Services.AddSingleton(Mock.Of<ITaskReviewService>());
         Services.AddSingleton(Mock.Of<IGitHubPullRequestDeliveryService>());

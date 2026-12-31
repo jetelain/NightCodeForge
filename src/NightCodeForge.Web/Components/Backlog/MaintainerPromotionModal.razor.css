@@ -1,0 +1,15 @@
+.epic-bulk-promote-box {
+    padding: 0.75rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-indigo);
+    background: var(--tint-indigo-xs);
+}
+
+.epic-bulk-promote-label {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    cursor: pointer;
+}

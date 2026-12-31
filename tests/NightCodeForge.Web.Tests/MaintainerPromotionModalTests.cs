@@ -19,6 +19,8 @@ public class MaintainerPromotionModalTests : BunitContext
         _toastService = TestServices.CreateToastService();
 
         Services.AddSingleton<ITaskOrchestrator>(_orchestrator);
+        Services.AddSingleton<NightCodeForge.Core.Repositories.ITaskRepository>(new NightCodeForge.Core.Repositories.InMemoryTaskRepository());
+        Services.AddSingleton(Moq.Mock.Of<ITaskMutationService>());
         Services.AddSingleton(_toastService);
     }
 

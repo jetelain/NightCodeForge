@@ -229,3 +229,54 @@
         min-height: 32px;
     }
 }
+
+.kanban-swimlanes {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    overflow-y: auto;
+    height: 100%;
+    padding-bottom: 0.5rem;
+}
+
+.kanban-swimlane {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    padding: 0.65rem;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+}
+
+.swimlane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.1rem 0.25rem;
+}
+
+.swimlane-title-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.swimlane-title {
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.swimlane-title-btn {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--text-indigo);
+    cursor: pointer;
+}
+
+.swimlane-title-btn:hover {
+    text-decoration: underline;
+}

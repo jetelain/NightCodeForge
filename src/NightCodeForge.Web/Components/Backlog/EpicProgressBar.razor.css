@@ -1,0 +1,82 @@
+.epic-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    width: 100%;
+}
+
+.epic-progress-track {
+    display: flex;
+    width: 100%;
+    height: 0.5rem;
+    border-radius: var(--radius-full);
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    overflow: hidden;
+}
+
+.epic-seg {
+    display: block;
+    height: 100%;
+    transition: width var(--transition-normal);
+}
+
+.epic-seg-closed {
+    background: var(--accent-emerald);
+}
+
+.epic-seg-ready {
+    background: var(--accent-teal);
+}
+
+.epic-seg-inflight {
+    background: var(--accent-purple);
+}
+
+.epic-seg-open {
+    background: var(--accent-indigo);
+}
+
+.epic-seg-suggested {
+    background: var(--accent-amber);
+}
+
+.epic-progress-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.85rem;
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.epic-legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.epic-legend-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: var(--radius-full);
+    display: inline-block;
+}
+
+.epic-legend-excluded {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+@media (max-width: 767.98px) {
+    .epic-progress-legend {
+        gap: 0.35rem 0.65rem;
+        font-size: 0.72rem;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .epic-progress-legend {
+        font-size: 0.7rem;
+    }
+}

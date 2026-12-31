@@ -1,8 +1,11 @@
 @namespace NightCodeForge.Web.Components.Backlog
 @using NightCodeForge.Core.Domain
+@using NightCodeForge.Core.Repositories
 @using NightCodeForge.Core.Workflow
 @using NightCodeForge.Web.Services
 @inject ITaskOrchestrator TaskOrchestrator
+@inject ITaskMutationService TaskMutationService
+@inject ITaskRepository TaskRepository
 @inject ToastService ToastService
 @inject IServiceProvider ServiceProvider
 
@@ -74,6 +77,21 @@
                         Target branch to base work on and merge back into upon completion.
                     </small>
                 </div>
+
+                @if (TargetTask.Kind == TaskKind.Epic && _suggestedChildren.Count > 0)
+                {
+                    <div class="epic-bulk-promote-box">
+                        <label class="epic-bulk-promote-label" for="chk-promote-suggested-children">
+                            <input id="chk-promote-suggested-children"
+                                   type="checkbox"
+                                   @bind="_promoteSuggestedChildren"
+                                   disabled="@_isSubmitting" />
+                            <span>
+                                Also promote <strong>@_suggestedChildren.Count</strong> Suggested child task@(_suggestedChildren.Count == 1 ? "" : "s") with this priority and merge mode
+                            </span>
+                        </label>
+                    </div>
+                }
             </div>
 
             <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-top: 0.5rem;">
@@ -96,6 +114,7 @@
 @code {
     [Parameter] public bool IsOpen { get; set; }
     [Parameter] public ForgeTask? TargetTask { get; set; }
+    [Parameter] public IReadOnlyList<ForgeTask>? AllTasks { get; set; }
     [Parameter] public EventCallback OnClosed { get; set; }
     [Parameter] public EventCallback OnPromoted { get; set; }
 
@@ -105,6 +124,9 @@
     private string _selectedBaseBranch = string.Empty;
     private bool _isSubmitting;
     private bool _isPrDeliveryAvailable;
+    private bool _promoteSuggestedChildren;
+    private List<ForgeTask> _suggestedChildren = [];
+    private int? _lastLoadedTargetId;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -115,6 +137,30 @@
             _selectedMergeMode = TargetTask.MergeMode;
             _selectedBaseBranch = TargetTask.BaseBranch ?? string.Empty;
             _isPrDeliveryAvailable = await GitHubPullRequestUiHelper.IsPullRequestDeliveryAvailableAsync(ServiceProvider, TargetTask.WorkspaceId);
+
+            if (_lastLoadedTargetId != TargetTask.Id)
+            {
+                _promoteSuggestedChildren = false;
+                _lastLoadedTargetId = TargetTask.Id;
+            }
+
+            if (TargetTask.Kind == TaskKind.Epic)
+            {
+                var source = AllTasks ?? await TaskRepository.GetByWorkspaceIdAsync(TargetTask.WorkspaceId);
+                _suggestedChildren = source
+                    .Where(t => t.ParentTaskId == TargetTask.Id && t.Status == TaskOverallStatus.Suggested)
+                    .OrderBy(t => t.Id)
+                    .ToList();
+            }
+            else
+            {
+                _suggestedChildren = [];
+            }
+        }
+        else
+        {
+            _suggestedChildren = [];
+            _lastLoadedTargetId = null;
         }
     }
 
@@ -132,15 +178,34 @@
         _isSubmitting = true;
         try
         {
-            await TaskOrchestrator.PromoteSuggestedTaskAsync(
-                TargetTask.Id,
-                TaskOverallStatus.Open,
-                _selectedPriority,
-                _selectedMergeMode,
-                baseBranch,
-                _selectedDifficulty);
+            if (TargetTask.Kind == TaskKind.Epic && _promoteSuggestedChildren && _suggestedChildren.Count > 0)
+            {
+                var childIds = _suggestedChildren.Select(c => c.Id).ToList();
+                var promotedIds = await TaskMutationService.PromoteEpicWithChildrenAsync(
+                    TargetTask.Id,
+                    _selectedPriority,
+                    _selectedMergeMode,
+                    baseBranch,
+                    _selectedDifficulty,
+                    childIds);
 
-            ToastService.Show("ForgeTask Promoted", $"ForgeTask #{TargetTask.Id} is now Open with Priority {_selectedPriority}.", ToastLevel.Success);
+                ToastService.Show(
+                    "Epic Promoted",
+                    $"Promoted Epic #{TargetTask.Id} and {promotedIds.Count - 1} child task(s) to Open.",
+                    ToastLevel.Success);
+            }
+            else
+            {
+                await TaskOrchestrator.PromoteSuggestedTaskAsync(
+                    TargetTask.Id,
+                    TaskOverallStatus.Open,
+                    _selectedPriority,
+                    _selectedMergeMode,
+                    baseBranch,
+                    _selectedDifficulty);
+
+                ToastService.Show("ForgeTask Promoted", $"ForgeTask #{TargetTask.Id} is now Open with Priority {_selectedPriority}.", ToastLevel.Success);
+            }
             await OnPromoted.InvokeAsync();
             await Close();
         }

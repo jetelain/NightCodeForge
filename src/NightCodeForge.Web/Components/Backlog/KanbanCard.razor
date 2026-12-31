@@ -133,6 +133,32 @@
     <!-- Title-Only Scan Target -->
     <h4 class="card-title">@Task.Title</h4>
 
+    @if (Task.ParentTaskId.HasValue || TaskWorkflowPresentationHelper.IsNonDefaultWorkflow(AssignedWorkflow))
+    {
+        <div class="card-epic-workflow-row">
+            @if (Task.ParentTaskId.HasValue)
+            {
+                <button type="button"
+                        class="forge-badge badge-indigo card-epic-pill"
+                        id="card-epic-pill-@Task.Id"
+                        data-testid="card-epic-pill-@Task.Id"
+                        title="@($"Scope board to Epic #{Task.ParentTaskId.Value}")"
+                        @onclick="HandleEpicPillClickAsync"
+                        @onclick:stopPropagation="true">
+                    🎯 @ParentEpicBadgeText
+                </button>
+            }
+            @if (TaskWorkflowPresentationHelper.IsNonDefaultWorkflow(AssignedWorkflow))
+            {
+                <span class="forge-badge @TaskWorkflowPresentationHelper.GetBadgeCssClass(AssignedWorkflow) card-workflow-badge"
+                      data-testid="card-workflow-badge-@Task.Id"
+                      title="@TaskWorkflowPresentationHelper.GetBadgeTitle(AssignedWorkflow)">
+                    @TaskWorkflowPresentationHelper.GetBadgeLabel(AssignedWorkflow, Task)
+                </span>
+            }
+        </div>
+    }
+
     <!-- Status & Gating Indicators -->
     <div class="card-status-row">
         @if (TaskCostPresentationHelper.ComputeTaskCost(Task) is { HasCostData: true } cardCostSummary)
@@ -272,8 +298,29 @@
     [Parameter] public EventCallback<ForgeTask> OnReject { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
     [Parameter] public EventCallback<(ForgeTask Task, int NewPriority)> OnPriorityChanged { get; set; }
+    [Parameter] public IReadOnlyList<WorkflowDefinition>? AvailableWorkflows { get; set; }
+    [Parameter] public EventCallback<int> OnEpicSelected { get; set; }
     [Parameter] public EventCallback<int> OnPrerequisiteClicked { get; set; }
     [Parameter] public int? WorkspaceId { get; set; }
+
+    private WorkflowDefinition? AssignedWorkflow =>
+        TaskWorkflowPresentationHelper.ResolveAssignedWorkflow(Task, AvailableWorkflows);
+
+    private string ParentEpicBadgeText
+    {
+        get
+        {
+            if (!Task.ParentTaskId.HasValue)
+            {
+                return string.Empty;
+            }
+
+            var parent = AllTasks.FirstOrDefault(t => t.Id == Task.ParentTaskId.Value);
+            return parent != null
+                ? $"#{parent.Id} {DagLayoutEngine.TruncateText(parent.Title, 18)}"
+                : $"Epic #{Task.ParentTaskId.Value}";
+        }
+    }
 
     private bool _showPriorityMenu;
     private bool _showActionsMenu;
@@ -380,6 +427,22 @@
         }
 
         await OnPriorityChanged.InvokeAsync((Task, newPriority));
+    }
+
+    private async Task HandleEpicPillClickAsync()
+    {
+        if (!Task.ParentTaskId.HasValue)
+        {
+            return;
+        }
+
+        if (OnEpicSelected.HasDelegate)
+        {
+            await OnEpicSelected.InvokeAsync(Task.ParentTaskId.Value);
+            return;
+        }
+
+        Navigation.NavigateTo(EpicPresentationHelper.BuildEpicRouteUrl(WorkspaceId ?? (Task.WorkspaceId > 0 ? Task.WorkspaceId : null), Task.ParentTaskId.Value));
     }
 
     private async Task HandlePrerequisiteClickAsync(TaskDependencyItemViewModel item)

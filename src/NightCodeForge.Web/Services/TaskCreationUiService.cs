@@ -25,7 +25,9 @@ public sealed record TaskCreationRequest(
     bool LaunchImmediately,
     string AuditReason,
     TaskDifficulty Difficulty = TaskDifficulty.Standard,
-    IReadOnlyList<int>? AttachmentIds = null);
+    IReadOnlyList<int>? AttachmentIds = null,
+    TaskKind Kind = TaskKind.Task,
+    int? ParentTaskId = null);
 
 public sealed record TaskCreationResult(ForgeTask Task, bool WasDispatched);
 
@@ -39,6 +41,9 @@ public interface ITaskCreationUiService
     Task<bool> IsPullRequestDeliveryAvailableAsync(int workspaceId, Workspace? activeWorkspace = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WorkflowDefinition>> LoadWorkflowsAsync(int? workspaceId, CancellationToken cancellationToken = default);
     int? ResolveDefaultWorkflowId(IReadOnlyList<WorkflowDefinition> workflows, int? preferredWorkflowId, int? currentSelectionId = null);
+    IReadOnlyList<WorkflowDefinition> ResolveWorkflowsForKind(IReadOnlyList<WorkflowDefinition> workflows, TaskKind kind);
+    int? ResolveDefaultWorkflowIdForKind(IReadOnlyList<WorkflowDefinition> workflows, TaskKind kind, int? preferredWorkflowId, int? currentSelectionId = null);
+    Task<IReadOnlyList<ForgeTask>> LoadSelectableEpicsAsync(int workspaceId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ForgeTask>> LoadSelectablePrerequisitesAsync(int workspaceId, CancellationToken cancellationToken = default);
     IReadOnlyList<ForgeTask> FilterPrerequisites(IEnumerable<ForgeTask> availableTasks, string? searchQuery);
     Task<TaskCreationResult> CreateTaskAsync(TaskCreationRequest request, CancellationToken cancellationToken = default);
@@ -131,6 +136,68 @@ public class TaskCreationUiService : ITaskCreationUiService
         }
 
         return (workflows.FirstOrDefault(w => w.IsDefault) ?? workflows.FirstOrDefault())?.Id;
+    }
+
+    public IReadOnlyList<WorkflowDefinition> ResolveWorkflowsForKind(
+        IReadOnlyList<WorkflowDefinition> workflows,
+        TaskKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(workflows);
+        return TaskWorkflowPresentationHelper.FilterCompatibleWorkflows(workflows, kind);
+    }
+
+    public int? ResolveDefaultWorkflowIdForKind(
+        IReadOnlyList<WorkflowDefinition> workflows,
+        TaskKind kind,
+        int? preferredWorkflowId,
+        int? currentSelectionId = null)
+    {
+        ArgumentNullException.ThrowIfNull(workflows);
+        var compatible = ResolveWorkflowsForKind(workflows, kind);
+        if (compatible.Count == 0)
+        {
+            return null;
+        }
+
+        if (currentSelectionId.HasValue && compatible.Any(w => w.Id == currentSelectionId.Value))
+        {
+            return currentSelectionId.Value;
+        }
+
+        if (kind == TaskKind.Epic)
+        {
+            var epicWorkflow = compatible.FirstOrDefault(w =>
+                string.Equals(w.Code, StandardWorkflowDefinitions.EpicVerificationCode, StringComparison.OrdinalIgnoreCase));
+            if (epicWorkflow != null)
+            {
+                return epicWorkflow.Id;
+            }
+        }
+
+        if (preferredWorkflowId.HasValue && compatible.Any(w => w.Id == preferredWorkflowId.Value))
+        {
+            return preferredWorkflowId.Value;
+        }
+
+        return (compatible.FirstOrDefault(w => w.IsDefault) ?? compatible.FirstOrDefault())?.Id;
+    }
+
+    public async Task<IReadOnlyList<ForgeTask>> LoadSelectableEpicsAsync(
+        int workspaceId,
+        CancellationToken cancellationToken = default)
+    {
+        if (workspaceId <= 0)
+        {
+            return Array.Empty<ForgeTask>();
+        }
+
+        var tasks = await _taskRepository.GetByWorkspaceIdAsync(workspaceId, cancellationToken);
+        return tasks
+            .Where(t => t.Kind == TaskKind.Epic &&
+                        t.Status is not (TaskOverallStatus.Triage or TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled or TaskOverallStatus.Closed))
+            .OrderBy(t => t.Priority)
+            .ThenBy(t => t.Id)
+            .ToList();
     }
 
     public async Task<IReadOnlyList<ForgeTask>> LoadSelectablePrerequisitesAsync(
@@ -238,6 +305,39 @@ public class TaskCreationUiService : ITaskCreationUiService
             }
         }
 
+        var normalizedParentTaskId = request.Kind == TaskKind.Epic
+            ? null
+            : (request.ParentTaskId is > 0 ? request.ParentTaskId : null);
+
+        if (request.ParentTaskId.HasValue)
+        {
+            var parentTask = request.ParentTaskId.Value > 0
+                ? await _taskRepository.GetByIdAsync(request.ParentTaskId.Value, cancellationToken)
+                : null;
+            TaskHierarchyValidator.ValidateParentAssignment(
+                taskId: null,
+                workspaceId: request.WorkspaceId,
+                kind: request.Kind,
+                parentTaskId: request.ParentTaskId,
+                parentTask: parentTask);
+        }
+
+        var allWorkspaceWorkflows = await _workflowRepository.GetWorkflowsAsync(
+            request.WorkspaceId > 0 ? request.WorkspaceId : null,
+            cancellationToken);
+        var resolvedWorkflowId = ResolveDefaultWorkflowIdForKind(
+            allWorkspaceWorkflows,
+            request.Kind,
+            request.WorkflowId,
+            request.WorkflowId);
+        var selectedWorkflow = resolvedWorkflowId.HasValue
+            ? allWorkspaceWorkflows.FirstOrDefault(w => w.Id == resolvedWorkflowId.Value)
+            : null;
+        if (selectedWorkflow != null)
+        {
+            TaskHierarchyValidator.ValidateWorkflowCompatibility(request.Kind, selectedWorkflow);
+        }
+
         var validatedAttachmentIds = await AttachmentCitationParser.ValidateAndResolveWorkspaceIdsAsync(
             _attachmentRepository,
             request.WorkspaceId,
@@ -248,7 +348,9 @@ public class TaskCreationUiService : ITaskCreationUiService
         var newTask = new ForgeTask
         {
             WorkspaceId = request.WorkspaceId,
-            WorkflowId = request.WorkflowId,
+            WorkflowId = resolvedWorkflowId ?? request.WorkflowId,
+            Kind = request.Kind,
+            ParentTaskId = normalizedParentTaskId,
             Title = trimmedTitle,
             Description = request.Description?.Trim() ?? string.Empty,
             Priority = request.Priority,
@@ -317,6 +419,15 @@ public class TaskCreationUiService : ITaskCreationUiService
 
         if (!request.LaunchImmediately)
         {
+            return new TaskCreationResult(created, WasDispatched: false);
+        }
+
+        if (created.Kind == TaskKind.Epic)
+        {
+            // Epics wait on their child tasks (auto-gated in orchestration) rather than immediate stage dispatch.
+            _logger.LogInformation(
+                "Deferred immediate dispatch for Epic #{EpicTaskId} because Epics are gated by child task completion.",
+                created.Id);
             return new TaskCreationResult(created, WasDispatched: false);
         }
 

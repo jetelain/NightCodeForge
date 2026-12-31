@@ -1428,3 +1428,21 @@
         width: 100%;
     }
 }
+
+.ideation-epic-context-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+    padding: 0.5rem 0.85rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-indigo);
+    background: var(--tint-indigo-xs);
+    margin-bottom: 0.5rem;
+}
+
+.ideation-epic-strip-label {
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}

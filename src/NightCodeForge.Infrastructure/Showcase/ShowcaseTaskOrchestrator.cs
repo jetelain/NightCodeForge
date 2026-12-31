@@ -36,6 +36,9 @@ public sealed class ShowcaseTaskOrchestrator : ITaskOrchestrator
     public Task PromoteSuggestedTaskAsync(int taskId, TaskOverallStatus targetStatus, int priority, MergeMode mergeMode, string? baseBranch, TaskDifficulty? difficulty, CancellationToken cancellationToken = default) =>
         throw GuardOperation(nameof(PromoteSuggestedTaskAsync), taskId);
 
+    public Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(IReadOnlyList<int> taskIds, int priority, MergeMode mergeMode, string? baseBranch, TaskDifficulty? difficulty, CancellationToken cancellationToken = default) =>
+        throw GuardOperation(nameof(PromoteSuggestedBatchAsync), taskIds.FirstOrDefault());
+
     public Task<CompleteTaskResult> CompleteTaskAndCascadeAsync(int taskId, string finalCommitMessage, CancellationToken cancellationToken = default) =>
         throw GuardOperation(nameof(CompleteTaskAndCascadeAsync), taskId);
 

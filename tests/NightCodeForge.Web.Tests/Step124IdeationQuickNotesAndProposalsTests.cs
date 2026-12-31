@@ -385,6 +385,7 @@ public class Step124IdeationQuickNotesAndProposalsTests : BunitContext
         Services.AddSingleton<ITaskDependencyStore>(_dependencyStore);
         Services.AddSingleton<ITaskMarkdownSyncService>(_markdownSyncMock.Object);
         Services.AddSingleton<ITaskOrchestrator>(_orchestrator);
+        Services.AddSingleton(Moq.Mock.Of<ITaskMutationService>());
         Services.AddSingleton<IIdeationConversationCoordinator>(_coordinator);
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(_toastService);
@@ -494,6 +495,7 @@ public class Step124IdeationQuickNotesAndProposalsTests : BunitContext
         Services.AddSingleton<IWorkflowRepository>(_workflowRepository);
         Services.AddSingleton<ITaskDependencyStore>(_dependencyStore);
         Services.AddSingleton<ITaskMarkdownSyncService>(_markdownSyncMock.Object);
+        Services.AddSingleton(Moq.Mock.Of<ITaskMutationService>());
         Services.AddSingleton<IIdeationConversationCoordinator>(_coordinator);
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(_toastService);
@@ -569,6 +571,7 @@ public class Step124IdeationQuickNotesAndProposalsTests : BunitContext
         Services.AddSingleton<IWorkflowRepository>(_workflowRepository);
         Services.AddSingleton<ITaskDependencyStore>(_dependencyStore);
         Services.AddSingleton<ITaskMarkdownSyncService>(_markdownSyncMock.Object);
+        Services.AddSingleton(Moq.Mock.Of<ITaskMutationService>());
         Services.AddSingleton<IIdeationConversationCoordinator>(_coordinator);
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(_toastService);
@@ -610,6 +613,7 @@ public class Step124IdeationQuickNotesAndProposalsTests : BunitContext
         Services.AddSingleton<IWorkflowRepository>(_workflowRepository);
         Services.AddSingleton<ITaskDependencyStore>(_dependencyStore);
         Services.AddSingleton<ITaskMarkdownSyncService>(_markdownSyncMock.Object);
+        Services.AddSingleton(Moq.Mock.Of<ITaskMutationService>());
         Services.AddSingleton<IIdeationConversationCoordinator>(_coordinator);
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(_toastService);
@@ -967,6 +971,7 @@ public class Step124IdeationQuickNotesAndProposalsTests : BunitContext
         Services.AddSingleton<ITaskDependencyStore>(_dependencyStore);
         Services.AddSingleton<ITaskMarkdownSyncService>(_markdownSyncMock.Object);
         Services.AddSingleton<ITaskOrchestrator>(_orchestrator);
+        Services.AddSingleton(Moq.Mock.Of<ITaskMutationService>());
         Services.AddSingleton<IIdeationConversationCoordinator>(_coordinator);
         Services.AddSingleton(_workspaceState);
         Services.AddSingleton(_toastService);

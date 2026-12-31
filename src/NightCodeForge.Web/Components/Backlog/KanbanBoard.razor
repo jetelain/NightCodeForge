@@ -6,84 +6,181 @@
 @inject ILogger<KanbanBoard> Logger
 
 <div class="kanban-board-container">
-    <div class="kanban-columns-grid">
-        @foreach (var column in _columns)
-        {
-            var isCollapsed = _collapseState.IsCollapsed(column.Column);
-            <div class="kanban-column @column.CssClass @(isCollapsed ? "is-collapsed" : "")">
-                @if (isCollapsed)
-                {
-                    <button type="button"
-                            class="column-rail-btn"
-                            title="@($"Expand {column.Title} ({column.Tasks.Count})")"
-                            aria-label="@($"Expand {column.Title} column")"
-                            aria-expanded="false"
-                            @onclick="() => ToggleColumnCollapseAsync(column.Column)">
-                        <span class="column-count-badge">@column.Tasks.Count</span>
-                        <span class="column-icon">@column.Icon</span>
-                        <span class="column-title">@column.Title</span>
-                    </button>
-                }
-                else
-                {
-                    <div class="column-header">
-                        <div class="column-title-group">
+    @if (GroupByEpic)
+    {
+        <div class="kanban-swimlanes" id="kanban-swimlanes" data-testid="kanban-swimlanes">
+            @foreach (var lane in _swimlanes)
+            {
+                <section class="kanban-swimlane card-glass" data-testid="kanban-swimlane-@(lane.EpicId?.ToString() ?? "standalone")">
+                    <div class="swimlane-header">
+                        <div class="swimlane-title-group">
+                            @if (lane.EpicId.HasValue)
+                            {
+                                <button type="button"
+                                        class="swimlane-title-btn"
+                                        @onclick="() => OnEpicSelected.InvokeAsync(lane.EpicId.Value)">
+                                    🎯 @lane.Title
+                                </button>
+                            }
+                            else
+                            {
+                                <span class="swimlane-title">📂 @lane.Title</span>
+                            }
+                            <span class="column-count-badge">@lane.Tasks.Count</span>
+                        </div>
+                    </div>
+
+                    <div class="kanban-columns-grid">
+                        @foreach (var column in BuildColumnsForTasks(lane.Tasks))
+                        {
+                            var isCollapsed = _collapseState.IsCollapsed(column.Column);
+                            <div class="kanban-column @column.CssClass @(isCollapsed ? "is-collapsed" : "")">
+                                @if (isCollapsed)
+                                {
+                                    <button type="button"
+                                            class="column-rail-btn"
+                                            title="@($"Expand {column.Title} ({column.Tasks.Count})")"
+                                            aria-label="@($"Expand {column.Title} column")"
+                                            aria-expanded="false"
+                                            @onclick="() => ToggleColumnCollapseAsync(column.Column)">
+                                        <span class="column-count-badge">@column.Tasks.Count</span>
+                                        <span class="column-icon">@column.Icon</span>
+                                        <span class="column-title">@column.Title</span>
+                                    </button>
+                                }
+                                else
+                                {
+                                    <div class="column-header">
+                                        <div class="column-title-group">
+                                            <span class="column-icon">@column.Icon</span>
+                                            <span class="column-title">@column.Title</span>
+                                        </div>
+                                        <div class="column-header-actions">
+                                            <span class="column-count-badge">@column.Tasks.Count</span>
+                                        </div>
+                                    </div>
+                                    <div class="column-cards-container">
+                                        @if (column.Tasks.Count == 0)
+                                        {
+                                            <div class="column-empty-state">@column.EmptyText</div>
+                                        }
+                                        else
+                                        {
+                                            @foreach (var task in column.Tasks)
+                                            {
+                                                var prereqs = GetPrereqsOrNull(task.Id);
+                                                <KanbanCard Task="task"
+                                                            AllTasks="AllTasks ?? Tasks"
+                                                            PrerequisiteIds="prereqs"
+                                                            AvailableWorkflows="AvailableWorkflows"
+                                                            WorkspaceId="WorkspaceId"
+                                                            IsRunning="IsTaskRunning(task)"
+                                                            OnClick="OnTaskSelected"
+                                                            OnInspect="OnInspectTask"
+                                                            OnPromote="OnPromoteTask"
+                                                            OnReject="OnRejectTask"
+                                                            OnLinkDependencies="OnLinkDependencies"
+                                                            OnPriorityChanged="OnPriorityChanged"
+                                                            OnEpicSelected="OnEpicSelected" />
+                                            }
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                </section>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="kanban-columns-grid">
+            @foreach (var column in _columns)
+            {
+                var isCollapsed = _collapseState.IsCollapsed(column.Column);
+                <div class="kanban-column @column.CssClass @(isCollapsed ? "is-collapsed" : "")">
+                    @if (isCollapsed)
+                    {
+                        <button type="button"
+                                class="column-rail-btn"
+                                title="@($"Expand {column.Title} ({column.Tasks.Count})")"
+                                aria-label="@($"Expand {column.Title} column")"
+                                aria-expanded="false"
+                                @onclick="() => ToggleColumnCollapseAsync(column.Column)">
+                            <span class="column-count-badge">@column.Tasks.Count</span>
                             <span class="column-icon">@column.Icon</span>
                             <span class="column-title">@column.Title</span>
+                        </button>
+                    }
+                    else
+                    {
+                        <div class="column-header">
+                            <div class="column-title-group">
+                                <span class="column-icon">@column.Icon</span>
+                                <span class="column-title">@column.Title</span>
+                            </div>
+                            <div class="column-header-actions">
+                                <span class="column-count-badge">@column.Tasks.Count</span>
+                                <button type="button"
+                                        class="column-collapse-btn"
+                                        title="@($"Collapse {column.Title}")"
+                                        aria-label="@($"Collapse {column.Title} column")"
+                                        aria-expanded="true"
+                                        @onclick="() => ToggleColumnCollapseAsync(column.Column)">
+                                    ▸
+                                </button>
+                            </div>
                         </div>
-                        <div class="column-header-actions">
-                            <span class="column-count-badge">@column.Tasks.Count</span>
-                            <button type="button"
-                                    class="column-collapse-btn"
-                                    title="@($"Collapse {column.Title}")"
-                                    aria-label="@($"Collapse {column.Title} column")"
-                                    aria-expanded="true"
-                                    @onclick="() => ToggleColumnCollapseAsync(column.Column)">
-                                ▸
-                            </button>
-                        </div>
-                    </div>
-                    <div class="column-cards-container">
-                        @if (column.Tasks.Count == 0)
-                        {
-                            <div class="column-empty-state">@column.EmptyText</div>
-                        }
-                        else
-                        {
-                            @foreach (var task in column.Tasks)
+                        <div class="column-cards-container">
+                            @if (column.Tasks.Count == 0)
                             {
-                                var prereqs = GetPrereqsOrNull(task.Id);
-                                <KanbanCard Task="task"
-                                            AllTasks="AllTasks ?? Tasks"
-                                            PrerequisiteIds="prereqs"
-                                            IsRunning="IsTaskRunning(task)"
-                                            OnClick="OnTaskSelected"
-                                            OnInspect="OnInspectTask"
-                                            OnPromote="OnPromoteTask"
-                                            OnReject="OnRejectTask"
-                                            OnLinkDependencies="OnLinkDependencies"
-                                            OnPriorityChanged="OnPriorityChanged" />
+                                <div class="column-empty-state">@column.EmptyText</div>
                             }
-                        }
-                    </div>
-                }
-            </div>
-        }
-    </div>
+                            else
+                            {
+                                @foreach (var task in column.Tasks)
+                                {
+                                    var prereqs = GetPrereqsOrNull(task.Id);
+                                    <KanbanCard Task="task"
+                                                AllTasks="AllTasks ?? Tasks"
+                                                PrerequisiteIds="prereqs"
+                                                AvailableWorkflows="AvailableWorkflows"
+                                                WorkspaceId="WorkspaceId"
+                                                IsRunning="IsTaskRunning(task)"
+                                                OnClick="OnTaskSelected"
+                                                OnInspect="OnInspectTask"
+                                                OnPromote="OnPromoteTask"
+                                                OnReject="OnRejectTask"
+                                                OnLinkDependencies="OnLinkDependencies"
+                                                OnPriorityChanged="OnPriorityChanged"
+                                                OnEpicSelected="OnEpicSelected" />
+                                }
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
 </div>
 
 @code {
     [Parameter] public IReadOnlyList<ForgeTask> Tasks { get; set; } = Array.Empty<ForgeTask>();
     [Parameter] public IReadOnlyList<ForgeTask>? AllTasks { get; set; }
+    [Parameter] public IReadOnlyList<WorkflowDefinition>? AvailableWorkflows { get; set; }
     [Parameter] public IReadOnlyDictionary<int, IReadOnlyList<int>> TaskDependencies { get; set; } = new Dictionary<int, IReadOnlyList<int>>();
+    [Parameter] public int? WorkspaceId { get; set; }
     [Parameter] public int? ActiveTaskId { get; set; }
     [Parameter] public IReadOnlyCollection<int>? RunningTaskIds { get; set; }
+    [Parameter] public bool GroupByEpic { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnTaskSelected { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnInspectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnPromoteTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnRejectTask { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnLinkDependencies { get; set; }
     [Parameter] public EventCallback<(ForgeTask Task, int NewPriority)> OnPriorityChanged { get; set; }
+    [Parameter] public EventCallback<int> OnEpicSelected { get; set; }
 
     private sealed record ColumnDescriptor(
         BacklogKanbanColumn Column,
@@ -95,6 +192,7 @@
 
     private readonly KanbanColumnCollapseState _collapseState = new();
     private List<ColumnDescriptor> _columns = [];
+    private IReadOnlyList<EpicSwimlaneGroup> _swimlanes = Array.Empty<EpicSwimlaneGroup>();
     private Dictionary<BacklogKanbanColumn, int> _currentCounts = new();
     private bool _userToggledBeforeHydration;
 
@@ -102,6 +200,18 @@
         TaskInspectorGroupingHelper.ResolveRunningTaskIds(ActiveTaskId, RunningTaskIds);
 
     protected override void OnParametersSet()
+    {
+        var nonEpicTasks = Tasks.Where(t => t.Kind != TaskKind.Epic).ToList();
+        _columns = BuildColumnsForTasks(nonEpicTasks);
+        _swimlanes = GroupByEpic
+            ? EpicPresentationHelper.GroupTasksByEpicSwimlanes(nonEpicTasks, AllTasks ?? Tasks)
+            : Array.Empty<EpicSwimlaneGroup>();
+
+        _currentCounts = _columns.ToDictionary(c => c.Column, c => c.Tasks.Count);
+        _collapseState.ObserveColumnCounts(_currentCounts);
+    }
+
+    private List<ColumnDescriptor> BuildColumnsForTasks(IReadOnlyList<ForgeTask> sourceTasks)
     {
         var runningIds = EffectiveRunningTaskIds;
         var lookupTasks = AllTasks ?? Tasks;
@@ -112,7 +222,7 @@
             grouped[col] = [];
         }
 
-        foreach (var task in Tasks)
+        foreach (var task in sourceTasks)
         {
             var col = BacklogStatusClassifier.GetColumn(
                 task,
@@ -128,7 +238,7 @@
 
         var closedOrdered = TaskRecencyAndRetentionHelper.OrderClosedColumnTasks(grouped[BacklogKanbanColumn.Closed]).ToList();
 
-        _columns =
+        return
         [
             new(BacklogKanbanColumn.Suggested, "column-suggested", "💡", "Suggested (Triage)", "No suggested tasks awaiting triage", grouped[BacklogKanbanColumn.Suggested]),
             new(BacklogKanbanColumn.Open, "column-open", "📂", "Open (Backlog)", "No open tasks in backlog", grouped[BacklogKanbanColumn.Open]),
@@ -136,9 +246,6 @@
             new(BacklogKanbanColumn.ReadyForReview, "column-ready", "🔍", "Ready for Review", "No tasks awaiting review", grouped[BacklogKanbanColumn.ReadyForReview]),
             new(BacklogKanbanColumn.Closed, "column-closed", "🏁", "Closed & Archived", "No closed or archived tasks", closedOrdered)
         ];
-
-        _currentCounts = _columns.ToDictionary(c => c.Column, c => c.Tasks.Count);
-        _collapseState.ObserveColumnCounts(_currentCounts);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

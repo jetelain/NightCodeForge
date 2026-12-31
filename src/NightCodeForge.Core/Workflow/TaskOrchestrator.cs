@@ -2547,6 +2547,15 @@ public class TaskOrchestrator : ITaskOrchestrator
         CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.PromoteSuggestedTaskAsync(taskId, targetStatus, priority, mergeMode, baseBranch, difficulty, cancellationToken);
 
+    public Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
+        IReadOnlyList<int> taskIds,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        CancellationToken cancellationToken = default) =>
+        _lifecycleMutationCoordinator.PromoteSuggestedBatchAsync(taskIds, priority, mergeMode, baseBranch, difficulty, cancellationToken);
+
     public Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default) =>
         _lifecycleMutationCoordinator.RejectTaskAsync(taskId, reason, cancellationToken);
 

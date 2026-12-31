@@ -245,6 +245,354 @@ public class DagLayoutEngine : IDagLayoutEngine
         return layout;
     }
 
+    public DagGraphLayout ComputeEpicScopedLayout(
+        ForgeTask epic,
+        IReadOnlyList<ForgeTask> childTasks,
+        IReadOnlyList<(int TaskId, int DependsOnTaskId)> allDependencies,
+        IReadOnlyList<ForgeTask> allWorkspaceTasks,
+        int? activeTaskId = null,
+        IReadOnlyCollection<int>? runningTaskIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(epic);
+        ArgumentNullException.ThrowIfNull(childTasks);
+        ArgumentNullException.ThrowIfNull(allDependencies);
+        ArgumentNullException.ThrowIfNull(allWorkspaceTasks);
+
+        var layout = new DagGraphLayout();
+        var runningSet = new HashSet<int>(runningTaskIds ?? Array.Empty<int>());
+        if (activeTaskId.HasValue && activeTaskId.Value > 0)
+        {
+            runningSet.Add(activeTaskId.Value);
+        }
+
+        var childMap = childTasks.ToDictionary(t => t.Id);
+        var childIds = childMap.Keys.ToHashSet();
+        var workspaceTaskMap = allWorkspaceTasks.ToDictionary(t => t.Id);
+
+        // Intra-epic dependencies (both endpoints belong to this Epic).
+        var intraDeps = allDependencies
+            .Where(d => childIds.Contains(d.TaskId) && childIds.Contains(d.DependsOnTaskId))
+            .Distinct()
+            .ToList();
+
+        // External prerequisites: child depends on a task whose ParentTaskId != epic.Id.
+        var externalDeps = allDependencies
+            .Where(d => childIds.Contains(d.TaskId) && !childIds.Contains(d.DependsOnTaskId))
+            .Where(d => workspaceTaskMap.TryGetValue(d.DependsOnTaskId, out var ext) && ext.ParentTaskId != epic.Id)
+            .Distinct()
+            .ToList();
+
+        var externalGhostIds = externalDeps
+            .Select(d => d.DependsOnTaskId)
+            .Distinct()
+            .OrderBy(id => workspaceTaskMap[id].Priority)
+            .ThenBy(id => id)
+            .ToList();
+
+        var hasGhostColumn = externalGhostIds.Count > 0;
+        var childBaseCol = hasGhostColumn ? 1 : 0;
+
+        var prereqMap = new Dictionary<int, List<int>>();
+        var dependentMap = new Dictionary<int, List<int>>();
+        var allPrereqMap = new Dictionary<int, List<int>>();
+        foreach (var child in childTasks)
+        {
+            prereqMap[child.Id] = [];
+            dependentMap[child.Id] = [];
+            allPrereqMap[child.Id] = [];
+        }
+
+        foreach (var (taskId, dependsOnId) in intraDeps)
+        {
+            prereqMap[taskId].Add(dependsOnId);
+            dependentMap[dependsOnId].Add(taskId);
+        }
+
+        foreach (var (taskId, dependsOnId) in allDependencies)
+        {
+            if (allPrereqMap.TryGetValue(taskId, out var list))
+            {
+                list.Add(dependsOnId);
+            }
+        }
+
+        // Cycle-safe topological ranking for child tasks.
+        var ranks = new Dictionary<int, int>();
+        int GetRank(int id, HashSet<int> visiting)
+        {
+            if (ranks.TryGetValue(id, out var cached)) return cached;
+            if (!visiting.Add(id)) return 0;
+
+            int maxPrereqRank = -1;
+            if (prereqMap.TryGetValue(id, out var prereqs))
+            {
+                foreach (var prereqId in prereqs)
+                {
+                    var prereqRank = GetRank(prereqId, visiting);
+                    if (prereqRank > maxPrereqRank) maxPrereqRank = prereqRank;
+                }
+            }
+
+            visiting.Remove(id);
+            var computed = maxPrereqRank + 1;
+            ranks[id] = computed;
+            return computed;
+        }
+
+        foreach (var child in childTasks)
+        {
+            GetRank(child.Id, []);
+        }
+
+        var nodePositions = new Dictionary<int, (double X, double Y)>();
+        var ghostPositions = new Dictionary<int, (double X, double Y)>();
+        double currentMaxX = PadLeft + NodeWidth;
+        double currentMaxY = PadTop + NodeHeight;
+
+        // 1. Place external prerequisite ghost nodes at leftmost column (rank -1 -> x = PadLeft).
+        for (int i = 0; i < externalGhostIds.Count; i++)
+        {
+            var extTask = workspaceTaskMap[externalGhostIds[i]];
+            var x = PadLeft;
+            var y = PadTop + i * RowSpacing;
+            ghostPositions[extTask.Id] = (x, y);
+
+            if (x + NodeWidth > currentMaxX) currentMaxX = x + NodeWidth;
+            if (y + NodeHeight > currentMaxY) currentMaxY = y + NodeHeight;
+
+            var isClosed = extTask.Status == TaskOverallStatus.Closed;
+            layout.Nodes.Add(new DagLayoutNode
+            {
+                Task = extTask,
+                NodeKind = DagNodeKind.ExternalPrerequisiteGhost,
+                X = x,
+                Y = y,
+                Transform = FormattableString.Invariant($"translate({x:0.##}, {y:0.##})"),
+                Rank = -1,
+                IsBlocked = !isClosed,
+                InspectorUrl = BuildInspectorUrl(extTask),
+                ExternalParentEpicId = extTask.ParentTaskId,
+                FillColor = isClosed ? "#112822" : "#1c1f2e",
+                StrokeColor = isClosed ? "#10b981" : "#f59e0b",
+                StatusTextColor = isClosed ? "#6ee7b7" : "#fde68a",
+                StatusLabel = isClosed ? "✅ External (Closed)" : $"↗ External ({extTask.Status})",
+                PriorityBg = GetPriorityBg(extTask.Priority),
+                PriorityText = GetPriorityText(extTask.Priority),
+                TruncatedTitle = TruncateText(extTask.Title, 24)
+            });
+        }
+
+        // 2. Place child task nodes grouped by rank.
+        int maxChildRank = 0;
+        var rankGroups = childTasks
+            .GroupBy(t => ranks[t.Id])
+            .OrderBy(g => g.Key)
+            .ToList();
+
+        foreach (var group in rankGroups)
+        {
+            var rank = group.Key;
+            if (rank > maxChildRank) maxChildRank = rank;
+
+            var ordered = group.OrderBy(t => t.Priority).ThenBy(t => t.Id).ToList();
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var child = ordered[i];
+                var x = PadLeft + (childBaseCol + rank) * ColSpacing;
+                var y = PadTop + i * RowSpacing;
+                nodePositions[child.Id] = (x, y);
+
+                if (x + NodeWidth > currentMaxX) currentMaxX = x + NodeWidth;
+                if (y + NodeHeight > currentMaxY) currentMaxY = y + NodeHeight;
+
+                layout.Nodes.Add(CreateLayoutNode(
+                    child,
+                    x,
+                    y,
+                    rank,
+                    allPrereqMap[child.Id],
+                    allWorkspaceTasks,
+                    activeTaskId,
+                    runningSet));
+            }
+        }
+
+        // 3. Place terminal Epic Verification Gate sink node in rightmost column.
+        var sinkCol = childTasks.Count > 0 ? childBaseCol + maxChildRank + 1 : childBaseCol;
+        var sinkX = PadLeft + sinkCol * ColSpacing;
+        var sinkY = Math.Max(PadTop, (currentMaxY + PadTop - NodeHeight) / 2.0);
+        if (sinkX + NodeWidth > currentMaxX) currentMaxX = sinkX + NodeWidth;
+        if (sinkY + NodeHeight > currentMaxY) currentMaxY = sinkY + NodeHeight;
+
+        var overview = EpicPresentationHelper.BuildEpicOverviewItem(
+            epic,
+            allWorkspaceTasks,
+            activeTaskId,
+            runningSet,
+            allPrereqMap.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<int>)kv.Value));
+
+        var unclosedActiveChildren = childTasks.Count(c =>
+            c.Status is not (TaskOverallStatus.Closed or TaskOverallStatus.Rejected or TaskOverallStatus.Cancelled or TaskOverallStatus.Triage));
+
+        var (sinkStateLabel, sinkFill, sinkStroke, sinkTextColor) = ResolveEpicSinkAppearance(overview, unclosedActiveChildren);
+
+        layout.Nodes.Add(new DagLayoutNode
+        {
+            Task = epic,
+            NodeKind = DagNodeKind.EpicVerificationSink,
+            X = sinkX,
+            Y = sinkY,
+            Transform = FormattableString.Invariant($"translate({sinkX:0.##}, {sinkY:0.##})"),
+            Rank = maxChildRank + 1,
+            IsBlocked = unclosedActiveChildren > 0 && epic.Status is not (TaskOverallStatus.Ready or TaskOverallStatus.Closed),
+            BlockerCount = unclosedActiveChildren,
+            IsInFlight = overview.LifecycleState == EpicLifecycleState.Verifying,
+            IsRunning = overview.LifecycleState == EpicLifecycleState.Verifying,
+            InspectorUrl = BuildInspectorUrl(epic),
+            SinkStateLabel = sinkStateLabel,
+            FillColor = sinkFill,
+            StrokeColor = sinkStroke,
+            StatusTextColor = sinkTextColor,
+            StatusLabel = sinkStateLabel,
+            PriorityBg = GetPriorityBg(epic.Priority),
+            PriorityText = GetPriorityText(epic.Priority),
+            TruncatedTitle = TruncateText(epic.Title, 24)
+        });
+
+        layout.Width = Math.Max(960, currentMaxX + PadLeft);
+        layout.Height = Math.Max(420, currentMaxY + PadTop);
+        layout.ViewBox = FormattableString.Invariant($"0 0 {layout.Width:0.##} {layout.Height:0.##}");
+
+        // 4. Intra-epic edges.
+        foreach (var (taskId, dependsOnId) in intraDeps)
+        {
+            if (nodePositions.TryGetValue(dependsOnId, out var src) && nodePositions.TryGetValue(taskId, out var dst))
+            {
+                var isCompleted = childMap[dependsOnId].Status == TaskOverallStatus.Closed;
+                layout.Edges.Add(CreateEdge(
+                    dependsOnId,
+                    taskId,
+                    src,
+                    dst,
+                    isCompleted,
+                    isCompleted ? "#10b981" : "#6366f1",
+                    DagEdgeKind.Standard));
+            }
+        }
+
+        // 5. External prerequisite edges (ghost -> child).
+        foreach (var (taskId, dependsOnId) in externalDeps)
+        {
+            if (ghostPositions.TryGetValue(dependsOnId, out var src) && nodePositions.TryGetValue(taskId, out var dst))
+            {
+                var isCompleted = workspaceTaskMap[dependsOnId].Status == TaskOverallStatus.Closed;
+                layout.Edges.Add(CreateEdge(
+                    dependsOnId,
+                    taskId,
+                    src,
+                    dst,
+                    isCompleted,
+                    isCompleted ? "#10b981" : "#f59e0b",
+                    DagEdgeKind.ExternalPrerequisite));
+            }
+        }
+
+        // 6. Dashed convergence edges from every leaf child (zero intra-epic dependents) to the Epic sink node.
+        // If all children participate in a cycle (leafChildren empty), connect the highest-rank child node(s) so the sink is never disconnected.
+        var leafChildren = childTasks
+            .Where(c => dependentMap[c.Id].Count == 0)
+            .ToList();
+
+        if (leafChildren.Count == 0 && childTasks.Count > 0)
+        {
+            var maxComputedRank = ranks.Count > 0 ? ranks.Values.Max() : 0;
+            leafChildren = childTasks
+                .Where(c => ranks.TryGetValue(c.Id, out var r) && r == maxComputedRank)
+                .ToList();
+        }
+
+        foreach (var leaf in leafChildren)
+        {
+            if (nodePositions.TryGetValue(leaf.Id, out var src))
+            {
+                var isClosed = leaf.Status == TaskOverallStatus.Closed;
+                layout.Edges.Add(CreateEdge(
+                    leaf.Id,
+                    epic.Id,
+                    src,
+                    (sinkX, sinkY),
+                    isClosed,
+                    isClosed ? "#10b981" : "#a855f7",
+                    DagEdgeKind.EpicConvergence));
+            }
+        }
+
+        return layout;
+    }
+
+    private static (string Label, string Fill, string Stroke, string TextColor) ResolveEpicSinkAppearance(
+        EpicOverviewItem overview,
+        int unclosedActiveChildren)
+    {
+        return overview.LifecycleState switch
+        {
+            EpicLifecycleState.Closed => ("✅ Closed", "#123324", "#10b981", "#6ee7b7"),
+            EpicLifecycleState.ReadyForSignOff => ("🎯 Ready for Sign-Off", "#133331", "#14b8a6", "#5eead4"),
+            EpicLifecycleState.Verifying => ($"⚡ Verifying — Round {overview.CurrentRoundNumber}", "#2e1b4d", "#a855f7", "#d8b4fe"),
+            EpicLifecycleState.GapsFound => ("⚠️ Gaps Found", "#2d2415", "#f59e0b", "#fde68a"),
+            _ when unclosedActiveChildren > 0 => ($"🔒 Blocked on {unclosedActiveChildren} {(unclosedActiveChildren == 1 ? "child" : "children")}", "#241e2b", "#f59e0b", "#fde68a"),
+            _ => ("🎯 Ready to Verify", "#1d2238", "#6366f1", "#a5b4fc")
+        };
+    }
+
+    private static DagLayoutEdge CreateEdge(
+        int sourceTaskId,
+        int targetTaskId,
+        (double X, double Y) src,
+        (double X, double Y) dst,
+        bool isCompleted,
+        string strokeColor,
+        DagEdgeKind edgeKind)
+    {
+        var sourceX = src.X + NodeWidth;
+        var sourceY = src.Y + NodeHeight / 2.0;
+        var targetX = dst.X;
+        var targetY = dst.Y + NodeHeight / 2.0;
+
+        string pathData;
+        if (targetX > sourceX)
+        {
+            var cpOffset = Math.Max(35.0, (targetX - sourceX) * 0.45);
+            pathData = FormattableString.Invariant(
+                $"M {sourceX:0.##} {sourceY:0.##} C {sourceX + cpOffset:0.##} {sourceY:0.##}, {targetX - cpOffset:0.##} {targetY:0.##}, {targetX:0.##} {targetY:0.##}");
+        }
+        else
+        {
+            var cpOffset = 45.0;
+            pathData = FormattableString.Invariant(
+                $"M {sourceX:0.##} {sourceY:0.##} C {sourceX + cpOffset:0.##} {sourceY + 30:0.##}, {targetX - cpOffset:0.##} {targetY - 30:0.##}, {targetX:0.##} {targetY:0.##}");
+        }
+
+        var p1 = FormattableString.Invariant($"{targetX:0.##},{targetY:0.##}");
+        var p2 = FormattableString.Invariant($"{targetX - 8:0.##},{targetY - 4.5:0.##}");
+        var p3 = FormattableString.Invariant($"{targetX - 8:0.##},{targetY + 4.5:0.##}");
+
+        return new DagLayoutEdge
+        {
+            SourceTaskId = sourceTaskId,
+            TargetTaskId = targetTaskId,
+            EdgeKind = edgeKind,
+            SourceX = sourceX,
+            SourceY = sourceY,
+            TargetX = targetX,
+            TargetY = targetY,
+            IsCompleted = isCompleted,
+            PathData = pathData,
+            StrokeColor = strokeColor,
+            ArrowPoints = $"{p1} {p2} {p3}"
+        };
+    }
+
     private static DagLayoutNode CreateLayoutNode(
         ForgeTask task,
         double x,

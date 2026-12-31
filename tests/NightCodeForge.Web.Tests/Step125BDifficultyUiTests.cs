@@ -472,6 +472,12 @@ public class Step125BDifficultyUiTests : BunitContext
             .ReturnsAsync([new WorkflowDefinition { Id = 1, Name = "Standard", IsDefault = true, Stages = [] }]);
         uiMock.Setup(u => u.ResolveDefaultWorkflowId(It.IsAny<IReadOnlyList<WorkflowDefinition>>(), It.IsAny<int?>(), It.IsAny<int?>()))
             .Returns(1);
+        uiMock.Setup(u => u.ResolveWorkflowsForKind(It.IsAny<IReadOnlyList<WorkflowDefinition>>(), It.IsAny<TaskKind>()))
+            .Returns((IReadOnlyList<WorkflowDefinition> wfs, TaskKind _) => wfs);
+        uiMock.Setup(u => u.ResolveDefaultWorkflowIdForKind(It.IsAny<IReadOnlyList<WorkflowDefinition>>(), It.IsAny<TaskKind>(), It.IsAny<int?>(), It.IsAny<int?>()))
+            .Returns(1);
+        uiMock.Setup(u => u.LoadSelectableEpicsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<ForgeTask>());
         uiMock.Setup(u => u.CreateTaskAsync(It.IsAny<TaskCreationRequest>(), It.IsAny<CancellationToken>()))
             .Callback<TaskCreationRequest, CancellationToken>((req, _) => createdRequests.Add(req))
             .ReturnsAsync((TaskCreationRequest req, CancellationToken _) => new TaskCreationResult(

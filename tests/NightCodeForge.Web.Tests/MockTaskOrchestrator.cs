@@ -43,6 +43,15 @@ public class MockTaskOrchestrator : ITaskOrchestrator
         return Task.CompletedTask;
     }
 
+    public IReadOnlyList<int>? LastPromotedBatchIds { get; private set; }
+
+    public Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(IReadOnlyList<int> taskIds, int priority, MergeMode mergeMode, string? baseBranch, TaskDifficulty? difficulty, CancellationToken cancellationToken = default)
+    {
+        LastPromotedBatchIds = taskIds;
+        LastPromotedDifficulty = difficulty;
+        return Task.FromResult(taskIds);
+    }
+
     public Task ProcessTaskAsync(int taskId, CancellationToken cancellationToken = default)
     {
         LastProcessedTaskId = taskId;

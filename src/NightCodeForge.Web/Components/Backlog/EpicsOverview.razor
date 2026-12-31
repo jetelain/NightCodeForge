@@ -1,0 +1,109 @@
+@namespace NightCodeForge.Web.Components.Backlog
+@using NightCodeForge.Core.Domain
+@using NightCodeForge.Web.Services
+
+<section class="epics-overview" aria-label="Epics portfolio overview">
+    @if (Items.Count == 0)
+    {
+        <div class="epics-empty card-glass" id="epics-empty-state">
+            <span class="epics-empty-icon" aria-hidden="true">🎯</span>
+            <h3 class="epics-empty-title">No Epics in this workspace yet</h3>
+            <p class="epics-empty-desc">
+                Group related feature tasks under an Epic to track delivery progress, external blockers, and automated business-goal verification.
+            </p>
+            <a href="@NewEpicUrl" class="forge-btn forge-btn-primary" id="btn-empty-create-epic">
+                ➕ Create Epic
+            </a>
+        </div>
+    }
+    else
+    {
+        <div class="epics-grid">
+            @foreach (var item in Items)
+            {
+                var epic = item.Epic;
+                <article class="epic-card card-glass" id="epic-card-@epic.Id" data-testid="epic-card-@epic.Id">
+                    <div class="epic-card-header">
+                        <div class="epic-card-badges">
+                            <span class="font-mono text-secondary epic-card-id">#@epic.Id</span>
+                            <span class="forge-badge badge-priority-@epic.Priority">P@(epic.Priority)</span>
+                            <span class="forge-badge @item.LifecycleBadgeCssClass" data-testid="epic-lifecycle-badge-@epic.Id">
+                                @item.LifecycleLabel
+                            </span>
+                        </div>
+                        @if (item.LatestRound != null)
+                        {
+                            <span class="forge-badge @item.LatestRound.VerdictBadgeCssClass" title="Latest automated verification round">
+                                Round @item.LatestRound.RoundIndex: @item.LatestRound.VerdictLabel
+                            </span>
+                        }
+                    </div>
+
+                    <h3 class="epic-card-title">
+                        <button type="button" class="epic-title-btn" @onclick="() => OnInspectEpic.InvokeAsync(epic)">
+                            🎯 @epic.Title
+                        </button>
+                    </h3>
+
+                    @if (!string.IsNullOrWhiteSpace(item.ObjectiveExcerpt))
+                    {
+                        <p class="epic-card-objective">@item.ObjectiveExcerpt</p>
+                    }
+
+                    <div class="epic-card-progress">
+                        <EpicProgressBar Progress="item.Progress" AriaLabel="@($"Progress for Epic #{epic.Id}")" />
+                    </div>
+
+                    <div class="epic-card-actions">
+                        <button type="button"
+                                class="forge-btn forge-btn-secondary forge-btn-xs"
+                                id="btn-epic-kanban-@epic.Id"
+                                @onclick="() => OnOpenKanban.InvokeAsync(epic)">
+                            📊 Kanban
+                        </button>
+                        <button type="button"
+                                class="forge-btn forge-btn-secondary forge-btn-xs"
+                                id="btn-epic-dag-@epic.Id"
+                                @onclick="() => OnOpenDag.InvokeAsync(epic)">
+                            🕸️ DAG
+                        </button>
+                        <a href="@EpicPresentationHelper.BuildIdeationUrl(WorkspaceId, epic.Id)"
+                           class="forge-btn forge-btn-secondary forge-btn-xs"
+                           id="btn-epic-ideate-@epic.Id">
+                            💡 Ideate
+                        </a>
+                        @if (epic.Status == TaskOverallStatus.Suggested)
+                        {
+                            <button type="button"
+                                    class="forge-btn forge-btn-primary forge-btn-xs"
+                                    id="btn-epic-promote-@epic.Id"
+                                    @onclick="() => OnPromoteEpic.InvokeAsync(epic)">
+                                🚀 Promote
+                            </button>
+                        }
+                        @if (epic.Status == TaskOverallStatus.Ready)
+                        {
+                            <button type="button"
+                                    class="forge-btn forge-btn-primary forge-btn-xs"
+                                    id="btn-epic-approve-@epic.Id"
+                                    @onclick="() => OnInspectEpic.InvokeAsync(epic)">
+                                ✅ Inspect / Approve
+                            </button>
+                        }
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public IReadOnlyList<EpicOverviewItem> Items { get; set; } = Array.Empty<EpicOverviewItem>();
+    [Parameter] public int? WorkspaceId { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnOpenKanban { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnOpenDag { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnPromoteEpic { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnInspectEpic { get; set; }
+
+    private string NewEpicUrl => WorkspaceUrlHelper.BuildPath(WorkspaceId, "tasks/new?kind=epic");
+}

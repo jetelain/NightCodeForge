@@ -426,3 +426,29 @@
         min-height: 40px;
     }
 }
+
+.card-epic-workflow-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    margin-bottom: 0.4rem;
+}
+
+.card-epic-pill {
+    cursor: pointer;
+    border: 1px solid var(--border-indigo);
+    font-size: 0.68rem;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.card-epic-pill:hover {
+    box-shadow: var(--shadow-glow-indigo);
+}
+
+.card-workflow-badge {
+    font-size: 0.68rem;
+}

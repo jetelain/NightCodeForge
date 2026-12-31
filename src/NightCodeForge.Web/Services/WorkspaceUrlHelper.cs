@@ -8,6 +8,7 @@ namespace NightCodeForge.Web.Services;
 public static class WorkspaceUrlHelper
 {
     public const string WorkspacePrefixSegment = "w";
+    public const string EpicRouteSegment = "epics";
 
     private static readonly HashSet<string> NonWorkspaceRootSegments = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -107,6 +108,33 @@ public static class WorkspaceUrlHelper
     }
 
     /// <summary>
+    /// Determines whether the route (after any /w/{id} prefix) targets a specific Epic ID
+    /// (e.g. "epics/100").
+    /// </summary>
+    public static bool TryExtractEpicRoute(string? uriOrPath, out int epicId)
+    {
+        epicId = 0;
+
+        TryExtractWorkspaceId(uriOrPath, out _, out var remainingPath, out _);
+        if (string.IsNullOrEmpty(remainingPath))
+        {
+            return false;
+        }
+
+        var segments = remainingPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length == 2 &&
+            string.Equals(segments[0], EpicRouteSegment, StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(segments[1], out var parsedEpicId) &&
+            parsedEpicId > 0)
+        {
+            epicId = parsedEpicId;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Returns true if the given relative path is a system/non-workspace endpoint (e.g. /Error, /hangfire).
     /// </summary>
     public static bool IsNonWorkspaceRoute(string? remainingPath)
@@ -171,6 +199,11 @@ public static class WorkspaceUrlHelper
             return BuildPath(newWorkspaceId, "backlog");
         }
 
+        if (TryExtractEpicRoute(remainingPath, out _))
+        {
+            return BuildPath(newWorkspaceId, "backlog");
+        }
+
         if (TryExtractTaskRoute(remainingPath, out var section, out _))
         {
             return section switch
@@ -228,6 +261,7 @@ public static class WorkspaceUrlHelper
             MemoryUiConstants.WorkspaceMemoryUrlSuffix => "Agent Memory",
             FilesUiConstants.RouteSegment => FilesUiConstants.SectionDisplayName,
             "backlog" => "Backlog & DAG",
+            EpicRouteSegment => "Epics",
             "monitoring" => "Live Telemetry",
             "inspector" => "Task Inspector",
             "inbox" => "Question Inbox",

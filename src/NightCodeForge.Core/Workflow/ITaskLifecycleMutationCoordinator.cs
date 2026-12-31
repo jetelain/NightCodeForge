@@ -35,6 +35,13 @@ public interface ITaskLifecycleMutationCoordinator
         string? baseBranch,
         TaskDifficulty? difficulty,
         CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(
+        IReadOnlyList<int> taskIds,
+        int priority,
+        MergeMode mergeMode,
+        string? baseBranch,
+        TaskDifficulty? difficulty,
+        CancellationToken cancellationToken = default);
     Task RejectTaskAsync(int taskId, string? reason = null, CancellationToken cancellationToken = default);
     Task<bool> RestartTaskPipelineAsync(
         int taskId,

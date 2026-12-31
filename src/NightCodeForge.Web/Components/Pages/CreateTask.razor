@@ -68,8 +68,44 @@
             <div class="grid-column-main">
                 <!-- Title Input -->
                 <div class="forge-card card-glass form-section">
-                    <label for="task-title-input" class="form-label ct-form-label">
-                        Task Title <span class="ct-required-star">*</span>
+                    <label class="form-label ct-form-label" for="task-kind-select">
+                        Item Kind
+                    </label>
+                    <select id="task-kind-select"
+                            class="forge-select ct-kind-select"
+                            value="@_selectedKind"
+                            @onchange="OnKindChanged"
+                            disabled="@_isSubmitting">
+                        <option value="@TaskKind.Task">📋 Task (Branch &amp; Merge implementation)</option>
+                        <option value="@TaskKind.Epic">🎯 Epic (Business-goal verification container)</option>
+                    </select>
+
+                    @if (_selectedKind == TaskKind.Task)
+                    {
+                        <label class="form-label ct-form-label ct-parent-epic-label" for="parent-epic-select">
+                            Parent Epic (Optional)
+                        </label>
+                        <select id="parent-epic-select"
+                                class="forge-select ct-parent-epic-select"
+                                value="@(_selectedParentEpicId?.ToString() ?? string.Empty)"
+                                @onchange="OnParentEpicChanged"
+                                disabled="@_isSubmitting">
+                            <option value="">None (Standalone Task)</option>
+                            @foreach (var epic in _availableEpics)
+                            {
+                                <option value="@epic.Id">🎯 #@epic.Id @epic.Title (@epic.Status)</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <small class="text-secondary ct-help-text">
+                            Epics sit at the top level (1-level hierarchy) and auto-gate on their child tasks.
+                        </small>
+                    }
+
+                    <label for="task-title-input" class="form-label ct-form-label ct-title-field-label">
+                        @(_selectedKind == TaskKind.Epic ? "Epic Title" : "Task Title") <span class="ct-required-star">*</span>
                     </label>
                     <input id="task-title-input"
                            type="text"
@@ -121,7 +157,7 @@
                         <textarea id="task-desc-input"
                                   class="forge-input font-mono ct-desc-textarea"
                                   rows="10"
-                                  placeholder="Specify functional requirements, affected files, edge cases, acceptance criteria, and expected test coverage... Supports GitHub-flavored Markdown."
+                                  placeholder="@(_selectedKind == TaskKind.Epic ? "Describe the business objective, user outcomes, scope boundaries, and verification criteria used to audit completed child tasks... Supports GitHub-flavored Markdown." : "Specify functional requirements, affected files, edge cases, acceptance criteria, and expected test coverage... Supports GitHub-flavored Markdown.")"
                                   @bind="_description"
                                   @bind:event="oninput"
                                   disabled="@_isSubmitting"></textarea>
@@ -405,7 +441,7 @@
                             class="forge-select ct-workflow-select"
                             @bind="_selectedWorkflowId"
                             disabled="@_isSubmitting">
-                        @foreach (var w in _workflows)
+                        @foreach (var w in CompatibleWorkflows)
                         {
                             <option value="@w.Id">
                                 @w.Icon @w.Name (@w.Stages.Count stages)@(w.IsDefault ? " [Default]" : "")
@@ -550,7 +586,11 @@
 
 @code {
     [Parameter] public int? WorkspaceId { get; set; }
+    [SupplyParameterFromQuery(Name = "parentTaskId")] public int? ParentTaskIdQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "kind")] public string? KindQuery { get; set; }
 
+    private TaskKind _selectedKind = TaskKind.Task;
+    private int? _selectedParentEpicId;
     private string _title = string.Empty;
     private string _description = string.Empty;
     private int? _selectedWorkflowId;
@@ -571,7 +611,11 @@
     private string? _validationError;
 
     private List<WorkflowDefinition> _workflows = new();
+    private List<ForgeTask> _availableEpics = new();
     private List<ForgeTask> _availableTasks = new();
+
+    private IReadOnlyList<WorkflowDefinition> CompatibleWorkflows =>
+        TaskCreationUiService.ResolveWorkflowsForKind(_workflows, _selectedKind);
     private List<TaskAttachment> _availableAttachments = new();
     private VisionCapabilityStatus? _taskVisionStatus;
     private bool _isPrDeliveryAvailable;
@@ -592,6 +636,17 @@
         if (WorkspaceId.HasValue)
         {
             WorkspaceState.TryActivateWorkspaceById(WorkspaceId.Value);
+        }
+
+        if (string.Equals(KindQuery, TaskHierarchyValidator.EpicKindToken, StringComparison.OrdinalIgnoreCase))
+        {
+            _selectedKind = TaskKind.Epic;
+            _selectedParentEpicId = null;
+        }
+        else if (ParentTaskIdQuery is > 0)
+        {
+            _selectedKind = TaskKind.Task;
+            _selectedParentEpicId = ParentTaskIdQuery.Value;
         }
     }
 
@@ -641,7 +696,14 @@
         {
             var workflowList = await TaskCreationUiService.LoadWorkflowsAsync(active.Id);
             _workflows = workflowList.ToList();
-            _selectedWorkflowId = TaskCreationUiService.ResolveDefaultWorkflowId(_workflows, active.DefaultWorkflowId);
+            _selectedWorkflowId = TaskCreationUiService.ResolveDefaultWorkflowIdForKind(_workflows, _selectedKind, active.DefaultWorkflowId);
+
+            var epics = await TaskCreationUiService.LoadSelectableEpicsAsync(active.Id);
+            _availableEpics = epics.ToList();
+            if (_selectedParentEpicId.HasValue && !_availableEpics.Any(e => e.Id == _selectedParentEpicId.Value))
+            {
+                _selectedParentEpicId = null;
+            }
 
             var tasks = await TaskCreationUiService.LoadSelectablePrerequisitesAsync(active.Id);
             _availableTasks = tasks.ToList();
@@ -654,6 +716,27 @@
         {
             Logger.LogError(ex, "Failed to load workflow or task data for workspace {WorkspaceId}", active.Id);
         }
+    }
+
+    private void OnKindChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<TaskKind>(e.Value?.ToString(), ignoreCase: true, out var parsedKind))
+        {
+            _selectedKind = parsedKind;
+            if (_selectedKind == TaskKind.Epic)
+            {
+                _selectedParentEpicId = null;
+            }
+
+            var preferredId = WorkspaceState.ActiveWorkspace?.DefaultWorkflowId;
+            _selectedWorkflowId = TaskCreationUiService.ResolveDefaultWorkflowIdForKind(_workflows, _selectedKind, preferredId);
+        }
+    }
+
+    private void OnParentEpicChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        _selectedParentEpicId = int.TryParse(raw, out var parsedId) && parsedId > 0 ? parsedId : null;
     }
 
     private async Task SelectDifficultyAsync(TaskDifficulty difficulty)
@@ -861,7 +944,9 @@
                 LaunchImmediately: launchImmediately,
                 AuditReason: "Initial task creation via UI",
                 Difficulty: _selectedDifficulty,
-                AttachmentIds: _selectedAttachmentIds.ToList()));
+                AttachmentIds: _selectedAttachmentIds.ToList(),
+                Kind: _selectedKind,
+                ParentTaskId: _selectedKind == TaskKind.Task ? _selectedParentEpicId : null));
 
             if (launchImmediately && result.WasDispatched)
             {

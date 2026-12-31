@@ -1,0 +1,109 @@
+@namespace NightCodeForge.Web.Components.Backlog
+@using NightCodeForge.Core.Domain
+@using NightCodeForge.Web.Services
+
+<section class="epic-context-header card-glass" id="epic-context-header" data-testid="epic-context-header">
+    <div class="epic-context-top">
+        <div class="epic-context-info">
+            <div class="epic-context-badges">
+                <span class="font-mono text-secondary epic-context-id">Epic #@Item.Epic.Id</span>
+                <span class="forge-badge badge-priority-@Item.Epic.Priority">P@(Item.Epic.Priority)</span>
+                <span class="forge-badge @Item.LifecycleBadgeCssClass" data-testid="epic-context-lifecycle">
+                    @Item.LifecycleLabel
+                </span>
+                @if (Item.LatestRound != null)
+                {
+                    <span class="forge-badge @Item.LatestRound.VerdictBadgeCssClass" data-testid="epic-context-round-badge">
+                        Round @Item.LatestRound.RoundIndex · @Item.LatestRound.VerdictLabel
+                    </span>
+                }
+            </div>
+            <h2 class="epic-context-title">🎯 @Item.Epic.Title</h2>
+            @if (!string.IsNullOrWhiteSpace(Item.ObjectiveExcerpt))
+            {
+                <p class="epic-context-objective">@Item.ObjectiveExcerpt</p>
+            }
+        </div>
+
+        <div class="epic-context-actions">
+            <a href="@EpicPresentationHelper.BuildNewChildTaskUrl(WorkspaceId, Item.Epic.Id)"
+               class="forge-btn forge-btn-secondary forge-btn-xs"
+               id="btn-epic-new-child">
+                ➕ New Child Task
+            </a>
+            <a href="@EpicPresentationHelper.BuildIdeationUrl(WorkspaceId, Item.Epic.Id)"
+               class="forge-btn forge-btn-secondary forge-btn-xs"
+               id="btn-epic-context-ideate">
+                💡 Ideate for Epic
+            </a>
+            @if (Item.Epic.Status == TaskOverallStatus.Suggested)
+            {
+                <button type="button"
+                        class="forge-btn forge-btn-primary forge-btn-xs"
+                        id="btn-epic-context-promote"
+                        @onclick="() => OnPromoteEpic.InvokeAsync(Item.Epic)">
+                    🚀 Promote Epic
+                </button>
+            }
+            @if (Item.Epic.Status == TaskOverallStatus.Ready)
+            {
+                <button type="button"
+                        class="forge-btn forge-btn-primary forge-btn-xs"
+                        id="btn-epic-context-approve"
+                        disabled="@IsApproving"
+                        @onclick="() => OnApproveEpic.InvokeAsync(Item.Epic)">
+                    @(IsApproving ? "Closing..." : "✅ Approve & Close Epic")
+                </button>
+            }
+            <button type="button"
+                    class="forge-btn forge-btn-secondary forge-btn-xs"
+                    id="btn-epic-context-inspect"
+                    @onclick="() => OnInspectEpic.InvokeAsync(Item.Epic)">
+                📄 Details
+            </button>
+        </div>
+    </div>
+
+    <EpicProgressBar Progress="Item.Progress" AriaLabel="@($"Progress for Epic #{Item.Epic.Id}")" />
+
+    @if (Item.LatestRound != null)
+    {
+        <div class="epic-latest-round">
+            <button type="button"
+                    class="epic-round-toggle"
+                    aria-expanded="@(_showRoundReport ? "true" : "false")"
+                    @onclick="ToggleRoundReport">
+                <span>
+                    Latest Verification Report (Round #@Item.LatestRound.RoundIndex — Build: @(Item.LatestRound.BuildSucceeded ? "Pass" : "Fail"), Tests: @Item.LatestRound.TestsPassed/@Item.LatestRound.TestsTotal)
+                </span>
+                <span>@(_showRoundReport ? "▴" : "▾")</span>
+            </button>
+            @if (_showRoundReport)
+            {
+                <div class="epic-round-report-body" id="epic-latest-round-report">
+                    @if (!string.IsNullOrWhiteSpace(Item.LatestRound.ReportBody))
+                    {
+                        <pre class="epic-round-pre">@Item.LatestRound.ReportBody</pre>
+                    }
+                    else
+                    {
+                        <p class="epic-round-empty">No report narrative recorded for Round #@Item.LatestRound.RoundIndex.</p>
+                    }
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired] public EpicOverviewItem Item { get; set; } = default!;
+    [Parameter] public int? WorkspaceId { get; set; }
+    [Parameter] public bool IsApproving { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnPromoteEpic { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnApproveEpic { get; set; }
+    [Parameter] public EventCallback<ForgeTask> OnInspectEpic { get; set; }
+
+    private bool _showRoundReport;
+
+    private void ToggleRoundReport() => _showRoundReport = !_showRoundReport;
+}

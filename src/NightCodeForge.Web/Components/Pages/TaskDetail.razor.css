@@ -774,3 +774,64 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+.td-parent-epic-link {
+    display: inline-flex;
+    text-decoration: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.td-epic-rounds {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.td-epic-round-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+}
+
+.td-epic-round-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+}
+
+.td-epic-round-meta {
+    font-size: 0.75rem;
+}
+
+.td-epic-round-details {
+    margin-top: 0.2rem;
+}
+
+.td-epic-round-summary {
+    cursor: pointer;
+    font-size: 0.74rem;
+    color: var(--text-indigo);
+}
+
+.td-epic-round-pre {
+    margin: 0.35rem 0 0;
+    padding: 0.5rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-terminal);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 160px;
+    overflow-y: auto;
+    color: var(--text-code);
+}

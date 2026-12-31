@@ -42,6 +42,11 @@ public interface ITaskOrchestrator
     Task PromoteSuggestedTaskAsync(int taskId, Domain.TaskOverallStatus targetStatus, int priority, Domain.MergeMode mergeMode, string? baseBranch, Domain.TaskDifficulty? difficulty, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Atomically validates and promotes a batch of Suggested tasks to Open (committing all DB status transitions with rollback on failure before enqueuing any Hangfire jobs).
+    /// </summary>
+    Task<IReadOnlyList<int>> PromoteSuggestedBatchAsync(IReadOnlyList<int> taskIds, int priority, Domain.MergeMode mergeMode, string? baseBranch, Domain.TaskDifficulty? difficulty, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Completes a task by squash-merging its branch into base branch and cascades unblocking to dependent DAG tasks.
     /// Returns the typed CompleteTaskResult indicating whether squash succeeded or conflict resolution was dispatched.
     /// </summary>

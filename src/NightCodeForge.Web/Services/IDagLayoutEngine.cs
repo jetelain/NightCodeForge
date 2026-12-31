@@ -16,6 +16,38 @@ public interface IDagLayoutEngine
         int? activeTaskId = null,
         IReadOnlyList<ForgeTask>? allWorkspaceTasks = null,
         IReadOnlyCollection<int>? runningTaskIds = null);
+
+    /// <summary>
+    /// Computes an Epic-scoped DAG layout containing child task nodes, external prerequisite ghost nodes
+    /// pointing from the left column, and a terminal Epic Verification Gate sink node at the rightmost column.
+    /// </summary>
+    DagGraphLayout ComputeEpicScopedLayout(
+        ForgeTask epic,
+        IReadOnlyList<ForgeTask> childTasks,
+        IReadOnlyList<(int TaskId, int DependsOnTaskId)> allDependencies,
+        IReadOnlyList<ForgeTask> allWorkspaceTasks,
+        int? activeTaskId = null,
+        IReadOnlyCollection<int>? runningTaskIds = null);
+}
+
+/// <summary>
+/// Discriminator for visual rendering of nodes in the DAG visualizer.
+/// </summary>
+public enum DagNodeKind
+{
+    Standard,
+    ExternalPrerequisiteGhost,
+    EpicVerificationSink
+}
+
+/// <summary>
+/// Discriminator for visual rendering of edges in the DAG visualizer.
+/// </summary>
+public enum DagEdgeKind
+{
+    Standard,
+    ExternalPrerequisite,
+    EpicConvergence
 }
 
 /// <summary>
@@ -42,6 +74,7 @@ public class DagGraphLayout
 public class DagLayoutNode
 {
     public ForgeTask Task { get; set; } = default!;
+    public DagNodeKind NodeKind { get; set; } = DagNodeKind.Standard;
     public double X { get; set; }
     public double Y { get; set; }
     public string Transform { get; set; } = string.Empty;
@@ -54,6 +87,8 @@ public class DagLayoutNode
     public bool IsRecentTerminal { get; set; }
     public string? RecentBadgeText { get; set; }
     public string InspectorUrl { get; set; } = string.Empty;
+    public int? ExternalParentEpicId { get; set; }
+    public string? SinkStateLabel { get; set; }
 
     public string FillColor { get; set; } = "#162238";
     public string StrokeColor { get; set; } = "#6366f1";
@@ -73,6 +108,7 @@ public class DagLayoutEdge
 {
     public int SourceTaskId { get; set; }
     public int TargetTaskId { get; set; }
+    public DagEdgeKind EdgeKind { get; set; } = DagEdgeKind.Standard;
     public double SourceX { get; set; }
     public double SourceY { get; set; }
     public double TargetX { get; set; }

@@ -1,5 +1,7 @@
 @page "/backlog"
 @page "/w/{WorkspaceId:int}/backlog"
+@page "/epics/{EpicId:int}"
+@page "/w/{WorkspaceId:int}/epics/{EpicId:int}"
 @namespace NightCodeForge.Web.Components.Pages
 @using NightCodeForge.Core.Dependencies
 @using NightCodeForge.Core.Domain
@@ -10,6 +12,8 @@
 @using NightCodeForge.Web.Services
 @inject WorkspaceStateService WorkspaceState
 @inject ITaskRepository TaskRepository
+@inject IWorkflowRepository WorkflowRepository
+@inject ITaskMutationService TaskMutationService
 @inject ITaskDependencyStore DependencyStore
 @inject OrchestratorHubClientConnection HubConnection
 @inject ToastService ToastService
@@ -85,12 +89,20 @@
                 <div class="backlog-toolbar-primary">
                     <div class="view-mode-toggle" role="group" aria-label="Backlog view mode">
                         <button type="button"
+                                class="view-toggle-btn @(_currentView == BacklogViewMode.Epics ? "active" : "")"
+                                id="btn-view-epics"
+                                @onclick="() => SetView(BacklogViewMode.Epics)">
+                            🎯 Epics
+                        </button>
+                        <button type="button"
                                 class="view-toggle-btn @(_currentView == BacklogViewMode.Kanban ? "active" : "")"
+                                id="btn-view-kanban"
                                 @onclick="() => SetView(BacklogViewMode.Kanban)">
                             📊 Kanban
                         </button>
                         <button type="button"
                                 class="view-toggle-btn @(_currentView == BacklogViewMode.Dag ? "active" : "")"
+                                id="btn-view-dag"
                                 @onclick="() => SetView(BacklogViewMode.Dag)">
                             🕸️ Visual DAG
                         </button>
@@ -200,6 +212,31 @@
                             <option value="@TaskOverallStatus.Cancelled">Cancelled</option>
                             <option value="@TaskOverallStatus.Failed">Failed</option>
                         </select>
+                        @if (_currentView is BacklogViewMode.Kanban or BacklogViewMode.Dag)
+                        {
+                            <select class="forge-select toolbar-filter-select"
+                                    id="epic-scope-select"
+                                    aria-label="Scope backlog to Epic"
+                                    value="@EpicPresentationHelper.FormatScopeValue(_scopeMode, _scopedEpicId)"
+                                    @onchange="OnEpicScopeSelectChanged">
+                                <option value="@EpicPresentationHelper.ScopeValueAll">All Work</option>
+                                <option value="@EpicPresentationHelper.ScopeValueStandalone">Standalone Tasks</option>
+                                @foreach (var epic in _workspaceEpics)
+                                {
+                                    <option value="@epic.Id">🎯 #@epic.Id @epic.Title</option>
+                                }
+                            </select>
+                        }
+                        @if (_currentView == BacklogViewMode.Kanban && _scopeMode == EpicScopeMode.AllWork)
+                        {
+                            <button type="button"
+                                    class="forge-btn forge-btn-secondary forge-btn-xs swimlane-toggle-btn @(_groupByEpic ? "active" : "")"
+                                    id="btn-toggle-group-by-epic"
+                                    aria-pressed="@(_groupByEpic ? "true" : "false")"
+                                    @onclick="() => _groupByEpic = !_groupByEpic">
+                                🗂️ Group by Epic
+                            </button>
+                        }
                     </div>
                 </div>
             </div>
@@ -208,6 +245,7 @@
             <div class="backlog-main-surface">
                 @{
                     var filtered = GetFilteredTasks();
+                    var scopedEpicItem = GetScopedEpicItem();
                 }
 
                 @if (!_hasLoaded)
@@ -217,30 +255,82 @@
                         <span>Synchronizing workspace backlog and DAG topology...</span>
                     </div>
                 }
-                else if (_currentView == BacklogViewMode.Kanban)
+                else if (_currentView == BacklogViewMode.Epics)
                 {
-                    <KanbanBoard Tasks="filtered"
-                                 AllTasks="_allLookupTasks"
-                                 TaskDependencies="_dependenciesMap"
-                                 ActiveTaskId="@(WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null)"
-                                 RunningTaskIds="@EffectiveRunningTaskIds"
-                                 OnTaskSelected="OpenTask"
-                                 OnInspectTask="OpenInspector"
-                                 OnPromoteTask="OpenPromoteModal"
-                                 OnRejectTask="OpenRejectModal"
-                                 OnLinkDependencies="OpenDependencyModal"
-                                 OnPriorityChanged="HandlePriorityChanged" />
+                    <EpicsOverview Items="@GetFilteredEpicItems()"
+                                   WorkspaceId="@WorkspaceState.ActiveWorkspace?.Id"
+                                   OnOpenKanban="OpenEpicKanban"
+                                   OnOpenDag="OpenEpicDag"
+                                   OnPromoteEpic="OpenPromoteModal"
+                                   OnInspectEpic="OpenTask" />
                 }
                 else
                 {
-                    <DagVisualizer Tasks="filtered"
-                                   AllTasks="_allLookupTasks"
-                                   Dependencies="_allDependencies"
-                                   ActiveTaskId="@(WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null)"
-                                   RunningTaskIds="@EffectiveRunningTaskIds"
-                                   OnTaskSelected="OpenTask"
-                                   OnInspectTask="OpenInspector"
-                                   OnLinkDependencies="OpenDependencyModal" />
+                    @if (scopedEpicItem != null)
+                    {
+                        <EpicContextHeader Item="scopedEpicItem"
+                                           WorkspaceId="@WorkspaceState.ActiveWorkspace?.Id"
+                                           IsApproving="_isApprovingEpic"
+                                           OnPromoteEpic="OpenPromoteModal"
+                                           OnApproveEpic="ApproveAndCloseEpicAsync"
+                                           OnInspectEpic="OpenTask" />
+                    }
+                    else if (_currentView == BacklogViewMode.Kanban && _scopeMode == EpicScopeMode.AllWork && _epicItems.Count > 0)
+                    {
+                        <div class="epics-summary-strip card-glass" id="epics-summary-strip">
+                            <span class="epics-summary-label">🎯 Active Epics (@_epicItems.Count):</span>
+                            <div class="epics-summary-pills">
+                                @foreach (var epicItem in _epicItems.Take(6))
+                                {
+                                    <button type="button"
+                                            class="forge-badge @epicItem.LifecycleBadgeCssClass epic-summary-pill"
+                                            @onclick="() => SelectEpicScope(epicItem.Epic.Id, BacklogViewMode.Kanban)"
+                                            title="@epicItem.LifecycleLabel">
+                                        #@epicItem.Epic.Id @DagLayoutEngine.TruncateText(epicItem.Epic.Title, 22)
+                                    </button>
+                                }
+                            </div>
+                            <button type="button"
+                                    class="forge-btn forge-btn-secondary forge-btn-xs"
+                                    @onclick="() => SetView(BacklogViewMode.Epics)">
+                                View All →
+                            </button>
+                        </div>
+                    }
+
+                    @if (_currentView == BacklogViewMode.Kanban)
+                    {
+                        var kanbanTasks = EpicPresentationHelper.FilterTasksForKanban(filtered, _scopeMode, _scopedEpicId);
+                        <KanbanBoard Tasks="kanbanTasks"
+                                     AllTasks="_allLookupTasks"
+                                     AvailableWorkflows="_availableWorkflows"
+                                     TaskDependencies="_dependenciesMap"
+                                     WorkspaceId="@WorkspaceState.ActiveWorkspace?.Id"
+                                     ActiveTaskId="@(WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null)"
+                                     RunningTaskIds="@EffectiveRunningTaskIds"
+                                     GroupByEpic="@(_groupByEpic && _scopeMode == EpicScopeMode.AllWork)"
+                                     OnTaskSelected="OpenTask"
+                                     OnInspectTask="OpenInspector"
+                                     OnPromoteTask="OpenPromoteModal"
+                                     OnRejectTask="OpenRejectModal"
+                                     OnLinkDependencies="OpenDependencyModal"
+                                     OnPriorityChanged="HandlePriorityChanged"
+                                     OnEpicSelected="HandleEpicPillSelected" />
+                    }
+                    else
+                    {
+                        var dagTasks = EpicPresentationHelper.FilterTasksForDag(filtered, _scopeMode, _scopedEpicId);
+                        <DagVisualizer Tasks="dagTasks"
+                                       AllTasks="_allLookupTasks"
+                                       Dependencies="_allDependencies"
+                                       ScopedEpic="@scopedEpicItem?.Epic"
+                                       ActiveTaskId="@(WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null)"
+                                       RunningTaskIds="@EffectiveRunningTaskIds"
+                                       OnTaskSelected="OpenTask"
+                                       OnInspectTask="OpenInspector"
+                                       OnLinkDependencies="OpenDependencyModal"
+                                       OnExternalEpicSelected="HandleEpicPillSelected" />
+                    }
                 }
             </div>
         }
@@ -248,6 +338,7 @@
         <!-- Modals -->
         <MaintainerPromotionModal IsOpen="_showPromoteModal"
                                   TargetTask="_selectedTask"
+                                  AllTasks="_allLookupTasks"
                                   OnClosed="ClosePromoteModal"
                                   OnPromoted="ReloadTasksAsync" />
 
@@ -267,8 +358,9 @@
 
 @code {
     [Parameter] public int? WorkspaceId { get; set; }
-
-    private enum BacklogViewMode { Kanban, Dag }
+    [Parameter] public int? EpicId { get; set; }
+    [SupplyParameterFromQuery(Name = EpicPresentationHelper.ViewQueryParameter)]
+    public string? ViewQuery { get; set; }
 
     public enum PriorityFilterMode
     {
@@ -280,8 +372,15 @@
     }
 
     private BacklogViewMode _currentView = BacklogViewMode.Kanban;
+    private EpicScopeMode _scopeMode = EpicScopeMode.AllWork;
+    private int? _scopedEpicId;
+    private bool _groupByEpic;
+    private bool _isApprovingEpic;
     private List<ForgeTask> _allTasks = new();
     private List<ForgeTask> _allLookupTasks = new();
+    private List<ForgeTask> _workspaceEpics = new();
+    private List<EpicOverviewItem> _epicItems = new();
+    private List<WorkflowDefinition> _availableWorkflows = new();
     private List<(int TaskId, int DependsOnTaskId)> _allDependencies = new();
     private Dictionary<int, IReadOnlyList<int>> _dependenciesMap = new();
 
@@ -343,6 +442,24 @@
         {
             WorkspaceState.TryActivateWorkspaceById(WorkspaceId.Value);
         }
+
+        if (EpicId.HasValue && EpicId.Value > 0)
+        {
+            _scopeMode = EpicScopeMode.SpecificEpic;
+            _scopedEpicId = EpicId.Value;
+            if (EpicPresentationHelper.TryParseViewMode(ViewQuery, out var parsedView))
+            {
+                _currentView = parsedView;
+            }
+            else if (_currentView == BacklogViewMode.Epics)
+            {
+                _currentView = BacklogViewMode.Kanban;
+            }
+        }
+        else if (EpicPresentationHelper.TryParseViewMode(ViewQuery, out var requestedView))
+        {
+            _currentView = requestedView;
+        }
     }
 
     private void HandleWorkspaceChanged()
@@ -359,8 +476,13 @@
                 _showRejectModal = false;
                 _allTasks = [];
                 _allLookupTasks = [];
+                _workspaceEpics = [];
+                _epicItems = [];
+                _availableWorkflows = [];
                 _allDependencies = [];
                 _dependenciesMap = new();
+                _scopeMode = EpicScopeMode.AllWork;
+                _scopedEpicId = null;
                 _hasLoaded = false;
                 await LoadDataAsync();
                 StateHasChanged();
@@ -477,6 +599,9 @@
         {
             _allTasks.Clear();
             _allLookupTasks.Clear();
+            _workspaceEpics.Clear();
+            _epicItems.Clear();
+            _availableWorkflows.Clear();
             _allDependencies.Clear();
             _dependenciesMap.Clear();
             _hasLoaded = true;
@@ -512,6 +637,30 @@
                 map[task.Id] = prereqIds;
             }
             _dependenciesMap = map;
+
+            _availableWorkflows = (await WorkflowRepository.GetWorkflowsAsync(active.Id)).ToList();
+            _workspaceEpics = EpicPresentationHelper.GetWorkspaceEpics(_allTasks, includeArchivedCutoff: false).ToList();
+            _epicItems = EpicPresentationHelper.BuildPortfolioItems(
+                RetainedTasks,
+                _allLookupTasks,
+                WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null,
+                EffectiveRunningTaskIds,
+                _dependenciesMap).ToList();
+
+            if (_scopeMode == EpicScopeMode.SpecificEpic && _scopedEpicId.HasValue)
+            {
+                var scopedEpicEntity = _allLookupTasks.FirstOrDefault(t => t.Id == _scopedEpicId.Value && t.Kind == TaskKind.Epic);
+                if (scopedEpicEntity == null)
+                {
+                    _scopeMode = EpicScopeMode.AllWork;
+                    _scopedEpicId = null;
+                }
+                else if (!_workspaceEpics.Any(e => e.Id == scopedEpicEntity.Id))
+                {
+                    // Keep bookmarked/archived closed Epics visible in the scope selector while explicitly navigated to.
+                    _workspaceEpics.Add(scopedEpicEntity);
+                }
+            }
 
             // If a task is selected in the drawer, keep its instance updated
             if (_selectedTask != null)
@@ -569,6 +718,123 @@
     private void SetView(BacklogViewMode mode)
     {
         _currentView = mode;
+    }
+
+    private void OnEpicScopeSelectChanged(ChangeEventArgs e)
+    {
+        var (mode, epicId) = EpicPresentationHelper.ParseScopeValue(e.Value?.ToString());
+        _scopeMode = mode;
+        _scopedEpicId = epicId;
+    }
+
+    private void SelectEpicScope(int epicId, BacklogViewMode view)
+    {
+        _scopeMode = EpicScopeMode.SpecificEpic;
+        _scopedEpicId = epicId;
+        _currentView = view;
+    }
+
+    private void OpenEpicKanban(ForgeTask epic) => SelectEpicScope(epic.Id, BacklogViewMode.Kanban);
+
+    private void OpenEpicDag(ForgeTask epic) => SelectEpicScope(epic.Id, BacklogViewMode.Dag);
+
+    private void HandleEpicPillSelected(int epicId) =>
+        SelectEpicScope(epicId, _currentView == BacklogViewMode.Dag ? BacklogViewMode.Dag : BacklogViewMode.Kanban);
+
+    private EpicOverviewItem? GetScopedEpicItem()
+    {
+        if (_scopeMode != EpicScopeMode.SpecificEpic || !_scopedEpicId.HasValue)
+        {
+            return null;
+        }
+
+        var retainedMatch = _epicItems.FirstOrDefault(i => i.Epic.Id == _scopedEpicId.Value);
+        if (retainedMatch != null)
+        {
+            return retainedMatch;
+        }
+
+        // Fall back to full workspace lookup so bookmarked /epics/{id} routes still work for archived closed Epics.
+        var archivedEpic = _allLookupTasks.FirstOrDefault(t => t.Id == _scopedEpicId.Value && t.Kind == TaskKind.Epic);
+        if (archivedEpic == null)
+        {
+            return null;
+        }
+
+        return EpicPresentationHelper.BuildEpicOverviewItem(
+            archivedEpic,
+            _allLookupTasks,
+            WorkerState.IsRunning ? WorkerState.Current.ActiveTaskId : null,
+            EffectiveRunningTaskIds,
+            _dependenciesMap);
+    }
+
+    private IReadOnlyList<EpicOverviewItem> GetFilteredEpicItems()
+    {
+        IEnumerable<EpicOverviewItem> items = _epicItems;
+        if (_statusFilter.HasValue)
+        {
+            items = items.Where(i => i.Epic.Status == _statusFilter.Value);
+        }
+
+        if (_priorityFilter == PriorityFilterMode.P1Critical)
+        {
+            items = items.Where(i => i.Epic.Priority == TaskPriority.Critical);
+        }
+        else if (_priorityFilter == PriorityFilterMode.P1P2HighPlus)
+        {
+            items = items.Where(i => i.Epic.Priority <= TaskPriority.High);
+        }
+        else if (_priorityFilter == PriorityFilterMode.P3Normal)
+        {
+            items = items.Where(i => i.Epic.Priority == TaskPriority.Normal);
+        }
+        else if (_priorityFilter == PriorityFilterMode.P4P5Low)
+        {
+            items = items.Where(i => i.Epic.Priority >= TaskPriority.Low);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_searchQuery))
+        {
+            var q = _searchQuery.Trim();
+            if (int.TryParse(q.TrimStart('#'), out var idQuery))
+            {
+                items = items.Where(i => i.Epic.Id == idQuery || i.Epic.Title.Contains(q, StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                items = items.Where(i =>
+                    i.Epic.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                    i.Epic.Description.Contains(q, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        return items.ToList();
+    }
+
+    private async Task ApproveAndCloseEpicAsync(ForgeTask epic)
+    {
+        if (_isApprovingEpic)
+        {
+            return;
+        }
+
+        _isApprovingEpic = true;
+        try
+        {
+            await TaskMutationService.ApproveAndCloseEpicAsync(epic.Id);
+            ToastService.Show("Epic Closed", $"Epic #{epic.Id} approved and closed.", ToastLevel.Success);
+            await ReloadTasksAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed approving Epic #{EpicId}.", epic.Id);
+            ToastService.Show("Epic Sign-Off Failed", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isApprovingEpic = false;
+        }
     }
 
     private void FilterByPriority(PriorityFilterMode mode)

@@ -1,0 +1,65 @@
+@namespace NightCodeForge.Web.Components.Backlog
+@using NightCodeForge.Web.Services
+
+<div class="epic-progress-wrap" title="@BuildTooltip()">
+    <div class="epic-progress-track" role="progressbar" aria-label="@AriaLabel" aria-valuemin="0" aria-valuemax="@Progress.TotalActive" aria-valuenow="@Progress.Closed">
+        @if (Progress.TotalActive > 0)
+        {
+            @if (Progress.Closed > 0)
+            {
+                <span class="epic-seg epic-seg-closed" style="@Progress.FormatWidthStyle(Progress.Closed)"></span>
+            }
+            @if (Progress.Ready > 0)
+            {
+                <span class="epic-seg epic-seg-ready" style="@Progress.FormatWidthStyle(Progress.Ready)"></span>
+            }
+            @if (Progress.InFlight > 0)
+            {
+                <span class="epic-seg epic-seg-inflight" style="@Progress.FormatWidthStyle(Progress.InFlight)"></span>
+            }
+            @if (Progress.Open > 0)
+            {
+                <span class="epic-seg epic-seg-open" style="@Progress.FormatWidthStyle(Progress.Open)"></span>
+            }
+            @if (Progress.Suggested > 0)
+            {
+                <span class="epic-seg epic-seg-suggested" style="@Progress.FormatWidthStyle(Progress.Suggested)"></span>
+            }
+        }
+    </div>
+    @if (ShowLegend)
+    {
+        <div class="epic-progress-legend">
+            <span class="epic-legend-chip"><span class="epic-legend-dot epic-seg-closed"></span>@Progress.Closed Closed</span>
+            <span class="epic-legend-chip"><span class="epic-legend-dot epic-seg-ready"></span>@Progress.Ready Ready</span>
+            <span class="epic-legend-chip"><span class="epic-legend-dot epic-seg-inflight"></span>@Progress.InFlight In-Flight</span>
+            <span class="epic-legend-chip"><span class="epic-legend-dot epic-seg-open"></span>@Progress.Open Open</span>
+            <span class="epic-legend-chip"><span class="epic-legend-dot epic-seg-suggested"></span>@Progress.Suggested Suggested</span>
+            @if (Progress.ExcludedTerminal > 0)
+            {
+                <span class="epic-legend-excluded">@Progress.ExcludedTerminal excluded (Rejected/Cancelled)</span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public EpicChildProgress Progress { get; set; } = new(0, 0, 0, 0, 0, 0, 0);
+    [Parameter] public bool ShowLegend { get; set; } = true;
+    [Parameter] public string AriaLabel { get; set; } = "Epic child task progress";
+
+    private string BuildTooltip()
+    {
+        if (Progress.TotalActive == 0)
+        {
+            return Progress.ExcludedTerminal > 0
+                ? $"No active child tasks ({Progress.ExcludedTerminal} excluded)"
+                : "No child tasks linked yet";
+        }
+
+        var core = $"{Progress.Closed} Closed, {Progress.Ready} Ready, {Progress.InFlight} In-Flight, {Progress.Open} Open, {Progress.Suggested} Suggested ({Progress.TotalActive} active)";
+        return Progress.ExcludedTerminal > 0
+            ? $"{core}; {Progress.ExcludedTerminal} Rejected/Cancelled excluded"
+            : core;
+    }
+}

@@ -527,6 +527,11 @@ public class IdeationSessionState : IDisposable
     public string CurrentMessageBuffer { get; set; } = string.Empty;
     public string? CustomSystemPrompt { get; set; }
     public int? BoundWorkspaceId { get; set; }
+    public int? ActiveEpicTaskId { get; private set; }
+    public ForgeTask? ActiveEpicTask =>
+        ActiveEpicTaskId.HasValue
+            ? WorkspaceTasks.FirstOrDefault(t => t.Id == ActiveEpicTaskId.Value)
+            : null;
     public int? ActiveConversationId { get; set; }
     public string? ActiveConversationTitle { get; set; }
     public string? LatestTranscriptPath { get; set; }
@@ -716,6 +721,7 @@ public class IdeationSessionState : IDisposable
         LatestTranscriptPath = null;
         LatestFullTranscriptMarkdown = null;
         ActiveConversationId = null;
+        ActiveEpicTaskId = null;
         ActiveConversationTitle = null;
         ActiveSessionCost = TaskCostSummary.Empty;
         SelectedRoutingTarget = OllamaRoutingTarget.Auto;
@@ -753,7 +759,8 @@ public class IdeationSessionState : IDisposable
         int? taskId,
         string? draftId,
         IdeationMemoryActionRequest? memoryAction = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? epicId = null)
     {
         if (activeWorkspace == null)
         {
@@ -763,6 +770,7 @@ public class IdeationSessionState : IDisposable
             SessionTurnCounts = new Dictionary<int, int>();
             WorkspaceAttachments = Array.Empty<TaskAttachment>();
             PendingComposerChips.Clear();
+            ActiveEpicTaskId = null;
             ActiveVisionStatus = null;
             NotifyStateChanged();
             return new IdeationContextLoadResult(null, null);
@@ -777,6 +785,7 @@ public class IdeationSessionState : IDisposable
                 await ReleaseBoundSessionOnWorkspaceSwitchAsync(BoundWorkspaceId, ActiveConversationId, cancellationToken);
                 BoundWorkspaceId = null;
                 ActiveConversationId = null;
+                ActiveEpicTaskId = null;
                 IsGenerating = false;
             }
             else if (BoundWorkspaceId == activeWorkspace.Id &&
@@ -788,8 +797,12 @@ public class IdeationSessionState : IDisposable
                 IsGenerating = false;
             }
 
+            if (!epicId.HasValue && !taskId.HasValue)
+            {
+                ActiveEpicTaskId = null;
+            }
+
             WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(activeWorkspace.Id, cancellationToken) ?? Array.Empty<ForgeTask>();
-            await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
             WorkspaceAttachments = await _attachmentUiService.LoadWorkspaceAttachmentsAsync(activeWorkspace.Id, cancellationToken) ?? Array.Empty<TaskAttachment>();
             if (!ModelCatalogLoaded)
             {
@@ -798,6 +811,8 @@ public class IdeationSessionState : IDisposable
 
             if (taskId.HasValue)
             {
+                ActiveEpicTaskId = null;
+                await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
                 handledTaskId = taskId.Value;
                 var refinement = await TryInitializeTaskRefinementAsync(activeWorkspace.Id, taskId.Value, cancellationToken);
                 if (refinement.Handled)
@@ -805,6 +820,23 @@ public class IdeationSessionState : IDisposable
                     NotifyStateChanged();
                     return new IdeationContextLoadResult(refinement.SeedPrompt, taskId.Value);
                 }
+            }
+            else if (epicId.HasValue && epicId.Value > 0)
+            {
+                var epicInit = await TryInitializeEpicIdeationAsync(activeWorkspace.Id, epicId.Value, cancellationToken);
+                if (epicInit.Handled)
+                {
+                    NotifyStateChanged();
+                    return new IdeationContextLoadResult(epicInit.SeedPrompt, epicId.Value);
+                }
+
+                // Validation failed or task is not an Epic — ensure ActiveEpicTaskId is cleared before any fallback session load.
+                ActiveEpicTaskId = null;
+                await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
+            }
+            else
+            {
+                await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
             }
 
             if (!string.IsNullOrWhiteSpace(draftId))
@@ -835,7 +867,7 @@ public class IdeationSessionState : IDisposable
             if (BoundWorkspaceId != activeWorkspace.Id)
             {
                 await ReleaseBoundSessionOnWorkspaceSwitchAsync(BoundWorkspaceId, ActiveConversationId, cancellationToken);
-                var handle = await _coordinator.GetOrCreateActiveConversationAsync(activeWorkspace.Id, NonDefaultOptionsOrNull, cancellationToken);
+                var handle = await _coordinator.GetOrCreateActiveConversationAsync(activeWorkspace.Id, NonDefaultOptionsOrNull, cancellationToken, taskId: ActiveEpicTaskId);
                 await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
                 await AttachAndHydrateConversationAsync(activeWorkspace.Id, handle.Conversation.Id, cancellationToken);
             }
@@ -843,7 +875,7 @@ public class IdeationSessionState : IDisposable
             {
                 if (!IsGenerating)
                 {
-                    var handle = await _coordinator.GetOrCreateActiveConversationAsync(activeWorkspace.Id, NonDefaultOptionsOrNull, cancellationToken);
+                    var handle = await _coordinator.GetOrCreateActiveConversationAsync(activeWorkspace.Id, NonDefaultOptionsOrNull, cancellationToken, taskId: ActiveEpicTaskId);
                     await RefreshWorkspaceSessionsAsync(activeWorkspace.Id, cancellationToken);
                     await AttachAndHydrateConversationAsync(activeWorkspace.Id, handle.Conversation.Id, cancellationToken);
                 }
@@ -864,6 +896,59 @@ public class IdeationSessionState : IDisposable
 
         NotifyStateChanged();
         return new IdeationContextLoadResult(null, handledTaskId);
+    }
+
+    public async Task<(bool Handled, string? SeedPrompt)> TryInitializeEpicIdeationAsync(
+        int workspaceId,
+        int epicId,
+        CancellationToken cancellationToken = default)
+    {
+        if (IsGenerating || epicId <= 0)
+        {
+            return (false, null);
+        }
+
+        try
+        {
+            var epic = WorkspaceTasks.FirstOrDefault(t => t.Id == epicId);
+            if (epic == null)
+            {
+                WorkspaceTasks = await _proposalService.GetWorkspaceTasksAsync(workspaceId, cancellationToken) ?? Array.Empty<ForgeTask>();
+                epic = WorkspaceTasks.FirstOrDefault(t => t.Id == epicId);
+            }
+
+            if (epic == null || epic.Kind != TaskKind.Epic)
+            {
+                ActiveEpicTaskId = null;
+                OnNotification?.Invoke("Epic Not Found", $"Task #{epicId} is not an Epic in this workspace.", ToastLevel.Error);
+                return (false, string.Empty);
+            }
+
+            ActiveEpicTaskId = epic.Id;
+            var handle = await _coordinator.GetOrCreateActiveConversationAsync(
+                workspaceId,
+                NonDefaultOptionsOrNull,
+                cancellationToken,
+                taskId: epic.Id);
+
+            await RefreshWorkspaceSessionsAsync(workspaceId, cancellationToken);
+            await ReleaseConversationAffinityIfChangedAsync(
+                BoundWorkspaceId ?? workspaceId,
+                ActiveConversationId,
+                handle.Conversation.Id,
+                cancellationToken);
+
+            await AttachAndHydrateConversationAsync(workspaceId, handle.Conversation.Id, cancellationToken);
+            NotifyStateChanged();
+            return (true, string.Empty);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ActiveEpicTaskId = null;
+            _logger.LogWarning(ex, "Failed initializing Epic ideation session for Epic #{EpicId}.", epicId);
+            OnNotification?.Invoke("Epic Ideation Error", ex.Message, ToastLevel.Error);
+            return (false, string.Empty);
+        }
     }
 
     public async Task<(bool Handled, string? SeedPrompt)> TryInitializeTaskRefinementAsync(
@@ -1127,7 +1212,8 @@ public class IdeationSessionState : IDisposable
                     workspace.Id,
                     title: ChatPresentationHelper.Truncate(prompt, 50),
                     options: CurrentOptions,
-                    cancellationToken: cancellationToken);
+                    cancellationToken: cancellationToken,
+                    taskId: ActiveEpicTaskId);
                 BoundWorkspaceId = workspace.Id;
                 ActiveConversationId = handle.Conversation.Id;
                 ActiveConversationTitle = handle.Conversation.Title;
@@ -1249,6 +1335,7 @@ public class IdeationSessionState : IDisposable
             if (activeWorkspace != null)
             {
                 DetachStreamSubscription();
+                var preservedEpicId = ActiveEpicTaskId;
                 var handle = await _coordinator.StartConversationAsync(
                     activeWorkspace.Id,
                     title: null,
@@ -1258,9 +1345,11 @@ public class IdeationSessionState : IDisposable
                         OllamaRoutingTarget.Auto,
                         null,
                         previousOptions.CustomSystemPrompt),
-                    cancellationToken: cancellationToken);
+                    cancellationToken: cancellationToken,
+                    taskId: preservedEpicId);
 
                 Reset();
+                ActiveEpicTaskId = preservedEpicId;
                 CustomSystemPrompt = previousOptions.CustomSystemPrompt;
                 BoundWorkspaceId = activeWorkspace.Id;
                 ActiveConversationId = handle.Conversation.Id;
@@ -1528,8 +1617,8 @@ public class IdeationSessionState : IDisposable
 
     private async Task RefreshWorkspaceSessionsAsync(int workspaceId, CancellationToken cancellationToken)
     {
-        var sessions = await _coordinator.GetWorkspaceConversationsAsync(workspaceId, cancellationToken) ?? Array.Empty<Conversation>();
-        var counts = await _coordinator.GetWorkspaceConversationTurnCountsAsync(workspaceId, cancellationToken)
+        var sessions = await _coordinator.GetWorkspaceConversationsAsync(workspaceId, cancellationToken, taskId: ActiveEpicTaskId) ?? Array.Empty<Conversation>();
+        var counts = await _coordinator.GetWorkspaceConversationTurnCountsAsync(workspaceId, cancellationToken, taskId: ActiveEpicTaskId)
             ?? new Dictionary<int, int>();
         WorkspaceSessions = sessions;
         SessionTurnCounts = counts;
@@ -2447,7 +2536,7 @@ public class IdeationSessionState : IDisposable
         {
             try
             {
-                SessionTurnCounts = await _coordinator.GetWorkspaceConversationTurnCountsAsync(wsId.Value)
+                SessionTurnCounts = await _coordinator.GetWorkspaceConversationTurnCountsAsync(wsId.Value, taskId: ActiveEpicTaskId)
                     ?? SessionTurnCounts;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

@@ -21,8 +21,38 @@
 
             <div class="modal-body" style="display: flex; flex-direction: column; gap: 1.15rem;">
                 <div class="form-group">
+                    <label for="modal-task-kind-select" class="modal-field-label">
+                        Kind
+                    </label>
+                    <select id="modal-task-kind-select" class="forge-select" value="@_selectedKind" @onchange="OnKindChanged" disabled="@_isSubmitting">
+                        <option value="@TaskKind.Task">📋 Task</option>
+                        <option value="@TaskKind.Epic">🎯 Epic</option>
+                    </select>
+                </div>
+
+                @if (_selectedKind == TaskKind.Task)
+                {
+                    <div class="form-group">
+                        <label for="modal-parent-epic-select" class="modal-field-label">
+                            Parent Epic (Optional)
+                        </label>
+                        <select id="modal-parent-epic-select"
+                                class="forge-select"
+                                value="@(_selectedParentEpicId?.ToString() ?? string.Empty)"
+                                @onchange="OnParentEpicChanged"
+                                disabled="@_isSubmitting">
+                            <option value="">None (Standalone)</option>
+                            @foreach (var epic in _availableEpics)
+                            {
+                                <option value="@epic.Id">🎯 #@epic.Id @epic.Title</option>
+                            }
+                        </select>
+                    </div>
+                }
+
+                <div class="form-group">
                     <label for="task-title-input" style="display: block; margin-bottom: 0.4rem; font-size: 0.85rem; font-weight: 500; color: var(--text-primary);">
-                        Task Title <span style="color: var(--accent-crimson);">*</span>
+                        @(_selectedKind == TaskKind.Epic ? "Epic Title" : "Task Title") <span style="color: var(--accent-crimson);">*</span>
                     </label>
                     <input id="task-title-input"
                            type="text"
@@ -39,7 +69,7 @@
                     <textarea id="task-desc-input"
                               class="forge-input"
                               rows="4"
-                              placeholder="Detail requirements, edge cases, target classes or test expectations..."
+                              placeholder="@(_selectedKind == TaskKind.Epic ? "Describe business objectives and verification criteria..." : "Detail requirements, edge cases, target classes or test expectations...")"
                               @bind="_description"
                               disabled="@_isSubmitting"></textarea>
                 </div>
@@ -52,7 +82,7 @@
                             class="forge-select"
                             @bind="_selectedWorkflowId"
                             disabled="@_isSubmitting">
-                        @foreach (var w in _workflows)
+                        @foreach (var w in CompatibleWorkflows)
                         {
                             <option value="@w.Id">
                                 @w.Icon @w.Name (@w.Stages.Count stages)@(w.IsDefault ? " [Default]" : "")
@@ -139,10 +169,14 @@
     [Parameter] public int WorkspaceId { get; set; }
     [Parameter] public string? DefaultBaseBranch { get; set; }
     [Parameter] public int? DefaultWorkflowId { get; set; }
+    [Parameter] public int? InitialParentTaskId { get; set; }
+    [Parameter] public TaskKind InitialKind { get; set; } = TaskKind.Task;
     [Parameter] public string? RepositoryPath { get; set; }
     [Parameter] public EventCallback OnClosed { get; set; }
     [Parameter] public EventCallback<ForgeTask> OnTaskCreated { get; set; }
 
+    private TaskKind _selectedKind = TaskKind.Task;
+    private int? _selectedParentEpicId;
     private string _title = string.Empty;
     private string _description = string.Empty;
     private int? _selectedWorkflowId;
@@ -152,16 +186,36 @@
     private string _baseBranch = "main";
     private bool _isSubmitting;
     private bool _isPrDeliveryAvailable;
+    private bool _wasOpen;
+    private TaskKind _lastInitialKind = TaskKind.Task;
+    private int? _lastInitialParentTaskId;
     private List<WorkflowDefinition> _workflows = new();
+    private List<ForgeTask> _availableEpics = new();
+
+    private IReadOnlyList<WorkflowDefinition> CompatibleWorkflows =>
+        TaskCreationUiService.ResolveWorkflowsForKind(_workflows, _selectedKind);
 
     protected override async Task OnParametersSetAsync()
     {
         if (IsOpen)
         {
-            if (string.IsNullOrWhiteSpace(_baseBranch) || _baseBranch == "main")
+            var openingTransition = !_wasOpen;
+            var initialParamsChanged = _lastInitialKind != InitialKind || _lastInitialParentTaskId != InitialParentTaskId;
+
+            if (openingTransition || initialParamsChanged)
+            {
+                _selectedKind = InitialKind;
+                _selectedParentEpicId = InitialKind == TaskKind.Task ? InitialParentTaskId : null;
+                _lastInitialKind = InitialKind;
+                _lastInitialParentTaskId = InitialParentTaskId;
+            }
+
+            if (openingTransition && (string.IsNullOrWhiteSpace(_baseBranch) || _baseBranch == "main"))
             {
                 _baseBranch = string.IsNullOrWhiteSpace(DefaultBaseBranch) ? "main" : DefaultBaseBranch;
             }
+
+            _wasOpen = true;
 
             _isPrDeliveryAvailable = await TaskCreationUiService.IsPullRequestDeliveryAvailableAsync(WorkspaceId);
             if (!_isPrDeliveryAvailable && _selectedMergeMode == MergeMode.ExternalPullRequest)
@@ -170,6 +224,12 @@
             }
 
             await LoadWorkflowsAsync();
+            var epics = await TaskCreationUiService.LoadSelectableEpicsAsync(WorkspaceId);
+            _availableEpics = epics?.ToList() ?? [];
+        }
+        else
+        {
+            _wasOpen = false;
         }
     }
 
@@ -179,8 +239,9 @@
         {
             var list = await TaskCreationUiService.LoadWorkflowsAsync(WorkspaceId > 0 ? WorkspaceId : null);
             _workflows = list.ToList();
-            _selectedWorkflowId = TaskCreationUiService.ResolveDefaultWorkflowId(
+            _selectedWorkflowId = TaskCreationUiService.ResolveDefaultWorkflowIdForKind(
                 _workflows,
+                _selectedKind,
                 DefaultWorkflowId,
                 _selectedWorkflowId);
         }
@@ -188,6 +249,25 @@
         {
             Logger.LogError(ex, "Error loading workflows for TaskCreationModal (workspace #{WorkspaceId}).", WorkspaceId);
         }
+    }
+
+    private void OnKindChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<TaskKind>(e.Value?.ToString(), ignoreCase: true, out var parsedKind))
+        {
+            _selectedKind = parsedKind;
+            if (_selectedKind == TaskKind.Epic)
+            {
+                _selectedParentEpicId = null;
+            }
+            _selectedWorkflowId = TaskCreationUiService.ResolveDefaultWorkflowIdForKind(_workflows, _selectedKind, DefaultWorkflowId);
+        }
+    }
+
+    private void OnParentEpicChanged(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString();
+        _selectedParentEpicId = int.TryParse(raw, out var parsedId) && parsedId > 0 ? parsedId : null;
     }
 
     private async Task CreateTaskAsync()
@@ -212,7 +292,9 @@
                 PrerequisiteIds: null,
                 LaunchImmediately: false,
                 AuditReason: "Initial task creation via modal",
-                Difficulty: _selectedDifficulty));
+                Difficulty: _selectedDifficulty,
+                Kind: _selectedKind,
+                ParentTaskId: _selectedKind == TaskKind.Task ? _selectedParentEpicId : null));
 
             ToastService.Show("Task Created", $"Task #{result.Task.Id} created in Open status.", ToastLevel.Success);
             _title = string.Empty;

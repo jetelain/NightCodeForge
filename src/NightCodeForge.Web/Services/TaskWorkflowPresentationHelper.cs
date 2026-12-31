@@ -77,13 +77,34 @@ public static class TaskWorkflowPresentationHelper
 
     public static string GetBadgeCssClass(WorkflowDefinition? workflow)
     {
-        if (workflow != null &&
-            string.Equals(workflow.Code, StandardWorkflowDefinitions.DocsAndSkillsCode, StringComparison.OrdinalIgnoreCase))
+        if (workflow == null)
+        {
+            return "badge-neutral";
+        }
+
+        if (string.Equals(workflow.Code, StandardWorkflowDefinitions.DocsAndSkillsCode, StringComparison.OrdinalIgnoreCase))
         {
             return "badge-info";
         }
 
+        if (string.Equals(workflow.Code, StandardWorkflowDefinitions.EpicVerificationCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return "badge-purple";
+        }
+
         return "badge-neutral";
+    }
+
+    public static bool IsNonDefaultWorkflow(WorkflowDefinition? workflow) =>
+        workflow != null && !workflow.IsDefault;
+
+    public static IReadOnlyList<WorkflowDefinition> FilterCompatibleWorkflows(
+        IReadOnlyList<WorkflowDefinition> workflows,
+        TaskKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(workflows);
+        var requiredMode = TaskHierarchyValidator.GetRequiredExecutionMode(kind);
+        return workflows.Where(w => w.ExecutionMode == requiredMode).ToList();
     }
 
     public static string GetOptionLabel(WorkflowDefinition workflow)
