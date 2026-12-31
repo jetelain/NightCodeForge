@@ -36,6 +36,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
     private const int DockerBuildTimeoutSeconds = 600;
     private const int ImageInspectTimeoutSeconds = 10;
     private const string OfflinePackagesContextSubDir = "offline-nupkgs";
+    private const string BuildHomePath = "/tmp/ncf-build-home";
+    private const string BuildNuGetPackagesPath = $"{BuildHomePath}/nuget-packages";
     private const string DotnetRootPath = "/usr/share/dotnet";
     private const string DotnetMinimalRuntimePath = "/opt/ncf-dotnet-runtime";
     private const string DotnetToolsPath = "/opt/ncf-dotnet-tools";
@@ -624,13 +626,14 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             pathSegments.Add(DotnetRootPath);
             pathSegments.Add(DotnetToolsPath);
 
+            var buildHomeSetup = $"mkdir -p {BuildHomePath} && HOME={BuildHomePath} NUGET_PACKAGES={BuildNuGetPackagesPath}";
             if (!string.IsNullOrWhiteSpace(offlineNuGetPackagesContextRelativePath))
             {
                 var rel = offlineNuGetPackagesContextRelativePath.Replace('\\', '/').Trim('/');
                 sb.AppendLine($"COPY {rel}/ /tmp/ncf-offline-nupkgs/");
                 foreach (var pkg in DotnetCompanionPackages)
                 {
-                    sb.AppendLine($"RUN {DotnetRootPath}/dotnet tool install --tool-path {DotnetToolsPath} {pkg} --add-source /tmp/ncf-offline-nupkgs --no-cache");
+                    sb.AppendLine($"RUN {buildHomeSetup} {DotnetRootPath}/dotnet tool install --tool-path {DotnetToolsPath} {pkg} --add-source /tmp/ncf-offline-nupkgs --no-cache && rm -rf {BuildHomePath}");
                 }
                 sb.AppendLine("RUN rm -rf /tmp/ncf-offline-nupkgs");
             }
@@ -638,7 +641,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             {
                 foreach (var pkg in DotnetCompanionPackages)
                 {
-                    sb.AppendLine($"RUN {DotnetRootPath}/dotnet tool install --tool-path {DotnetToolsPath} {pkg}");
+                    sb.AppendLine($"RUN {buildHomeSetup} {DotnetRootPath}/dotnet tool install --tool-path {DotnetToolsPath} {pkg} && rm -rf {BuildHomePath}");
                 }
             }
 
@@ -649,11 +652,11 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
                 {
                     var rel = offlineNuGetPackagesContextRelativePath.Replace('\\', '/').Trim('/');
                     sb.AppendLine($"COPY {rel}/ /tmp/ncf-offline-workloads/");
-                    sb.AppendLine($"RUN {DotnetRootPath}/dotnet workload install {workloadArgs} --skip-manifest-update --source /tmp/ncf-offline-workloads && rm -rf /tmp/ncf-offline-workloads");
+                    sb.AppendLine($"RUN {buildHomeSetup} {DotnetRootPath}/dotnet workload install {workloadArgs} --skip-manifest-update --source /tmp/ncf-offline-workloads && rm -rf /tmp/ncf-offline-workloads {BuildHomePath}");
                 }
                 else
                 {
-                    sb.AppendLine($"RUN {DotnetRootPath}/dotnet workload install {workloadArgs} --skip-manifest-update");
+                    sb.AppendLine($"RUN {buildHomeSetup} {DotnetRootPath}/dotnet workload install {workloadArgs} && rm -rf {BuildHomePath}");
                 }
             }
         }
@@ -724,6 +727,8 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         {
             sb.AppendLine($"ENV PATH=\"{string.Join(':', pathSegments)}:${{PATH}}\"");
         }
+
+        sb.AppendLine($"RUN mkdir -p {ContainerExecutorOptions.ContainerHomePath}/.local/share && chmod -R 777 {ContainerExecutorOptions.ContainerHomePath}");
 
         if (!string.IsNullOrWhiteSpace(customDockerfileContent))
         {

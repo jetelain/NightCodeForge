@@ -266,8 +266,110 @@ public sealed class ContainerStackImageBuilderTests : IDisposable
             StackEnvironmentVariables: new Dictionary<string, string>());
 
         var dockerfile = CreateBuilder().GenerateDockerfile(spec, "offline-nupkgs");
-        Assert.Contains("--add-source /tmp/ncf-offline-nupkgs --no-cache", dockerfile);
-        Assert.Contains("dotnet workload install wasm-tools --skip-manifest-update --source /tmp/ncf-offline-workloads", dockerfile);
+        var lines = dockerfile.Split('\n');
+        var toolLines = lines.Where(l => l.Contains("/dotnet tool install ", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(toolLines);
+        Assert.All(toolLines, line =>
+        {
+            Assert.StartsWith("RUN mkdir -p /tmp/ncf-build-home && HOME=/tmp/ncf-build-home NUGET_PACKAGES=/tmp/ncf-build-home/nuget-packages /usr/share/dotnet/dotnet tool install ", line, StringComparison.Ordinal);
+            Assert.EndsWith(" --add-source /tmp/ncf-offline-nupkgs --no-cache && rm -rf /tmp/ncf-build-home", line, StringComparison.Ordinal);
+        });
+        Assert.Contains("RUN mkdir -p /tmp/ncf-build-home && HOME=/tmp/ncf-build-home NUGET_PACKAGES=/tmp/ncf-build-home/nuget-packages /usr/share/dotnet/dotnet workload install wasm-tools --skip-manifest-update --source /tmp/ncf-offline-workloads && rm -rf /tmp/ncf-offline-workloads /tmp/ncf-build-home\n", dockerfile);
+        Assert.Contains("RUN mkdir -p /ncf-home/.local/share && chmod -R 777 /ncf-home\n", dockerfile);
+    }
+
+    [Fact]
+    public void GenerateDockerfile_OnlineWithDotnetWorkloads_InstallsWithoutSkipManifestUpdate()
+    {
+        var spec = new ContainerStackImageSpec(
+            "ncf-stack-maui:v7",
+            ["dotnet"],
+            new Dictionary<string, string>(),
+            ["maui-android", "maui-tizen"],
+            IncludePlaywrightDeps: false,
+            IncludeAndroidSdk: true,
+            Platform: null,
+            TargetArchitecture: "amd64",
+            CustomDockerfilePath: null,
+            IsBaseImage: false,
+            ExtraPathDirectories: [],
+            StackEnvironmentVariables: new Dictionary<string, string>());
+
+        var dockerfile = CreateBuilder().GenerateDockerfile(spec);
+        Assert.Contains("RUN mkdir -p /tmp/ncf-build-home && HOME=/tmp/ncf-build-home NUGET_PACKAGES=/tmp/ncf-build-home/nuget-packages /usr/share/dotnet/dotnet workload install maui-android maui-tizen && rm -rf /tmp/ncf-build-home\n", dockerfile);
+        Assert.DoesNotContain("--skip-manifest-update", dockerfile);
+    }
+
+    [Fact]
+    public void GenerateDockerfile_DerivedDotnetStack_IsolatesBuildHomeAndRestoresContainerHomePermissions()
+    {
+        var spec = new ContainerStackImageSpec(
+            "ncf-stack-perms:v7",
+            ["dotnet"],
+            new Dictionary<string, string>(),
+            ["maui-android"],
+            IncludePlaywrightDeps: false,
+            IncludeAndroidSdk: true,
+            Platform: null,
+            TargetArchitecture: "amd64",
+            CustomDockerfilePath: null,
+            IsBaseImage: false,
+            ExtraPathDirectories: [],
+            StackEnvironmentVariables: new Dictionary<string, string>());
+
+        var dockerfile = CreateBuilder().GenerateDockerfile(spec);
+        var lines = dockerfile.Split('\n');
+        const string expectedPrefix = "RUN mkdir -p /tmp/ncf-build-home && HOME=/tmp/ncf-build-home NUGET_PACKAGES=/tmp/ncf-build-home/nuget-packages ";
+
+        var toolLines = lines.Where(l => l.Contains("/dotnet tool install ", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(toolLines);
+        Assert.All(toolLines, line =>
+        {
+            Assert.StartsWith(expectedPrefix, line, StringComparison.Ordinal);
+            Assert.EndsWith("&& rm -rf /tmp/ncf-build-home", line, StringComparison.Ordinal);
+        });
+
+        var workloadLine = Assert.Single(lines, l => l.Contains("/dotnet workload install ", StringComparison.Ordinal));
+        Assert.StartsWith(expectedPrefix, workloadLine, StringComparison.Ordinal);
+        Assert.EndsWith("&& rm -rf /tmp/ncf-build-home", workloadLine, StringComparison.Ordinal);
+
+        const string restoreLine = "RUN mkdir -p /ncf-home/.local/share && chmod -R 777 /ncf-home";
+        var lastInstallIndex = Array.FindLastIndex(lines, l =>
+            l.Contains("/dotnet tool install ", StringComparison.Ordinal) ||
+            l.Contains("/dotnet workload install ", StringComparison.Ordinal));
+        var restoreIndex = Array.IndexOf(lines, restoreLine);
+
+        Assert.True(lastInstallIndex >= 0, "Expected at least one dotnet tool/workload install line.");
+        Assert.True(restoreIndex > lastInstallIndex, "Expected permission restoration line to appear after all tool/workload install lines.");
+    }
+
+    [Fact]
+    public void GenerateDockerfile_NonDotnetStackWithCustomSnippet_RestoresContainerHomePermissionsBeforeCustomSection()
+    {
+        var customPath = Path.Combine(_tempDir, "Snippet.Dockerfile");
+        File.WriteAllText(customPath, "RUN echo custom-step\n");
+
+        var spec = new ContainerStackImageSpec(
+            "ncf-stack-nondotnet-perms:v7",
+            ["node"],
+            new Dictionary<string, string>(),
+            [],
+            IncludePlaywrightDeps: false,
+            IncludeAndroidSdk: false,
+            Platform: null,
+            TargetArchitecture: "amd64",
+            CustomDockerfilePath: customPath,
+            IsBaseImage: false,
+            ExtraPathDirectories: [],
+            StackEnvironmentVariables: new Dictionary<string, string>());
+
+        var dockerfile = CreateBuilder().GenerateDockerfile(spec);
+        var restoreLine = "RUN mkdir -p /ncf-home/.local/share && chmod -R 777 /ncf-home\n";
+        var restoreIndex = dockerfile.IndexOf(restoreLine, StringComparison.Ordinal);
+        var customIndex = dockerfile.IndexOf("# Custom workspace Dockerfile instructions", StringComparison.Ordinal);
+
+        Assert.True(restoreIndex >= 0, "Expected container home permission restoration line.");
+        Assert.True(customIndex > restoreIndex, "Expected permission restoration line to precede custom Dockerfile instructions.");
     }
 
     [Fact]

@@ -75,7 +75,11 @@ public sealed class ControlPlaneSseStreamResult : IDisposable
 /// </summary>
 public sealed class ControlPlaneApiClient : IDisposable
 {
+    private const string JsonMediaType = "application/json";
+    private static readonly TimeSpan MaxCancelAfterTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan LongOperationTimeout = TimeSpan.FromMinutes(30);
 
     private readonly HttpClient _httpClient;
     private readonly HttpClient _streamingHttpClient;
@@ -83,6 +87,24 @@ public sealed class ControlPlaneApiClient : IDisposable
     private readonly bool _ownsStreamingHttpClient;
     private readonly string _baseUrl;
     private readonly string? _actorHeader;
+    private readonly TimeSpan _longOperationTimeout = LongOperationTimeout;
+
+    internal TimeSpan LongOperationTimeoutOverride
+    {
+        get => _longOperationTimeout;
+        init
+        {
+            if (value != Timeout.InfiniteTimeSpan && (value <= TimeSpan.Zero || value > MaxCancelAfterTimeout))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(value),
+                    value,
+                    $"Long-operation timeout must be between > 0 and {MaxCancelAfterTimeout.TotalMilliseconds:0}ms, or Timeout.InfiniteTimeSpan.");
+            }
+
+            _longOperationTimeout = value;
+        }
+    }
 
     public ControlPlaneApiClient(string baseUrl, string apiKey)
         : this(new HttpClient(), new HttpClient(), baseUrl, apiKey, ownsHttpClient: true, ownsStreamingHttpClient: true, DefaultTimeout, actorHeader: null)
@@ -133,6 +155,10 @@ public sealed class ControlPlaneApiClient : IDisposable
     {
     }
 
+    /// <remarks>
+    /// The caller-owned <see cref="HttpClient.Timeout"/> is not mutated; when finite and shorter than
+    /// <see cref="LongOperationTimeout"/>, it caps long-operation calls as well.
+    /// </remarks>
     public ControlPlaneApiClient(HttpClient httpClient, string baseUrl, string apiKey)
         : this(httpClient, httpClient, baseUrl, apiKey, ownsHttpClient: false, ownsStreamingHttpClient: false, httpClient?.Timeout ?? DefaultTimeout, actorHeader: null)
     {
@@ -160,7 +186,7 @@ public sealed class ControlPlaneApiClient : IDisposable
         if (_ownsHttpClient)
         {
             _httpClient.Timeout = timeout;
-            _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
         }
 
         if (_ownsStreamingHttpClient)
@@ -269,7 +295,12 @@ public sealed class ControlPlaneApiClient : IDisposable
         var path = queryParts.Count > 0
             ? $"/api/v1/diagnostics/doctor?{string.Join("&", queryParts)}"
             : "/api/v1/diagnostics/doctor";
-        return GetAsync(path, ControlPlaneJsonContext.Default.DoctorResponseDto, cancellationToken);
+        return SendLongOperationAsync(
+            HttpMethod.Get,
+            path,
+            jsonBody: null,
+            ControlPlaneJsonContext.Default.DoctorResponseDto,
+            cancellationToken);
     }
 
     // ---- Step 12.68B Mutation Operations ----
@@ -346,13 +377,27 @@ public sealed class ControlPlaneApiClient : IDisposable
             ControlPlaneJsonContext.Default.ApproveTaskResponseDto,
             cancellationToken);
 
-    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RetryStageAsync(int taskId, RetryStageRequestDto request, CancellationToken cancellationToken) =>
-        PostAsync(
-            $"/api/v1/tasks/{taskId}/retry-stage",
+    public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RetryStageAsync(int taskId, RetryStageRequestDto request, CancellationToken cancellationToken)
+    {
+        var path = $"/api/v1/tasks/{taskId}/retry-stage";
+        if (request.RecreateContainer)
+        {
+            var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.RetryStageRequestDto);
+            return SendLongOperationAsync(
+                HttpMethod.Post,
+                path,
+                jsonBody,
+                ControlPlaneJsonContext.Default.TaskMutationResponseDto,
+                cancellationToken);
+        }
+
+        return PostAsync(
+            path,
             request,
             ControlPlaneJsonContext.Default.RetryStageRequestDto,
             ControlPlaneJsonContext.Default.TaskMutationResponseDto,
             cancellationToken);
+    }
 
     public Task<ControlPlaneApiResult<TaskMutationResponseDto>> RestartTaskAsync(int taskId, bool hardReset, RestartTaskRequestDto request, CancellationToken cancellationToken) =>
         PostAsync(
@@ -370,13 +415,16 @@ public sealed class ControlPlaneApiClient : IDisposable
             ControlPlaneJsonContext.Default.PurgeGitLocksResponseDto,
             cancellationToken);
 
-    public Task<ControlPlaneApiResult<RecreateContainerResponseDto>> RecreateContainerAsync(RecreateContainerRequestDto request, CancellationToken cancellationToken) =>
-        PostAsync(
+    public Task<ControlPlaneApiResult<RecreateContainerResponseDto>> RecreateContainerAsync(RecreateContainerRequestDto request, CancellationToken cancellationToken)
+    {
+        var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.RecreateContainerRequestDto);
+        return SendLongOperationAsync(
+            HttpMethod.Post,
             "/api/v1/remediation/recreate-container",
-            request,
-            ControlPlaneJsonContext.Default.RecreateContainerRequestDto,
+            jsonBody,
             ControlPlaneJsonContext.Default.RecreateContainerResponseDto,
             cancellationToken);
+    }
 
     public Task<ControlPlaneApiResult<ResetRouterAffinityResponseDto>> ResetRouterAffinityAsync(ResetRouterAffinityRequestDto request, CancellationToken cancellationToken) =>
         PostAsync(
@@ -442,13 +490,16 @@ public sealed class ControlPlaneApiClient : IDisposable
 
     public Task<ControlPlaneApiResult<WorkspaceDetailDto>> CreateWorkspaceAsync(
         CreateWorkspaceRequestDto request,
-        CancellationToken cancellationToken) =>
-        PostAsync(
+        CancellationToken cancellationToken)
+    {
+        var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.CreateWorkspaceRequestDto);
+        return SendLongOperationAsync(
+            HttpMethod.Post,
             "/api/v1/workspaces",
-            request,
-            ControlPlaneJsonContext.Default.CreateWorkspaceRequestDto,
+            jsonBody,
             ControlPlaneJsonContext.Default.WorkspaceDetailDto,
             cancellationToken);
+    }
 
     public Task<ControlPlaneApiResult<WorkspaceDetailDto>> UpdateWorkspaceAsync(
         int workspaceId,
@@ -582,7 +633,7 @@ public sealed class ControlPlaneApiClient : IDisposable
         var url = $"{_baseUrl}{relativePath}";
         using var request = new HttpRequestMessage(method, url)
         {
-            Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+            Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType)
         };
 
         if (!string.IsNullOrWhiteSpace(_actorHeader))
@@ -640,6 +691,59 @@ public sealed class ControlPlaneApiClient : IDisposable
         }
 
         return await ReadResponseAsync(response, relativePath, responseTypeInfo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<ControlPlaneApiResult<TResponse>> SendLongOperationAsync<TResponse>(
+        HttpMethod method,
+        string relativePath,
+        string? jsonBody,
+        JsonTypeInfo<TResponse> responseTypeInfo,
+        CancellationToken cancellationToken)
+    {
+        var url = $"{_baseUrl}{relativePath}";
+        using var request = new HttpRequestMessage(method, url);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
+        if (jsonBody is not null)
+        {
+            request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
+        }
+
+        if (!string.IsNullOrWhiteSpace(_actorHeader))
+        {
+            request.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
+        }
+
+        var timeout = LongOperationTimeoutOverride;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(timeout);
+
+        try
+        {
+            var response = await _streamingHttpClient.SendAsync(request, timeoutCts.Token).ConfigureAwait(false);
+            return await ReadResponseAsync(response, relativePath, responseTypeInfo, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            var effectiveTimeout = timeoutCts.IsCancellationRequested || _streamingHttpClient.Timeout == Timeout.InfiniteTimeSpan
+                ? timeout
+                : _streamingHttpClient.Timeout;
+            var timeoutLabel = effectiveTimeout < TimeSpan.FromSeconds(1)
+                ? $"{effectiveTimeout.TotalMilliseconds:0}ms"
+                : $"{effectiveTimeout.TotalSeconds:0}s";
+            return ControlPlaneApiResult<TResponse>.Fail(
+                null,
+                $"Request to '{url}' timed out after {timeoutLabel}.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return ControlPlaneApiResult<TResponse>.Fail(
+                null,
+                $"Unable to reach NightCodeForge server at '{_baseUrl}' ({ex.Message}). Run 'ncf server start' or check '--url'.");
+        }
     }
 
     private async Task<ControlPlaneApiResult<T>> ReadResponseAsync<T>(
@@ -860,9 +964,9 @@ public sealed class ControlPlaneApiClient : IDisposable
         var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.SendIdeationMessageRequestDto);
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url)
         {
-            Content = new StringContent(jsonBody, Encoding.UTF8, "application/json")
+            Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType)
         };
-        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
         if (!string.IsNullOrWhiteSpace(_actorHeader))
         {
             httpRequest.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
@@ -981,14 +1085,16 @@ public sealed class ControlPlaneApiClient : IDisposable
 
     public Task<ControlPlaneApiResult<LlmPreloadResponseDto>> PreloadLlmModelAsync(
         LlmPreloadRequestDto request,
-        CancellationToken cancellationToken) =>
-        SendJsonAsync(
+        CancellationToken cancellationToken)
+    {
+        var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.LlmPreloadRequestDto);
+        return SendLongOperationAsync(
             HttpMethod.Post,
             "/api/v1/llm/preload",
-            request,
-            ControlPlaneJsonContext.Default.LlmPreloadRequestDto,
+            jsonBody,
             ControlPlaneJsonContext.Default.LlmPreloadResponseDto,
             cancellationToken);
+    }
 
     public Task<ControlPlaneApiResult<BlockedEgressResponseDto>> GetBlockedEgressAsync(
         int? workspaceId,
@@ -1128,7 +1234,7 @@ public sealed class ControlPlaneApiClient : IDisposable
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         if (jsonBody != null)
         {
-            request.Content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+            request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
         }
         if (!string.IsNullOrWhiteSpace(_actorHeader))
         {
