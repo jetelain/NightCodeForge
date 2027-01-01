@@ -24,7 +24,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **11.101** | [🩺 Step 11.101: Environment Doctor Scope Awareness for System Nightwatch & Read-Only Workspace Clones](STEP_11_101_DOCTOR_SCOPE_AWARENESS_FOR_NIGHTWATCH_AND_CLONE.md) | Avoid requiring `.NET` / companion tools or failing `dotnet` probes on base-only `SystemNightwatch` containers (`ncf-agent-base:v7`), and treat intentionally read-only `/workspace` mounts (`WorkspaceClone`, `SystemNightwatch`) as `Passed` while keeping writable `TaskWorktree` failures fatal. | Planned (`v0.2`) |
 | **11.102** | [📊 Step 11.102: Coverage Gate Rounding-Noise Tolerance & Invariant Culture Formatting](STEP_11_102_COVERAGE_GATE_ROUNDING_TOLERANCE_AND_INVARIANT_FORMATTING.md) | Ignore sub-`0.01%` floating-point jitter in `DeterministicTestWithCoverageGate`, normalize `-0.0` in `QualityGateMetricsExtractor`, prevent contradictory `"85.47% to 85.47% (Delta: -0.00%)"` failures, and format all gate percentages with `CultureInfo.InvariantCulture`. | Planned (`v0.2`) |
 | **11.103** | [🛡️ Step 11.103: DevSkim Sanitized Command & In-Container Reproducibility](STEP_11_103_DEVSKIM_SANITIZED_COMMAND_AND_CONTAINER_REPRODUCIBILITY.md) | Sanitize DevSkim `ExecutedCommand` (`-I .`, container-safe `-O`, scrub host/temp paths from output/errors) and bake `Microsoft.CST.DevSkim.CLI` into `.NET` and non-`.NET` stack containers (`DOTNET_ROLL_FORWARD=LatestMajor`, offline parity) while keeping `ncf-agent-base:v7` base-only. | Planned (`v0.2`) |
 
@@ -38,10 +37,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
 
-- [ ] **Step 11.101 (Environment Doctor Scope Awareness for System Nightwatch & Read-Only Workspace Clones — `v0.2`):**
-  - [ ] Propagate explicit base-image / `SystemNightwatch` scope context into `EnvironmentDoctorProbe` so `ncf-agent-base:v7` does not fail on missing `dotnet`/companion tools or exit `127`.
-  - [ ] Treat intentionally read-only `/workspace` mounts (`WorkspaceClone`, `SystemNightwatch`) as `Passed` while keeping read-only writable `TaskWorktree` and unwritable `$HOME` failing.
-  - [ ] Add targeted unit/API tests in `NightCodeForge.Agents.Tests` and `NightCodeForge.Web.Tests`, and pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 - [ ] **Step 11.102 (Coverage Gate Rounding-Noise Tolerance & Invariant Culture Formatting — `v0.2`):**
   - [ ] Add a named rounding-noise tolerance constant in `DeterministicTestWithCoverageGate` so sub-`0.01%` drops that round to `0.00%` pass cleanly while genuine drops (`>= 0.01%`) continue failing with non-contradictory messages.
   - [ ] Format all percentage values in `DeterministicTestWithCoverageGate` with `CultureInfo.InvariantCulture` (never host-locale commas/spaces like `85,47 %` or `-0,00 %`).
@@ -62,6 +57,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 97 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.100`, excluding `11.43C` listed above) are archived in:
+All 98 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.101`, excluding `11.43C` listed above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)

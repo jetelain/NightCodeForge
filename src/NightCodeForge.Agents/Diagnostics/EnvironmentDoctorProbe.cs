@@ -25,7 +25,9 @@ internal sealed record EnvironmentDoctorContext(
     bool IncludeAcpTools,
     bool IncludeGeminiConfig = false,
     bool IncludeCargoCache = false,
-    DateTimeOffset? ImageCreatedAtUtc = null)
+    DateTimeOffset? ImageCreatedAtUtc = null,
+    bool IsBaseImage = false,
+    SandboxScopeKind? ScopeKind = null)
 {
     public const int ImageStaleThresholdDays = 30;
 
@@ -42,15 +44,21 @@ internal sealed record EnvironmentDoctorContext(
         IncludeAcpTools: false,
         IncludeGeminiConfig: false,
         IncludeCargoCache: false,
-        ImageCreatedAtUtc: null);
+        ImageCreatedAtUtc: null,
+        IsBaseImage: false,
+        ScopeKind: null);
+
+    public bool IsBaseOnlyScope =>
+        IsBaseImage || ScopeKind == SandboxScopeKind.SystemNightwatch;
 
     public bool HasAndroidOrMaui =>
         IncludeAndroidSdk ||
         DotnetWorkloads.Any(w => w.Contains("android", StringComparison.OrdinalIgnoreCase));
 
     public bool HasStack(string stack) =>
-        Stacks.Count == 0 ||
-        Stacks.Any(s => string.Equals(s, stack, StringComparison.OrdinalIgnoreCase));
+        !IsBaseOnlyScope &&
+        (Stacks.Count == 0 ||
+         Stacks.Any(s => string.Equals(s, stack, StringComparison.OrdinalIgnoreCase)));
 
     public string FormatImageFreshness()
     {
@@ -90,7 +98,13 @@ internal static partial class EnvironmentDoctorProbe
     internal const string CustomEnvCheckName = "Custom Environment Variables";
     internal const string WindowsNativeIcuToken = "windows-native";
     internal const string MountsSkippedKey = "MOUNTS_SKIPPED";
+    internal const string IsBaseImageKey = "IS_BASE_IMAGE";
+    internal const string WorkspacePathKey = "WORKSPACE_PATH";
+    internal const string WorkspaceExpectedRoKey = "WORKSPACE_EXPECTED_RO";
+    internal const string WorkspaceWritableKey = "WORKSPACE_WRITABLE";
+    internal const string HomeWritableKey = "HOME_WRITABLE";
 
+    private static readonly string[] BaseCoreTools = ["git", "rg"];
     private static readonly string[] CoreTools = ["git", "rg", "dotnet"];
     private static readonly string[] CompanionTools = ["csnav", "mdfetch", "codecondenser", "ncf"];
     private static readonly string[] StackRuntimeTools = ["node", "java", "rustc", "cargo", "go", "uv"];
@@ -127,6 +141,11 @@ internal static partial class EnvironmentDoctorProbe
 
         var effectiveTier = runtimeTier ?? MapExecutionTier(scope.ExecutionMode);
         var effectiveContext = context ?? EnvironmentDoctorContext.Empty;
+        if (scope.ScopeKind == SandboxScopeKind.SystemNightwatch && !effectiveContext.ScopeKind.HasValue)
+        {
+            effectiveContext = effectiveContext with { ScopeKind = scope.ScopeKind };
+        }
+
         var isWindows = isWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
 
         if (isWindows && effectiveTier == ExecutionTier.BareHost)
@@ -135,6 +154,45 @@ internal static partial class EnvironmentDoctorProbe
         }
 
         return BuildPosixScript(scope, expectedMounts, effectiveTier, effectiveContext, isWindows);
+    }
+
+    internal static bool ResolveExpectedWorkspaceReadOnly(
+        SandboxScopeDescriptor scope,
+        IReadOnlyList<EnvironmentMountInfo> expectedMounts)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(expectedMounts);
+
+        if (scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly ||
+            scope.ScopeKind == SandboxScopeKind.SystemNightwatch)
+        {
+            return true;
+        }
+
+        var normalizedWorkDir = VirtualMountEntry.NormalizeVirtualPath(scope.DefaultWorkingDirectory);
+        EnvironmentMountInfo? bestMatch = null;
+        var bestLength = -1;
+
+        foreach (var mount in expectedMounts)
+        {
+            if (string.IsNullOrWhiteSpace(mount.ContainerPath))
+            {
+                continue;
+            }
+
+            var normalizedMountPath = VirtualMountEntry.NormalizeVirtualPath(mount.ContainerPath);
+            var isExact = string.Equals(normalizedWorkDir, normalizedMountPath, StringComparison.OrdinalIgnoreCase);
+            var prefixWithSlash = normalizedMountPath.EndsWith('/') ? normalizedMountPath : normalizedMountPath + "/";
+            var isPrefix = normalizedWorkDir.StartsWith(prefixWithSlash, StringComparison.OrdinalIgnoreCase);
+
+            if ((isExact || isPrefix) && normalizedMountPath.Length > bestLength)
+            {
+                bestLength = normalizedMountPath.Length;
+                bestMatch = mount;
+            }
+        }
+
+        return bestMatch?.IsReadOnly ?? false;
     }
 
     private static string BuildPosixScript(
@@ -154,6 +212,11 @@ internal static partial class EnvironmentDoctorProbe
         sb.AppendLine("echo \"USER=$(id -un 2>/dev/null || echo unknown)\"");
         sb.AppendLine("echo \"HOME=${HOME:-unset}\"");
         sb.AppendLine("[ -n \"$HOME\" ] && [ -w \"$HOME\" ] && echo \"HOME_WRITABLE=1\" || echo \"HOME_WRITABLE=0\"");
+        var isBaseOnly = context.IsBaseOnlyScope;
+        var workspaceExpectedRo = ResolveExpectedWorkspaceReadOnly(scope, expectedMounts);
+        sb.AppendLine($"echo \"{IsBaseImageKey}={(isBaseOnly ? "1" : "0")}\"");
+        sb.AppendLine($"echo {ShellQuoting.QuotePosix($"{WorkspacePathKey}={scope.DefaultWorkingDirectory}")}");
+        sb.AppendLine($"echo \"{WorkspaceExpectedRoKey}={(workspaceExpectedRo ? "1" : "0")}\"");
         if (context.RuntimeFlavor.HasValue)
         {
             sb.AppendLine($"echo {ShellQuoting.QuotePosix($"RUNTIME_FLAVOR={context.RuntimeFlavor.Value}")}");
@@ -172,7 +235,7 @@ internal static partial class EnvironmentDoctorProbe
         if (effectiveTier == ExecutionTier.ContainerSandbox)
         {
             var wsPath = ShellQuoting.QuotePosix(scope.DefaultWorkingDirectory);
-            sb.AppendLine($"[ -w {wsPath} ] && echo \"WORKSPACE_WRITABLE=1\" || echo \"WORKSPACE_WRITABLE=0\"");
+            sb.AppendLine($"[ -w {wsPath} ] && echo \"{WorkspaceWritableKey}=1\" || echo \"{WorkspaceWritableKey}=0\"");
         }
 
         // 2. /tmp & package caches (including /cache/cargo, /cache/ms-playwright, and npm/pnpm /tmp fallbacks)
@@ -254,7 +317,8 @@ internal static partial class EnvironmentDoctorProbe
         sb.AppendLine("  echo \"TOOL|$cmd|$loc\"");
         sb.AppendLine("done");
 
-        if (context.Stacks.Count == 0 || context.HasStack(CodeStack.DotNet))
+        var checkDotnet = !isBaseOnly && (context.Stacks.Count == 0 || context.HasStack(CodeStack.DotNet));
+        if (checkDotnet)
         {
             sb.AppendLine("if command -v dotnet >/dev/null 2>&1; then");
             sb.AppendLine("  echo \"DOTNET_INFO_BEGIN\"");
@@ -263,14 +327,17 @@ internal static partial class EnvironmentDoctorProbe
             sb.AppendLine("fi");
         }
 
-        sb.AppendLine("if command -v node >/dev/null 2>&1; then echo \"VER|node|$(node -v 2>&1)\"; fi");
-        sb.AppendLine("if command -v java >/dev/null 2>&1; then echo \"VER|java|$(java -version 2>&1 | tr '\\n' ' ')\"; fi");
-        sb.AppendLine("if command -v rustc >/dev/null 2>&1; then echo \"VER|rustc|$(rustc --version 2>&1)\"; fi");
-        sb.AppendLine("if command -v cargo >/dev/null 2>&1; then echo \"VER|cargo|$(cargo --version 2>&1)\"; fi");
-        sb.AppendLine("if command -v go >/dev/null 2>&1; then echo \"VER|go|$(go version 2>&1)\"; fi");
-        sb.AppendLine("if command -v uv >/dev/null 2>&1; then echo \"VER|uv|$(uv --version 2>&1)\"; fi");
+        if (!isBaseOnly)
+        {
+            sb.AppendLine("if command -v node >/dev/null 2>&1; then echo \"VER|node|$(node -v 2>&1)\"; fi");
+            sb.AppendLine("if command -v java >/dev/null 2>&1; then echo \"VER|java|$(java -version 2>&1 | tr '\\n' ' ')\"; fi");
+            sb.AppendLine("if command -v rustc >/dev/null 2>&1; then echo \"VER|rustc|$(rustc --version 2>&1)\"; fi");
+            sb.AppendLine("if command -v cargo >/dev/null 2>&1; then echo \"VER|cargo|$(cargo --version 2>&1)\"; fi");
+            sb.AppendLine("if command -v go >/dev/null 2>&1; then echo \"VER|go|$(go version 2>&1)\"; fi");
+            sb.AppendLine("if command -v uv >/dev/null 2>&1; then echo \"VER|uv|$(uv --version 2>&1)\"; fi");
+        }
 
-        if (context.HasAndroidOrMaui)
+        if (!isBaseOnly && context.HasAndroidOrMaui)
         {
             sb.AppendLine("echo \"ANDROID_CHECK=1\"");
             if (context.DotnetWorkloads.Count > 0)
@@ -313,8 +380,11 @@ internal static partial class EnvironmentDoctorProbe
         sb.AppendLine("icu_lib=$(ldconfig -p 2>/dev/null | grep -i libicu | head -n 3 | tr '\\n' ';')");
         sb.AppendLine("if [ -z \"$icu_lib\" ]; then icu_lib=$(find /usr/lib /lib -maxdepth 3 -name 'libicu*' 2>/dev/null | head -n 3 | tr '\\n' ';'); fi");
         sb.AppendLine("echo \"ICU_LIB=$icu_lib\"");
-        sb.AppendLine("dotnet --list-sdks 2>&1");
-        sb.AppendLine("dotnet nuget list source 2>&1");
+        if (checkDotnet)
+        {
+            sb.AppendLine("dotnet --list-sdks 2>&1");
+            sb.AppendLine("dotnet nuget list source 2>&1");
+        }
 
         // 7. Custom environment variable presence checks (never echo values)
         var customEnvNames = GetExpectedCustomEnvVarNames(scope);
@@ -422,6 +492,11 @@ internal static partial class EnvironmentDoctorProbe
 
     private static List<string> BuildToolsListForContext(EnvironmentDoctorContext context)
     {
+        if (context.IsBaseOnlyScope)
+        {
+            return [.. BaseCoreTools];
+        }
+
         var list = new List<string>(AllProbedTools);
         foreach (var runtimeTool in StackRuntimeTools)
         {
@@ -462,7 +537,17 @@ internal static partial class EnvironmentDoctorProbe
         string error,
         int exitCode,
         SandboxScopeDescriptor scope,
-        ExecutionTier? runtimeTier = null)
+        ExecutionTier? runtimeTier = null) =>
+        ParseOutput(output, error, exitCode, scope, runtimeTier, expectedMounts: null, context: null);
+
+    public static IReadOnlyList<EnvironmentDoctorCheckItem> ParseOutput(
+        string output,
+        string error,
+        int exitCode,
+        SandboxScopeDescriptor scope,
+        ExecutionTier? runtimeTier,
+        IReadOnlyList<EnvironmentMountInfo>? expectedMounts,
+        EnvironmentDoctorContext? context = null)
     {
         ArgumentNullException.ThrowIfNull(scope);
 
@@ -482,11 +567,28 @@ internal static partial class EnvironmentDoctorProbe
             ];
         }
 
+        var identityKv = sections.TryGetValue(IdentityMarker, out var idLinesForFlags)
+            ? ParseKeyValues(idLinesForFlags)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        var isBaseOnly =
+            context?.IsBaseOnlyScope == true ||
+            scope.ScopeKind == SandboxScopeKind.SystemNightwatch ||
+            identityKv.GetValueOrDefault(IsBaseImageKey) == "1";
+
+        var workspaceExpectedRo =
+            identityKv.TryGetValue(WorkspaceExpectedRoKey, out var expectedRoRaw)
+                ? expectedRoRaw == "1"
+                : (expectedMounts != null
+                    ? ResolveExpectedWorkspaceReadOnly(scope, expectedMounts)
+                    : scope.SecurityTier == SandboxSecurityTier.RestrictedReadOnly ||
+                      scope.ScopeKind == SandboxScopeKind.SystemNightwatch);
+
         var results = new List<EnvironmentDoctorCheckItem>();
 
         if (sections.TryGetValue(IdentityMarker, out var identityLines))
         {
-            results.Add(ParseIdentity(identityLines, scope.SecurityTier));
+            results.Add(ParseIdentity(identityLines, scope, workspaceExpectedRo));
         }
 
         if (sections.TryGetValue(TmpCachesMarker, out var storageLines))
@@ -506,12 +608,12 @@ internal static partial class EnvironmentDoctorProbe
 
         if (sections.TryGetValue(ToolsMarker, out var toolLines))
         {
-            results.Add(ParseTools(toolLines));
+            results.Add(ParseTools(toolLines, isBaseOnly));
         }
 
         if (sections.TryGetValue(IcuMarker, out var icuLines))
         {
-            results.Add(ParseIcu(icuLines));
+            results.Add(ParseIcu(icuLines, isBaseOnly));
         }
 
         if (sections.TryGetValue(CustomEnvMarker, out var customEnvLines))
@@ -647,23 +749,29 @@ internal static partial class EnvironmentDoctorProbe
         return sections;
     }
 
-    private static EnvironmentDoctorCheckItem ParseIdentity(List<string> lines, SandboxSecurityTier securityTier)
+    private static EnvironmentDoctorCheckItem ParseIdentity(
+        List<string> lines,
+        SandboxScopeDescriptor scope,
+        bool workspaceExpectedRo)
     {
         var kv = ParseKeyValues(lines);
         var uid = kv.GetValueOrDefault("UID", "unknown");
         var gid = kv.GetValueOrDefault("GID", "unknown");
         var user = kv.GetValueOrDefault("USER", "unknown");
         var home = kv.GetValueOrDefault("HOME", "unset");
-        var homeWritable = kv.GetValueOrDefault("HOME_WRITABLE", "0") == "1";
+        var homeWritable = kv.GetValueOrDefault(HomeWritableKey, "0") == "1";
         var runtimeFlavor = kv.GetValueOrDefault("RUNTIME_FLAVOR", string.Empty);
         var arch = kv.GetValueOrDefault("CONTAINER_ARCH", string.Empty);
         var isRootless = kv.GetValueOrDefault("ROOTLESS", "0") == "1";
         var isSelinux = kv.GetValueOrDefault("SELINUX", "0") == "1";
-        var hasWorkspaceWritable = kv.TryGetValue("WORKSPACE_WRITABLE", out var wsRaw);
+        var hasWorkspaceWritable = kv.TryGetValue(WorkspaceWritableKey, out var wsRaw);
         var workspaceWritable = wsRaw == "1";
+        var wsPath = kv.TryGetValue(WorkspacePathKey, out var emittedWsPath) && !string.IsNullOrWhiteSpace(emittedWsPath)
+            ? emittedWsPath
+            : scope.DefaultWorkingDirectory;
 
         var hints = new List<string>();
-        var workspaceDenied = hasWorkspaceWritable && !workspaceWritable && securityTier != SandboxSecurityTier.RestrictedReadOnly;
+        var workspaceDenied = hasWorkspaceWritable && !workspaceWritable && !workspaceExpectedRo;
         if (workspaceDenied)
         {
             if (isSelinux)
@@ -695,12 +803,14 @@ internal static partial class EnvironmentDoctorProbe
         }
         else if (workspaceDenied)
         {
-            summary = $"uid={uid} gid={gid} ({user}), /workspace is not writable{contextSuffix}. {string.Join(' ', hints)}";
+            summary = $"uid={uid} gid={gid} ({user}), {wsPath} is not writable{contextSuffix}. {string.Join(' ', hints)}";
         }
         else
         {
             var wsNote = hasWorkspaceWritable
-                ? (workspaceWritable ? ", /workspace writable" : ", /workspace read-only")
+                ? (workspaceWritable
+                    ? $", {wsPath} writable"
+                    : $", {wsPath} read-only (expected for {scope.ScopeKind})")
                 : string.Empty;
             summary = $"uid={uid} gid={gid} ({user}), HOME={home} (writable){wsNote}{contextSuffix}";
         }
@@ -922,7 +1032,7 @@ internal static partial class EnvironmentDoctorProbe
             string.Join('\n', lines));
     }
 
-    private static EnvironmentDoctorCheckItem ParseTools(List<string> lines)
+    private static EnvironmentDoctorCheckItem ParseTools(List<string> lines, bool isBaseOnly)
     {
         var kv = ParseKeyValues(lines);
         var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -935,10 +1045,13 @@ internal static partial class EnvironmentDoctorProbe
             }
         }
 
-        var missingCore = CoreTools.Where(t => string.IsNullOrWhiteSpace(found.GetValueOrDefault(t))).ToList();
-        var missingCompanion = CompanionTools
-            .Where(t => found.ContainsKey(t) && string.IsNullOrWhiteSpace(found[t]))
-            .ToList();
+        var requiredCoreTools = isBaseOnly ? BaseCoreTools : CoreTools;
+        var missingCore = requiredCoreTools.Where(t => string.IsNullOrWhiteSpace(found.GetValueOrDefault(t))).ToList();
+        var missingCompanion = isBaseOnly
+            ? []
+            : CompanionTools
+                .Where(t => found.ContainsKey(t) && string.IsNullOrWhiteSpace(found[t]))
+                .ToList();
 
         var androidCheckRequested = kv.GetValueOrDefault("ANDROID_CHECK") == "1";
         var androidWarnings = new List<string>();
@@ -1037,7 +1150,9 @@ internal static partial class EnvironmentDoctorProbe
 
         var summary = status switch
         {
-            DoctorCheckStatus.Passed => $"All core SDKs and companion tools are available on PATH{metaSuffix}.",
+            DoctorCheckStatus.Passed => isBaseOnly
+                ? $"All base container tools ({string.Join(", ", BaseCoreTools)}) are available on PATH{metaSuffix}."
+                : $"All core SDKs and companion tools are available on PATH{metaSuffix}.",
             DoctorCheckStatus.Warning => $"Core tools available{metaSuffix}; {string.Join("; ", warningDetails)}.",
             _ => $"Missing core tool(s): {string.Join(", ", missingCore)}{metaSuffix}." +
                  (warningDetails.Count > 0 ? $" {string.Join("; ", warningDetails)}." : string.Empty)
@@ -1051,7 +1166,7 @@ internal static partial class EnvironmentDoctorProbe
             string.Join('\n', lines));
     }
 
-    private static EnvironmentDoctorCheckItem ParseIcu(List<string> lines)
+    private static EnvironmentDoctorCheckItem ParseIcu(List<string> lines, bool isBaseOnly)
     {
         var kv = ParseKeyValues(lines);
         var invariant = kv.GetValueOrDefault("INVARIANT", "unset");
@@ -1078,7 +1193,7 @@ internal static partial class EnvironmentDoctorProbe
                 ? $"DOTNET_SYSTEM_GLOBALIZATION_INVARIANT={invariant} disables ICU globalization."
                 : "dotnet reported a missing ICU globalization package.";
         }
-        else if (!hasDotnetInfo)
+        else if (!isBaseOnly && !hasDotnetInfo)
         {
             status = DoctorCheckStatus.Failed;
             summary = "dotnet runtime/SDK probe failed or produced no installed SDK output.";
@@ -1091,12 +1206,14 @@ internal static partial class EnvironmentDoctorProbe
         else
         {
             status = DoctorCheckStatus.Warning;
-            summary = $"dotnet SDK probe succeeded (LANG={lang}), but libicu was not found via ldconfig/standard paths.";
+            summary = isBaseOnly
+                ? $"Base image globalization check completed (LANG={lang}), but libicu was not found via ldconfig/standard paths."
+                : $"dotnet SDK probe succeeded (LANG={lang}), but libicu was not found via ldconfig/standard paths.";
         }
 
         return new EnvironmentDoctorCheckItem(
             "Globalization",
-            ".NET & ICU Readiness",
+            isBaseOnly ? "ICU Readiness" : ".NET & ICU Readiness",
             status,
             summary,
             string.Join('\n', lines));

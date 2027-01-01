@@ -1154,4 +1154,697 @@ public class EnvironmentDiagnosticShellServiceTests
         Assert.Contains("maui-tizen", tools.Summary);
         Assert.Contains("NETSDK1147", tools.Summary);
     }
+
+    [Fact]
+    public void EnvironmentDoctorProbe_BaseImageAndSystemNightwatch_ScriptSkipsDotnetAndCompanionTools()
+    {
+        var nwTable = SandboxMountTable.ForNightwatch(
+            hostNcfLogsPath: "/host/logs",
+            wslNcfLogsPath: "/host/logs",
+            hostSkillsPath: "/host/skills",
+            wslSkillsPath: "/host/skills");
+        var nwScope = SandboxScopeDescriptor.ForNightwatch(
+            nwTable,
+            executionMode: ExecutionMode.ContainerSandbox,
+            securityTier: SandboxSecurityTier.RestrictedReadOnly,
+            containerImage: ContainerStackImageBuilder.BaseImageTag);
+
+        var nwCtx = EnvironmentDoctorContext.Empty with
+        {
+            ContainerImage = ContainerStackImageBuilder.BaseImageTag,
+            IsBaseImage = true,
+            ScopeKind = SandboxScopeKind.SystemNightwatch
+        };
+
+        Assert.False(nwCtx.HasStack(CodeStack.DotNet));
+        Assert.False(nwCtx.HasStack(CodeStack.Node));
+
+        var nwScript = EnvironmentDoctorProbe.BuildScript(
+            nwScope,
+            [new EnvironmentMountInfo("/host/logs", "/nightcodeforge/ncf-logs", IsReadOnly: true)],
+            ExecutionTier.ContainerSandbox,
+            nwCtx,
+            isWindowsOverride: false);
+
+        Assert.Contains("IS_BASE_IMAGE=1", nwScript);
+        Assert.Contains("WORKSPACE_PATH=/nightcodeforge", nwScript);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=1", nwScript);
+        Assert.Contains("for cmd in 'git' 'rg'; do", nwScript);
+        Assert.DoesNotContain("dotnet --info", nwScript);
+        Assert.DoesNotContain("dotnet --list-sdks", nwScript);
+        Assert.DoesNotContain("dotnet nuget list source", nwScript);
+        Assert.DoesNotContain("'csnav'", nwScript);
+        Assert.DoesNotContain("'mdfetch'", nwScript);
+        Assert.DoesNotContain("'codecondenser'", nwScript);
+        Assert.DoesNotContain("'ncf'", nwScript);
+        Assert.DoesNotContain("VER|node|", nwScript);
+
+        // Also verify base-only WorkspaceClone (IsBaseImage = true) skips dotnet probes
+        var baseWsTable = new SandboxMountTable(
+            "/workspace",
+            [new VirtualMountEntry("workspace", "/workspace", "/repo", "/repo", isReadOnly: false)]);
+        var baseWsScope = new SandboxScopeDescriptor(
+            SandboxScopeKind.WorkspaceClone,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            baseWsTable,
+            workspaceId: 5,
+            defaultWorkingDirectory: "/workspace/clone");
+        var baseWsCtx = EnvironmentDoctorContext.Empty with
+        {
+            ContainerImage = ContainerStackImageBuilder.BaseImageTag,
+            IsBaseImage = true,
+            ScopeKind = SandboxScopeKind.WorkspaceClone
+        };
+
+        var baseWsScript = EnvironmentDoctorProbe.BuildScript(
+            baseWsScope,
+            [
+                new EnvironmentMountInfo("/repo", "/workspace", IsReadOnly: false),
+                new EnvironmentMountInfo("/repo/clone", "/workspace/clone", IsReadOnly: true)
+            ],
+            ExecutionTier.ContainerSandbox,
+            baseWsCtx,
+            isWindowsOverride: false);
+
+        Assert.Contains("IS_BASE_IMAGE=1", baseWsScript);
+        Assert.Contains("WORKSPACE_PATH=/workspace/clone", baseWsScript);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=1", baseWsScript);
+        Assert.Contains("for cmd in 'git' 'rg'; do", baseWsScript);
+        Assert.DoesNotContain("dotnet --info", baseWsScript);
+        Assert.DoesNotContain("dotnet --list-sdks", baseWsScript);
+        Assert.DoesNotContain("dotnet nuget list source", baseWsScript);
+    }
+
+    [Theory]
+    [InlineData("/usr/bin/git", "/usr/bin/rg", "0", "libicuuc.so.74", DoctorCheckStatus.Passed, DoctorCheckStatus.Passed)]
+    [InlineData("/usr/bin/git", "/usr/bin/rg", "unset", "", DoctorCheckStatus.Passed, DoctorCheckStatus.Warning)]
+    [InlineData("/usr/bin/git", "/usr/bin/rg", "1", "libicuuc.so.74", DoctorCheckStatus.Passed, DoctorCheckStatus.Failed)]
+    [InlineData("/usr/bin/git", "/usr/bin/rg", "true", "libicuuc.so.74", DoctorCheckStatus.Passed, DoctorCheckStatus.Failed)]
+    [InlineData("/usr/bin/git", "", "0", "libicuuc.so.74", DoctorCheckStatus.Failed, DoctorCheckStatus.Passed)]
+    [InlineData("", "/usr/bin/rg", "0", "libicuuc.so.74", DoctorCheckStatus.Failed, DoctorCheckStatus.Passed)]
+    public void EnvironmentDoctorProbe_BaseImageAndSystemNightwatch_ParsesToolsAndIcuWithoutDotnet(
+        string gitPath,
+        string rgPath,
+        string invariant,
+        string icuLib,
+        DoctorCheckStatus expectedToolsStatus,
+        DoctorCheckStatus expectedIcuStatus)
+    {
+        var nwTable = SandboxMountTable.ForNightwatch(
+            hostNcfLogsPath: "/host/logs",
+            wslNcfLogsPath: "/host/logs",
+            hostSkillsPath: "/host/skills",
+            wslSkillsPath: "/host/skills");
+        var nwScope = SandboxScopeDescriptor.ForNightwatch(
+            nwTable,
+            executionMode: ExecutionMode.ContainerSandbox,
+            securityTier: SandboxSecurityTier.RestrictedReadOnly);
+
+        var output = $"""
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            IS_BASE_IMAGE=1
+            WORKSPACE_PATH=/nightcodeforge
+            WORKSPACE_EXPECTED_RO=1
+            WORKSPACE_WRITABLE=0
+            ===NCF_DOC:TOOLS===
+            IMAGE=ncf-agent-base:v7
+            IMAGE_FRESHNESS=Fresh
+            TOOL|git|{gitPath}
+            TOOL|rg|{rgPath}
+            ===NCF_DOC:ICU===
+            INVARIANT={invariant}
+            LANG=en_US.UTF-8
+            ICU_LIB={icuLib}
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(output, string.Empty, 0, nwScope, ExecutionTier.ContainerSandbox);
+
+        var identity = Assert.Single(items, c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Passed, identity.Status);
+        Assert.Contains("/nightcodeforge read-only (expected for SystemNightwatch)", identity.Summary);
+
+        var tools = Assert.Single(items, c => c.Category == "Toolchains");
+        Assert.Equal(expectedToolsStatus, tools.Status);
+        Assert.DoesNotContain("dotnet", tools.Summary, StringComparison.OrdinalIgnoreCase);
+
+        var icu = Assert.Single(items, c => c.Category == "Globalization");
+        Assert.Equal(expectedIcuStatus, icu.Status);
+    }
+
+    [Fact]
+    public void EnvironmentDoctorProbe_BaseImage_FailsIcuOnExplicitIcuError()
+    {
+        var nwScope = SandboxScopeDescriptor.ForNightwatch(
+            SandboxMountTable.ForNightwatch("/host/logs", "/host/logs", "/host/skills", "/host/skills"),
+            executionMode: ExecutionMode.ContainerSandbox,
+            securityTier: SandboxSecurityTier.RestrictedReadOnly);
+
+        var output = """
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            IS_BASE_IMAGE=1
+            ===NCF_DOC:ICU===
+            INVARIANT=0
+            LANG=en_US.UTF-8
+            ICU_LIB=libicuuc.so.74
+            Couldn't find a valid ICU package installed on the system.
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(output, string.Empty, 0, nwScope, ExecutionTier.ContainerSandbox);
+        var icu = Assert.Single(items, c => c.Category == "Globalization");
+        Assert.Equal(DoctorCheckStatus.Failed, icu.Status);
+    }
+
+    [Fact]
+    public void EnvironmentDoctorProbe_DotNetWorkspace_StillRequiresDotnetAndCompanionTools()
+    {
+        var table = new SandboxMountTable(
+            "/workspace",
+            [new VirtualMountEntry("workspace", "/workspace", "/repo", "/repo", isReadOnly: false)]);
+        var scope = new SandboxScopeDescriptor(
+            SandboxScopeKind.TaskWorktree,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            table,
+            workspaceId: 3,
+            taskId: 7,
+            defaultWorkingDirectory: "/workspace/task-7");
+
+        var dotnetCtx = EnvironmentDoctorContext.Empty with
+        {
+            ContainerImage = "ncf-agent-dotnet:v7",
+            Stacks = [CodeStack.DotNet],
+            IsBaseImage = false,
+            ScopeKind = SandboxScopeKind.TaskWorktree
+        };
+
+        var script = EnvironmentDoctorProbe.BuildScript(
+            scope,
+            [new EnvironmentMountInfo("/repo", "/workspace", IsReadOnly: false)],
+            ExecutionTier.ContainerSandbox,
+            dotnetCtx,
+            isWindowsOverride: false);
+
+        Assert.Contains("IS_BASE_IMAGE=0", script);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=0", script);
+        Assert.Contains("dotnet --info", script);
+        Assert.Contains("dotnet --list-sdks", script);
+        Assert.Contains("dotnet nuget list source", script);
+        Assert.Contains("'dotnet'", script);
+        Assert.Contains("'csnav'", script);
+        Assert.Contains("'mdfetch'", script);
+
+        var outputMissingDotnet = """
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            IS_BASE_IMAGE=0
+            WORKSPACE_PATH=/workspace/task-7
+            WORKSPACE_EXPECTED_RO=0
+            WORKSPACE_WRITABLE=1
+            ===NCF_DOC:TOOLS===
+            TOOL|git|/usr/bin/git
+            TOOL|rg|/usr/bin/rg
+            TOOL|dotnet|
+            TOOL|csnav|/opt/ncf-dotnet-tools/csnav
+            TOOL|mdfetch|
+            TOOL|codecondenser|/opt/ncf-dotnet-tools/codecondenser
+            TOOL|ncf|/opt/ncf-dotnet-tools/ncf
+            ===NCF_DOC:ICU===
+            INVARIANT=0
+            LANG=en_US.UTF-8
+            ICU_LIB=libicuuc.so.74
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(
+            outputMissingDotnet,
+            string.Empty,
+            0,
+            scope,
+            ExecutionTier.ContainerSandbox,
+            [new EnvironmentMountInfo("/repo", "/workspace", IsReadOnly: false)],
+            dotnetCtx);
+
+        var tools = Assert.Single(items, c => c.Category == "Toolchains");
+        Assert.Equal(DoctorCheckStatus.Failed, tools.Status);
+        Assert.Contains("dotnet", tools.Summary);
+        Assert.Contains("mdfetch", tools.Summary);
+
+        var icu = Assert.Single(items, c => c.Category == "Globalization");
+        Assert.Equal(DoctorCheckStatus.Failed, icu.Status);
+    }
+
+    [Fact]
+    public void EnvironmentDoctorProbe_WorkspaceCloneVsTaskWorktree_RespectsLongestPrefixReadOnlyMountContract()
+    {
+        var mounts = new[]
+        {
+            new EnvironmentMountInfo("/repo", "/workspace", IsReadOnly: false),
+            new EnvironmentMountInfo("/repo/clone", "/workspace/clone", IsReadOnly: true),
+            new EnvironmentMountInfo("/repo/clone/.git", "/workspace/clone/.git", IsReadOnly: false),
+            new EnvironmentMountInfo("/repo/custom-ro", "/workspace/custom-ro", IsReadOnly: true)
+        };
+
+        // 1. WorkspaceClone with nested /workspace/clone:ro passes Identity when read-only
+        var cloneScope = new SandboxScopeDescriptor(
+            SandboxScopeKind.WorkspaceClone,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            new SandboxMountTable("/workspace", [new VirtualMountEntry("clone", "/workspace/clone", "/repo/clone", "/repo/clone")]),
+            workspaceId: 1,
+            defaultWorkingDirectory: "/workspace/clone",
+            protectCloneWorkingTree: true);
+
+        var cloneScript = EnvironmentDoctorProbe.BuildScript(cloneScope, mounts, ExecutionTier.ContainerSandbox, context: null, isWindowsOverride: false);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=1", cloneScript);
+        Assert.Contains("WORKSPACE_PATH=/workspace/clone", cloneScript);
+
+        var cloneOutput = """
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            IS_BASE_IMAGE=0
+            WORKSPACE_PATH=/workspace/clone
+            WORKSPACE_EXPECTED_RO=1
+            WORKSPACE_WRITABLE=0
+            """;
+        var cloneIdentity = Assert.Single(
+            EnvironmentDoctorProbe.ParseOutput(cloneOutput, string.Empty, 0, cloneScope, ExecutionTier.ContainerSandbox, mounts),
+            c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Passed, cloneIdentity.Status);
+        Assert.Contains("/workspace/clone read-only (expected for WorkspaceClone)", cloneIdentity.Summary);
+
+        // 2. TaskWorktree (even with ProtectCloneWorkingTree = true default!) must fail on WORKSPACE_WRITABLE=0
+        var taskScope = new SandboxScopeDescriptor(
+            SandboxScopeKind.TaskWorktree,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            new SandboxMountTable("/workspace", [new VirtualMountEntry("task-7", "/workspace/task-7", "/repo/task-7", "/repo/task-7")]),
+            workspaceId: 1,
+            taskId: 7,
+            defaultWorkingDirectory: "/workspace/task-7",
+            protectCloneWorkingTree: true);
+
+        var taskScript = EnvironmentDoctorProbe.BuildScript(taskScope, mounts, ExecutionTier.ContainerSandbox, context: null, isWindowsOverride: false);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=0", taskScript);
+
+        var taskOutput = """
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            IS_BASE_IMAGE=0
+            WORKSPACE_PATH=/workspace/task-7
+            WORKSPACE_EXPECTED_RO=0
+            WORKSPACE_WRITABLE=0
+            """;
+        var taskIdentity = Assert.Single(
+            EnvironmentDoctorProbe.ParseOutput(taskOutput, string.Empty, 0, taskScope, ExecutionTier.ContainerSandbox, mounts),
+            c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Failed, taskIdentity.Status);
+        Assert.Contains("/workspace/task-7 is not writable", taskIdentity.Summary);
+
+        // 3. WorkspaceClone without nested RO mount (DefaultWorkingDirectory = /workspace, /workspace:rw) still fails on WORKSPACE_WRITABLE=0
+        var rootCloneScope = new SandboxScopeDescriptor(
+            SandboxScopeKind.WorkspaceClone,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            new SandboxMountTable("/workspace", [new VirtualMountEntry("", "/workspace", "/repo", "/repo")]),
+            workspaceId: 1,
+            defaultWorkingDirectory: "/workspace",
+            protectCloneWorkingTree: true);
+        var rootOnlyMounts = new[] { new EnvironmentMountInfo("/repo", "/workspace", IsReadOnly: false) };
+
+        var rootCloneScript = EnvironmentDoctorProbe.BuildScript(rootCloneScope, rootOnlyMounts, ExecutionTier.ContainerSandbox, context: null, isWindowsOverride: false);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=0", rootCloneScript);
+
+        var rootCloneOutput = """
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=1
+            IS_BASE_IMAGE=0
+            WORKSPACE_PATH=/workspace
+            WORKSPACE_EXPECTED_RO=0
+            WORKSPACE_WRITABLE=0
+            """;
+        var rootCloneIdentity = Assert.Single(
+            EnvironmentDoctorProbe.ParseOutput(rootCloneOutput, string.Empty, 0, rootCloneScope, ExecutionTier.ContainerSandbox, rootOnlyMounts),
+            c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Failed, rootCloneIdentity.Status);
+        Assert.Contains("/workspace is not writable", rootCloneIdentity.Summary);
+
+        // 4. Longest-prefix matching resolves /workspace/clone/.git:rw and /workspace/custom-ro:ro independently of /workspace:rw
+        var gitDirScope = cloneScope with { DefaultWorkingDirectory = "/workspace/clone/.git" };
+        var customRoScope = cloneScope with { DefaultWorkingDirectory = "/workspace/custom-ro/sub" };
+        var siblingScope = cloneScope with { DefaultWorkingDirectory = "/workspace/clone-extra" };
+        Assert.False(EnvironmentDoctorProbe.ResolveExpectedWorkspaceReadOnly(gitDirScope, mounts));
+        Assert.True(EnvironmentDoctorProbe.ResolveExpectedWorkspaceReadOnly(customRoScope, mounts));
+        Assert.False(EnvironmentDoctorProbe.ResolveExpectedWorkspaceReadOnly(siblingScope, mounts));
+    }
+
+    [Theory]
+    [InlineData(SandboxScopeKind.SystemNightwatch, SandboxSecurityTier.RestrictedReadOnly, "/nightcodeforge", true)]
+    [InlineData(SandboxScopeKind.WorkspaceClone, SandboxSecurityTier.Standard, "/workspace/clone", true)]
+    [InlineData(SandboxScopeKind.TaskWorktree, SandboxSecurityTier.Standard, "/workspace/task-7", false)]
+    public void EnvironmentDoctorProbe_UnwritableHome_FailsIdentityInEveryScope(
+        SandboxScopeKind scopeKind,
+        SandboxSecurityTier securityTier,
+        string workDir,
+        bool workspaceExpectedRo)
+    {
+        var scope = new SandboxScopeDescriptor(
+            scopeKind,
+            ExecutionMode.ContainerSandbox,
+            securityTier,
+            new SandboxMountTable(scopeKind == SandboxScopeKind.SystemNightwatch ? "/nightcodeforge" : "/workspace"),
+            workspaceId: scopeKind == SandboxScopeKind.SystemNightwatch ? null : 1,
+            taskId: scopeKind == SandboxScopeKind.TaskWorktree ? 7 : null,
+            defaultWorkingDirectory: workDir);
+
+        var output = $"""
+            ===NCF_DOC:IDENTITY===
+            UID=1000
+            GID=1000
+            USER=agent
+            HOME=/ncf-home
+            HOME_WRITABLE=0
+            WORKSPACE_PATH={workDir}
+            WORKSPACE_EXPECTED_RO={(workspaceExpectedRo ? "1" : "0")}
+            WORKSPACE_WRITABLE={(workspaceExpectedRo ? "0" : "1")}
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(output, string.Empty, 0, scope, ExecutionTier.ContainerSandbox);
+        var identity = Assert.Single(items, c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Failed, identity.Status);
+        Assert.Contains("HOME=/ncf-home is not writable", identity.Summary);
+    }
+
+    [Fact]
+    public async Task RunEnvironmentDoctorAsync_SystemNightwatchBaseContainer_PassesWithoutDotnetAndWorkspaceClonePassesWithReadOnlyClone()
+    {
+        var repo = new InMemoryWorkspaceRepository();
+        var workspace = await repo.CreateAsync(new Workspace
+        {
+            Name = "ReadOnlyCloneWs",
+            ExecutionMode = ExecutionMode.ContainerSandbox,
+            RepositoryPath = "/repos/ro-clone",
+            Ext4MirrorPath = "/home/testuser/.nightcodeforge/wks/1/clone"
+        });
+
+        var runnerMock = new Mock<IProcessRunner>();
+        string? capturedNightwatchScript = null;
+        string? capturedCloneScript = null;
+        runnerMock
+            .Setup(r => r.RunAsync(It.IsAny<ProcessStartSpec>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProcessStartSpec spec, CancellationToken _) =>
+            {
+                var args = string.Join(' ', spec.ArgumentList ?? []);
+                if (args.Contains("image inspect", StringComparison.Ordinal))
+                {
+                    return new ProcessExecutionResult(0, DateTimeOffset.UtcNow.AddDays(-1).ToString("O"), string.Empty);
+                }
+
+                return new ProcessExecutionResult(0, string.Empty, string.Empty);
+            });
+
+        runnerMock
+            .Setup(r => r.StartSession(It.IsAny<ProcessStartSpec>()))
+            .Returns((ProcessStartSpec spec) =>
+            {
+                var args = string.Join(' ', spec.ArgumentList ?? []);
+                var isNw = args.Contains("ncf-nightwatch-ro", StringComparison.Ordinal);
+                return new FakeContainerShellSession(script =>
+                {
+                    if (isNw)
+                    {
+                        capturedNightwatchScript = script;
+                        return """
+                            ===NCF_DOC:IDENTITY===
+                            UID=1000
+                            GID=1000
+                            USER=agent
+                            HOME=/ncf-home
+                            HOME_WRITABLE=1
+                            IS_BASE_IMAGE=1
+                            WORKSPACE_PATH=/nightcodeforge
+                            WORKSPACE_EXPECTED_RO=1
+                            WORKSPACE_WRITABLE=0
+                            ===NCF_DOC:GIT===
+                            GIT_SKIPPED=nightwatch
+                            ===NCF_DOC:TOOLS===
+                            IMAGE=ncf-agent-base:v7
+                            IMAGE_FRESHNESS=Fresh
+                            TOOL|git|/usr/bin/git
+                            TOOL|rg|/usr/bin/rg
+                            ===NCF_DOC:ICU===
+                            INVARIANT=0
+                            LANG=en_US.UTF-8
+                            ICU_LIB=libicuuc.so.74
+                            """;
+                    }
+
+                    capturedCloneScript = script;
+                    return """
+                        ===NCF_DOC:IDENTITY===
+                        UID=1000
+                        GID=1000
+                        USER=agent
+                        HOME=/ncf-home
+                        HOME_WRITABLE=1
+                        IS_BASE_IMAGE=0
+                        WORKSPACE_PATH=/workspace/clone
+                        WORKSPACE_EXPECTED_RO=1
+                        WORKSPACE_WRITABLE=0
+                        ===NCF_DOC:TOOLS===
+                        IMAGE=ncf-agent-dotnet:v7
+                        IMAGE_FRESHNESS=Fresh
+                        TOOL|git|/usr/bin/git
+                        TOOL|rg|/usr/bin/rg
+                        TOOL|dotnet|/usr/share/dotnet/dotnet
+                        TOOL|csnav|/opt/ncf-dotnet-tools/csnav
+                        TOOL|mdfetch|/opt/ncf-dotnet-tools/mdfetch
+                        TOOL|codecondenser|/opt/ncf-dotnet-tools/codecondenser
+                        TOOL|ncf|/opt/ncf-dotnet-tools/ncf
+                        ===NCF_DOC:ICU===
+                        INVARIANT=0
+                        LANG=en_US.UTF-8
+                        ICU_LIB=libicuuc.so.74
+                        10.0.100 [/usr/share/dotnet/sdk]
+                        """;
+                });
+            });
+
+        var telemetry = CreateTelemetryService();
+        var factory = CreateContainerFactory(runnerMock.Object, telemetry);
+
+        var baseSpec = new ContainerStackImageSpec(
+            ContainerStackImageBuilder.BaseImageTag,
+            [],
+            new Dictionary<string, string>(),
+            [],
+            IncludePlaywrightDeps: false,
+            IncludeAndroidSdk: false,
+            Platform: null,
+            TargetArchitecture: "amd64",
+            CustomDockerfilePath: null,
+            IsBaseImage: true,
+            ExtraPathDirectories: [],
+            StackEnvironmentVariables: new Dictionary<string, string>());
+
+        var dotnetSpec = baseSpec with
+        {
+            ImageTag = "ncf-agent-dotnet:v7",
+            Stacks = [CodeStack.DotNet],
+            IsBaseImage = false
+        };
+
+        var envProviderMock = new Mock<IExecutionEnvironmentProvider>();
+        envProviderMock
+            .Setup(p => p.GetEnvironmentAsync(It.IsAny<SandboxScopeDescriptor>(), It.IsAny<CancellationToken>()))
+            .Returns<SandboxScopeDescriptor, CancellationToken>((scope, _) =>
+            {
+                var isNw = scope.ScopeKind == SandboxScopeKind.SystemNightwatch;
+                var opts = new ContainerExecutorOptions
+                {
+                    Scope = scope,
+                    ContainerNameOrId = isNw ? "ncf-nightwatch-ro" : "ncf-ro-clone",
+                    ContainerImage = isNw ? ContainerStackImageBuilder.BaseImageTag : "ncf-agent-dotnet:v7",
+                    HostWorkspacePath = isNw ? null : "/home/testuser/.nightcodeforge/wks/1",
+                    ContainerWorkspacePath = "/workspace",
+                    CanonicalClonePath = isNw ? null : "/home/testuser/.nightcodeforge/wks/1/clone",
+                    DefaultWorkingDirectory = isNw ? "/nightcodeforge" : "/workspace/clone",
+                    ProtectCloneWorkingTree = true,
+                    IsRestrictedReadOnly = isNw,
+                    ResolvedStackImageSpec = isNw ? baseSpec : dotnetSpec
+                };
+                return Task.FromResult<IExecutionEnvironment>(new NightCodeForgeContainerExecutor(
+                    opts,
+                    runnerMock.Object,
+                    NullLogger<NightCodeForgeContainerExecutor>.Instance,
+                    Mock.Of<IHostUserIdentityResolver>(),
+                    telemetry));
+            });
+
+        var service = CreateService(repo, envProviderMock.Object, factory, telemetry);
+
+        // 1. SystemNightwatch base container
+        var nwChecks = await service.RunEnvironmentDoctorAsync(new EnvironmentDiagnosticTarget(
+            WorkspaceId: null,
+            ScopeKindOverride: SandboxScopeKind.SystemNightwatch));
+        Assert.DoesNotContain(nwChecks, c => c.Status == DoctorCheckStatus.Failed);
+        Assert.NotNull(capturedNightwatchScript);
+        Assert.Contains("IS_BASE_IMAGE=1", capturedNightwatchScript);
+        Assert.DoesNotContain("dotnet --list-sdks", capturedNightwatchScript);
+        Assert.Equal(DoctorCheckStatus.Passed, Assert.Single(nwChecks, c => c.Category == "Toolchains").Status);
+        Assert.Equal(DoctorCheckStatus.Passed, Assert.Single(nwChecks, c => c.Category == "Globalization").Status);
+
+        // 2. WorkspaceClone with ProtectCloneWorkingTree = true (/workspace:rw, /workspace/clone:ro)
+        var cloneChecks = await service.RunEnvironmentDoctorAsync(new EnvironmentDiagnosticTarget(
+            WorkspaceId: workspace.Id,
+            ScopeKindOverride: SandboxScopeKind.WorkspaceClone));
+        Assert.DoesNotContain(cloneChecks, c => c.Status == DoctorCheckStatus.Failed);
+        Assert.NotNull(capturedCloneScript);
+        Assert.Contains("WORKSPACE_EXPECTED_RO=1", capturedCloneScript);
+        var cloneIdentity = Assert.Single(cloneChecks, c => c.Category == "Identity");
+        Assert.Equal(DoctorCheckStatus.Passed, cloneIdentity.Status);
+        Assert.Contains("/workspace/clone read-only (expected for WorkspaceClone)", cloneIdentity.Summary);
+    }
+
+    private sealed class FakeContainerShellSession : IProcessStreamSession
+    {
+        private readonly System.Collections.Concurrent.BlockingCollection<string> _stdoutQueue = new();
+        private readonly System.Text.StringBuilder _commandBuffer = new();
+        private readonly Func<string, string> _respond;
+        private bool _disposed;
+
+        public FakeContainerShellSession(Func<string, string> respond)
+        {
+            _respond = respond;
+            StandardInput = new StreamWriter(new CallbackStream(OnStdinWrite), new System.Text.UTF8Encoding(false))
+            {
+                AutoFlush = true,
+                NewLine = "\n"
+            };
+            StandardOutput = new StreamReader(new QueueReadStream(_stdoutQueue), new System.Text.UTF8Encoding(false));
+            StandardError = new StreamReader(Stream.Null, new System.Text.UTF8Encoding(false));
+        }
+
+        public int? ExitCode => _disposed ? 0 : null;
+        public bool HasExited => _disposed;
+        public StreamWriter StandardInput { get; }
+        public StreamReader StandardOutput { get; }
+        public StreamReader StandardError { get; }
+
+        private void OnStdinWrite(string chunk)
+        {
+            _commandBuffer.Append(chunk);
+            var text = _commandBuffer.ToString();
+            var match = System.Text.RegularExpressions.Regex.Match(
+                text,
+                @"echo\s+""(__NCF_SENTINEL_[0-9a-fA-F]{32}__)\s+\$\?""");
+            if (!match.Success)
+            {
+                return;
+            }
+
+            var sentinel = match.Groups[1].Value;
+            var payload = _respond(text);
+            _commandBuffer.Clear();
+            _stdoutQueue.Add(payload + "\n" + sentinel + " 0\n");
+        }
+
+        public async IAsyncEnumerable<ProcessStreamChunk> ReadAllAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public Task<int> WaitForExitAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
+
+        public void Kill()
+        {
+            _disposed = true;
+            _stdoutQueue.CompleteAdding();
+        }
+
+        public void Dispose() => Kill();
+
+        public ValueTask DisposeAsync()
+        {
+            Kill();
+            return ValueTask.CompletedTask;
+        }
+
+        private sealed class CallbackStream(Action<string> onWrite) : Stream
+        {
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => 0;
+            public override long Position { get => 0; set { } }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) =>
+                onWrite(System.Text.Encoding.UTF8.GetString(buffer, offset, count));
+        }
+
+        private sealed class QueueReadStream(System.Collections.Concurrent.BlockingCollection<string> queue) : Stream
+        {
+            private byte[] _pending = [];
+            private int _offset;
+
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => 0;
+            public override long Position { get => 0; set { } }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_offset >= _pending.Length)
+                {
+                    if (!queue.TryTake(out var next, Timeout.Infinite))
+                    {
+                        return 0;
+                    }
+
+                    _pending = System.Text.Encoding.UTF8.GetBytes(next);
+                    _offset = 0;
+                }
+
+                var toCopy = Math.Min(count, _pending.Length - _offset);
+                Array.Copy(_pending, _offset, buffer, offset, toCopy);
+                _offset += toCopy;
+                return toCopy;
+            }
+        }
+    }
 }

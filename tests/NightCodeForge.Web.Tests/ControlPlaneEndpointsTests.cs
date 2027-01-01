@@ -365,17 +365,20 @@ public sealed class ControlPlaneEndpointsTests : IDisposable
         using (var doc = JsonDocument.Parse(sysDoctorBody))
         {
             Assert.Equal("SystemNightwatch", doc.RootElement.GetProperty("scopeKind").GetString());
+            Assert.True(doc.RootElement.GetProperty("isHealthy").GetBoolean());
         }
 
         using (var doc = JsonDocument.Parse(await (await client.GetAsync($"/api/v1/diagnostics/doctor?workspaceId={seed.WorkspaceId}")).Content.ReadAsStringAsync()))
         {
             Assert.Equal("WorkspaceClone", doc.RootElement.GetProperty("scopeKind").GetString());
+            Assert.True(doc.RootElement.GetProperty("isHealthy").GetBoolean());
         }
 
         using (var doc = JsonDocument.Parse(await (await client.GetAsync($"/api/v1/diagnostics/doctor?taskId={seed.ChildTaskId}")).Content.ReadAsStringAsync()))
         {
             Assert.Equal("TaskWorktree", doc.RootElement.GetProperty("scopeKind").GetString());
             Assert.Equal(seed.WorkspaceId, doc.RootElement.GetProperty("workspaceId").GetInt32());
+            Assert.True(doc.RootElement.GetProperty("isHealthy").GetBoolean());
         }
 
         await AssertErrorEnvelopeAsync(

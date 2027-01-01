@@ -290,7 +290,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         var env = await _environmentProvider.GetEnvironmentAsync(scope, cancellationToken);
         var enrichedScope = ResolveEnrichedScope(scope, env);
         var expectedMounts = ResolveConfiguredMounts(enrichedScope, env);
-        var doctorContext = await BuildDoctorContextAsync(env, cancellationToken);
+        var doctorContext = await BuildDoctorContextAsync(env, enrichedScope, cancellationToken);
 
         var script = EnvironmentDoctorProbe.BuildScript(enrichedScope, expectedMounts, env.Tier, doctorContext);
         var probeTarget = target with
@@ -300,7 +300,14 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         };
 
         var result = await ExecuteCommandAsync(probeTarget, script, cancellationToken);
-        var checks = EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, enrichedScope, env.Tier).ToList();
+        var checks = EnvironmentDoctorProbe.ParseOutput(
+            result.Output,
+            result.Error,
+            result.ExitCode,
+            enrichedScope,
+            env.Tier,
+            expectedMounts,
+            doctorContext).ToList();
 
         if (env is NightCodeForgeContainerExecutor ||
             env.Tier == ExecutionTier.ContainerSandbox ||
@@ -386,11 +393,16 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
 
     private static async Task<EnvironmentDoctorContext> BuildDoctorContextAsync(
         IExecutionEnvironment env,
+        SandboxScopeDescriptor enrichedScope,
         CancellationToken cancellationToken)
     {
         if (env is not NightCodeForgeContainerExecutor containerExecutor)
         {
-            return EnvironmentDoctorContext.Empty;
+            return EnvironmentDoctorContext.Empty with
+            {
+                IsBaseImage = enrichedScope.ScopeKind == SandboxScopeKind.SystemNightwatch,
+                ScopeKind = enrichedScope.ScopeKind
+            };
         }
 
         var opts = containerExecutor.Options;
@@ -419,7 +431,9 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
             IncludeAcpTools: includeAcpTools,
             IncludeGeminiConfig: includeGeminiConfig,
             IncludeCargoCache: includeCargoCache,
-            ImageCreatedAtUtc: imageCreatedAtUtc);
+            ImageCreatedAtUtc: imageCreatedAtUtc,
+            IsBaseImage: spec?.IsBaseImage == true || enrichedScope.ScopeKind == SandboxScopeKind.SystemNightwatch,
+            ScopeKind: enrichedScope.ScopeKind);
     }
 
     public async Task RecreateEnvironmentContainerAsync(
