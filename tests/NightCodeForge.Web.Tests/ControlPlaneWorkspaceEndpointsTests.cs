@@ -308,4 +308,46 @@ public sealed class ControlPlaneWorkspaceEndpointsTests : IDisposable
     {
         public void RunTask(int taskId) { _ = taskId; }
     }
+
+    [Fact]
+    public async Task Probe_SurfacesSubmoduleFields_AndRedactsCredentialsInSubmoduleWarning()
+    {
+        await using var ctx = await ControlPlaneStep1268CTestHost.CreateAsync(isStandby: true);
+        using var client = ctx.CreateAuthorizedClient(ctx.GetDefaultKey());
+
+        ctx.ProvisioningService
+            .Setup(p => p.ProbeRepositoryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RepositoryProbeResult(
+                Exists: true,
+                IsGitRepository: true,
+                SuggestedName: "sub-demo",
+                AvailableBranches: ["main"],
+                DetectedBaseBranch: "main",
+                DetectedTechStack: ".NET",
+                HasAgentsMarkdown: false,
+                WarningMessage: null,
+                CanonicalPath: _repoDir,
+                RemoteUrls: [],
+                HasSubmodules: true,
+                SubmoduleCount: 2,
+                UninitializedSubmoduleCount: 1,
+                DirtySubmoduleCount: 1,
+                SubmoduleWarning: "Failed cloning https://user:ghp_SUBMODSECRET999@github.com/org/sub.git"));
+
+        var resp = await client.PostAsync(
+            "/api/v1/workspaces/probe",
+            ControlPlaneStep1268CTestHost.JsonBody($$"""{"path":{{JsonSerializer.Serialize(_repoDir)}}}"""));
+
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var body = await resp.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("ghp_SUBMODSECRET999", body, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", body, StringComparison.Ordinal);
+
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("hasSubmodules").GetBoolean());
+        Assert.Equal(2, root.GetProperty("submoduleCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("uninitializedSubmoduleCount").GetInt32());
+        Assert.Equal(1, root.GetProperty("dirtySubmoduleCount").GetInt32());
+    }
 }

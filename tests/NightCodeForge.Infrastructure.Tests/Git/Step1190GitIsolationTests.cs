@@ -8,6 +8,7 @@ using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Data;
 using NightCodeForge.Infrastructure.Execution;
 using NightCodeForge.Infrastructure.Git;
@@ -344,6 +345,7 @@ public sealed class Step1190GitIsolationTests : IDisposable
             Mock.Of<IWorkspacePathResolver>(),
             Mock.Of<IWslMetadataService>(),
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance)
         {

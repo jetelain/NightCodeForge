@@ -506,7 +506,12 @@ public sealed record WorkspaceProbeResponseDto(
     [property: JsonPropertyName("hasAgentsMarkdown")] bool HasAgentsMarkdown,
     [property: JsonPropertyName("hasUnbornHead")] bool HasUnbornHead,
     [property: JsonPropertyName("warningMessage")] string? WarningMessage,
-    [property: JsonPropertyName("lineEndingRecommendation")] string? LineEndingRecommendation);
+    [property: JsonPropertyName("lineEndingRecommendation")] string? LineEndingRecommendation,
+    [property: JsonPropertyName("hasSubmodules")] bool HasSubmodules = false,
+    [property: JsonPropertyName("submoduleCount")] int SubmoduleCount = 0,
+    [property: JsonPropertyName("uninitializedSubmoduleCount")] int UninitializedSubmoduleCount = 0,
+    [property: JsonPropertyName("dirtySubmoduleCount")] int DirtySubmoduleCount = 0,
+    [property: JsonPropertyName("submoduleWarning")] string? SubmoduleWarning = null);
 
 public sealed record CreateWorkspaceRequestDto(
     [property: JsonPropertyName("path")] string Path,

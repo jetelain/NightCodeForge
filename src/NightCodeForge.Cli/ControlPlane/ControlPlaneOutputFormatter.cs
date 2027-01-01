@@ -526,6 +526,14 @@ public static class ControlPlaneOutputFormatter
         {
             sb.AppendLine($"  Remotes: {string.Join(", ", dto.RemoteUrls)}");
         }
+        if (dto.HasSubmodules || dto.SubmoduleCount > 0)
+        {
+            sb.AppendLine($"  Submodules: {dto.SubmoduleCount} declared | Uninitialized: {dto.UninitializedSubmoduleCount} | Dirty/Mismatched: {dto.DirtySubmoduleCount}");
+        }
+        if (!string.IsNullOrWhiteSpace(dto.SubmoduleWarning))
+        {
+            sb.AppendLine($"  Submodule Warning: {dto.SubmoduleWarning}");
+        }
         if (!string.IsNullOrWhiteSpace(dto.WarningMessage))
         {
             sb.AppendLine($"  Warning: {dto.WarningMessage}");

@@ -855,4 +855,126 @@ public class WorkspaceProvisioningServiceTests : IDisposable
     }
 
     #endregion
+
+    #region Step 12.74 Submodule Probe Tests
+
+    [Fact]
+    public async Task ProbeRepositoryAsync_EmptyGitModules_ReturnsHealthyWithNoSubmoduleWarning()
+    {
+        var repoDir = Path.Combine(_tempDir, "empty-submodules-repo");
+        Directory.CreateDirectory(repoDir);
+        Directory.CreateDirectory(Path.Combine(repoDir, ".git"));
+        await File.WriteAllTextAsync(Path.Combine(repoDir, ".gitmodules"), "# empty\n   \n");
+
+        var calledSubmodule = false;
+        _gitCliRunner.ExecuteHandler = (_, args) =>
+        {
+            var argList = args.ToList();
+            if (argList.Contains("submodule"))
+            {
+                calledSubmodule = true;
+            }
+            if (argList.Contains("branch"))
+            {
+                return new GitCommandResult(0, "main\n", "", TimeSpan.Zero);
+            }
+            return new GitCommandResult(0, "", "", TimeSpan.Zero);
+        };
+
+        var result = await _service.ProbeRepositoryAsync(repoDir);
+
+        Assert.False(calledSubmodule);
+        Assert.False(result.HasSubmodules);
+        Assert.Equal(0, result.SubmoduleCount);
+        Assert.Equal(0, result.UninitializedSubmoduleCount);
+        Assert.Equal(0, result.DirtySubmoduleCount);
+        Assert.Null(result.SubmoduleWarning);
+    }
+
+    [Fact]
+    public async Task ProbeRepositoryAsync_InitializedSubmodules_ReportsCountWithNoWarning_AndUsesNoFsMonitor()
+    {
+        var repoDir = Path.Combine(_tempDir, "init-submodules-repo");
+        Directory.CreateDirectory(repoDir);
+        Directory.CreateDirectory(Path.Combine(repoDir, ".git"));
+        await File.WriteAllTextAsync(
+            Path.Combine(repoDir, ".gitmodules"),
+            "[submodule \"libs/core\"]\n\tpath = libs/core\n\turl = ../core.git\n");
+
+        IReadOnlyList<string>? capturedSubmoduleArgs = null;
+        _gitCliRunner.ExecuteHandler = (_, args) =>
+        {
+            var argList = args.ToList();
+            if (argList.Contains("submodule"))
+            {
+                capturedSubmoduleArgs = argList;
+                return new GitCommandResult(
+                    0,
+                    " 1111111111111111111111111111111111111111 libs/core (v1.0)\n" +
+                    " 2222222222222222222222222222222222222222 libs/core/deps/nested (v1.0)\n",
+                    "",
+                    TimeSpan.Zero);
+            }
+            if (argList.Contains("branch"))
+            {
+                return new GitCommandResult(0, "main\n", "", TimeSpan.Zero);
+            }
+            return new GitCommandResult(0, "", "", TimeSpan.Zero);
+        };
+
+        var result = await _service.ProbeRepositoryAsync(repoDir);
+
+        Assert.NotNull(capturedSubmoduleArgs);
+        Assert.Contains("-c", capturedSubmoduleArgs);
+        Assert.Contains("core.fsmonitor=false", capturedSubmoduleArgs);
+        Assert.True(result.HasSubmodules);
+        Assert.Equal(2, result.SubmoduleCount);
+        Assert.Equal(0, result.UninitializedSubmoduleCount);
+        Assert.Equal(0, result.DirtySubmoduleCount);
+        Assert.Null(result.SubmoduleWarning);
+    }
+
+    [Fact]
+    public async Task ProbeRepositoryAsync_UninitializedAndDirtySubmodules_ReportsCountsAndWarning()
+    {
+        var repoDir = Path.Combine(_tempDir, "mixed-submodules-repo");
+        Directory.CreateDirectory(repoDir);
+        Directory.CreateDirectory(Path.Combine(repoDir, ".git"));
+        await File.WriteAllTextAsync(
+            Path.Combine(repoDir, ".gitmodules"),
+            "[submodule \"libs/a\"]\n\tpath = libs/a\n\turl = ../a.git\n" +
+            "[submodule \"libs/b\"]\n\tpath = libs/b\n\turl = ../b.git\n");
+
+        _gitCliRunner.ExecuteHandler = (_, args) =>
+        {
+            var argList = args.ToList();
+            if (argList.Contains("submodule"))
+            {
+                return new GitCommandResult(
+                    0,
+                    "-1111111111111111111111111111111111111111 libs/a\n" +
+                    "+2222222222222222222222222222222222222222 libs/b (v2.0)\n",
+                    "",
+                    TimeSpan.Zero);
+            }
+            if (argList.Contains("branch"))
+            {
+                return new GitCommandResult(0, "main\n", "", TimeSpan.Zero);
+            }
+            return new GitCommandResult(0, "", "", TimeSpan.Zero);
+        };
+
+        var result = await _service.ProbeRepositoryAsync(repoDir);
+
+        Assert.True(result.HasSubmodules);
+        Assert.Equal(2, result.SubmoduleCount);
+        Assert.Equal(1, result.UninitializedSubmoduleCount);
+        Assert.Equal(1, result.DirtySubmoduleCount);
+        Assert.NotNull(result.SubmoduleWarning);
+        Assert.Contains("libs/a", result.SubmoduleWarning);
+        Assert.Contains("libs/b", result.SubmoduleWarning);
+        Assert.Contains("git submodule update --init --recursive", result.SubmoduleWarning);
+    }
+
+    #endregion
 }

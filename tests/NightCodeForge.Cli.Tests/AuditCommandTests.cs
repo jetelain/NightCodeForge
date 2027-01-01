@@ -569,4 +569,213 @@ public class SampleTests {
             Directory.Delete(tempDir, true);
         }
     }
+
+    [Fact]
+    public async Task AuditCommand_EmptyGitModules_RemainsHealthyWithoutCallingGitSubmodule()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-empty-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+        await File.WriteAllTextAsync(Path.Combine(tempDir, ".gitmodules"), "# comment only\n   \n");
+
+        var runner = CreateCleanProcessRunner();
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(0, exitCode);
+            runner.Verify(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("submodule status")),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_UninitializedSubmodule_ReturnsBlockerWithRemediation()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-uninit-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(tempDir, ".gitmodules"),
+            "[submodule \"libs/core\"]\n\tpath = libs/core\n\turl = ../core.git\n");
+
+        var runner = CreateCleanProcessRunner();
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("submodule status --recursive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "-1111111111111111111111111111111111111111 libs/core\n", ""));
+
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(2, exitCode);
+            var report = await File.ReadAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "audit-report.md"));
+            Assert.Contains("Uninitialized submodules", report);
+            Assert.Contains("libs/core", report);
+            Assert.Contains("git submodule update --init --recursive", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_PointerMismatchedSubmodule_ReturnsWarningWithRemediation()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-dirty-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(tempDir, ".gitmodules"),
+            "[submodule \"libs/core\"]\n\tpath = libs/core\n\turl = ../core.git\n");
+
+        var runner = CreateCleanProcessRunner();
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("submodule status --recursive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "+2222222222222222222222222222222222222222 libs/core (v1.1)\n", ""));
+        // git status --porcelain reports unstaged modification for pointer-mismatched submodule
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("status --porcelain")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, " M libs/core\n", ""));
+
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(1, exitCode); // Warning, NOT Blocker
+            var report = await File.ReadAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "audit-report.md"));
+            Assert.Contains("Submodule pointer mismatch", report);
+            Assert.Contains("libs/core", report);
+            Assert.Contains("git submodule update --init --recursive", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_ConflictedSubmodule_ReturnsBlockerWithRemediation()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-conflict-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(tempDir, ".gitmodules"),
+            "[submodule \"libs/core\"]\n\tpath = libs/core\n\turl = ../core.git\n");
+
+        var runner = CreateCleanProcessRunner();
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("submodule status --recursive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, "U3333333333333333333333333333333333333333 libs/core\n", ""));
+
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(2, exitCode);
+            var report = await File.ReadAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "audit-report.md"));
+            Assert.Contains("Submodule merge conflicts", report);
+            Assert.Contains("libs/core", report);
+            Assert.Contains("git submodule update --init --recursive", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_NestedSubmodulePointerMismatch_ReturnsWarningInsteadOfDirtyBlocker()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-nested-dirty-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(tempDir, ".gitmodules"),
+            "[submodule \"libs/outer\"]\n\tpath = libs/outer\n\turl = ../outer.git\n");
+
+        var runner = CreateCleanProcessRunner();
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("submodule status --recursive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(
+                0,
+                " 1111111111111111111111111111111111111111 libs/outer (v1.0)\n" +
+                "+2222222222222222222222222222222222222222 libs/outer/deps/inner (v2.0)\n",
+                ""));
+        // Git reports the enclosing declared submodule as modified when a nested submodule drifts.
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("status --porcelain")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, " M libs/outer\n", ""));
+
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(1, exitCode); // Warning, NOT Blocker
+            var report = await File.ReadAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "audit-report.md"));
+            Assert.Contains("Submodule pointer mismatch", report);
+            Assert.Contains("libs/outer/deps/inner", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
+
+    [Fact]
+    public async Task AuditCommand_QuotedSpacePathSubmoduleDrift_ReturnsWarningInsteadOfDirtyBlocker()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "ncf-audit-space-sub-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        SetupHealthyWorkspace(tempDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(tempDir, ".gitmodules"),
+            "[submodule \"libs/my lib\"]\n\tpath = libs/my lib\n\turl = ../my-lib.git\n");
+
+        var runner = CreateCleanProcessRunner();
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("submodule status --recursive")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(
+                0,
+                "+2222222222222222222222222222222222222222 libs/my lib (v2.0)\n",
+                ""));
+        runner.Setup(r => r.RunAsync(
+                It.Is<ProcessStartSpec>(s => s.Arguments != null && s.Arguments.Contains("status --porcelain")),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ProcessExecutionResult(0, " M \"libs/my lib\"\n", ""));
+
+        var cmd = new AuditCommand(runner.Object);
+
+        try
+        {
+            var exitCode = await cmd.ExecuteAsync(new AuditOptions { TargetPath = tempDir });
+            Assert.Equal(1, exitCode); // Warning, NOT Blocker
+            var report = await File.ReadAllTextAsync(Path.Combine(tempDir, ".nightcodeforge", "audit-report.md"));
+            Assert.Contains("Submodule pointer mismatch", report);
+            Assert.Contains("libs/my lib", report);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, true);
+        }
+    }
 }

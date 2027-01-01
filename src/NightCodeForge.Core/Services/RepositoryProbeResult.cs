@@ -17,4 +17,9 @@ public record RepositoryProbeResult(
     string? LineEndingRecommendation = null,
     bool HasUnbornHead = false,
     string? CanonicalPath = null,
-    IReadOnlyList<string>? RemoteUrls = null);
+    IReadOnlyList<string>? RemoteUrls = null,
+    bool HasSubmodules = false,
+    int SubmoduleCount = 0,
+    int UninitializedSubmoduleCount = 0,
+    int DirtySubmoduleCount = 0,
+    string? SubmoduleWarning = null);

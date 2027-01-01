@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 
 namespace NightCodeForge.Infrastructure.Git;
@@ -104,6 +105,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             {
                 _logger.LogInformation("Worktree for ForgeTask #{TaskId} is already registered at '{WorktreePath}'", taskId, worktreePath);
                 await EnsureWorktreeExcludedAsync(canonicalPath, workspace.WslDistribution, cancellationToken);
+                await HydrateWorktreeSubmodulesAsync(canonicalPath, worktreePath, workspace.WslDistribution, cancellationToken, onlyInitializeMissing: true);
                 await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
                 return worktreePath;
             }
@@ -194,7 +196,10 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             _logger.LogDebug(ex, "Unsetting extensions.relativeworktrees in '{CanonicalPath}' ignored (not configured)", canonicalPath);
         }
 
-        // Verify and enforce bidirectional relative paths for the worktree
+        // Hydrate declared Git submodules recursively using canonical mirror object stores when available
+        await HydrateWorktreeSubmodulesAsync(canonicalPath, worktreePath, workspace.WslDistribution, cancellationToken);
+
+        // Verify and enforce bidirectional relative paths for the worktree and its submodules
         await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
 
         _logger.LogInformation("Successfully created worktree for ForgeTask #{TaskId} at '{WorktreePath}'", taskId, worktreePath);
@@ -325,6 +330,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             _logger.LogDebug(ex, "Unsetting extensions.relativeworktrees in '{CanonicalPath}' ignored (not configured)", canonicalPath);
         }
 
+        await HydrateWorktreeSubmodulesAsync(canonicalPath, worktreePath, workspace.WslDistribution, cancellationToken);
         await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
 
         _logger.LogInformation("Successfully created detached verification worktree for task #{TaskId} at '{WorktreePath}' pinned to '{TargetRef}'", taskId, worktreePath, targetRef);
@@ -344,9 +350,26 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     }
 
     /// <inheritdoc />
-    public async Task EnsureWorktreeRelativePathsAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default)
+    public Task EnsureWorktreeRelativePathsAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(workspace);
+        var worktreePath = GetWorktreePath(workspace, taskId);
+        return EnsureWorktreeRelativePathsForDirectoryAsync(workspace, $"task-{taskId}", worktreePath, cancellationToken);
+    }
+
+    /// <summary>
+    /// Normalizes bidirectional worktree <c>.git</c>/<c>gitdir</c> pointers and recursive submodule
+    /// <c>.git</c>/<c>core.worktree</c> entries for any worktree directory name (not restricted to <c>task-{id}</c>).
+    /// </summary>
+    internal async Task EnsureWorktreeRelativePathsForDirectoryAsync(
+        Workspace workspace,
+        string worktreeDirName,
+        string worktreePath,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreeDirName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreePath);
 
         string canonicalPath;
         try
@@ -358,8 +381,6 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             _logger.LogWarning(ex, "Cannot normalize relative worktree paths: canonical path not found for Workspace #{WorkspaceId}", workspace.Id);
             return;
         }
-
-        var worktreePath = GetWorktreePath(workspace, taskId);
 
         var normWorktree = worktreePath.Replace('\\', '/').TrimEnd('/');
         var normCanonical = canonicalPath.Replace('\\', '/').TrimEnd('/');
@@ -374,15 +395,15 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         if (isSibling)
         {
-            // Sibling layout: ~/.nightcodeforge/wks/{id}/clone and ~/.nightcodeforge/wks/{id}/task-{id}
-            targetGitDir = $"../{cloneDirName}/.git/worktrees/task-{taskId}";
-            reverseGitDir = $"../../../../task-{taskId}/.git";
+            // Sibling layout: ~/.nightcodeforge/wks/{id}/clone and ~/.nightcodeforge/wks/{id}/<worktreeDirName>
+            targetGitDir = $"../{cloneDirName}/.git/worktrees/{worktreeDirName}";
+            reverseGitDir = $"../../../../{worktreeDirName}/.git";
         }
         else
         {
-            // Child layout fallback: <canonical>/task-{id}
-            targetGitDir = $"../.git/worktrees/task-{taskId}";
-            reverseGitDir = $"../../../task-{taskId}/.git";
+            // Child layout fallback: <canonical>/<worktreeDirName>
+            targetGitDir = $"../.git/worktrees/{worktreeDirName}";
+            reverseGitDir = $"../../../{worktreeDirName}/.git";
         }
 
         // 1. Forward pointer in worktree: <worktree>/.git
@@ -407,8 +428,8 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                     }
 
                     await File.WriteAllTextAsync(forwardGitFile, expectedForward, cancellationToken).ConfigureAwait(false);
-                    _logger.LogInformation("Normalized forward worktree pointer for task #{TaskId} in '{ForwardGitFile}' to relative: '{TargetGitDir}'",
-                        taskId, forwardGitFile, targetGitDir);
+                    _logger.LogInformation("Normalized forward worktree pointer for '{WorktreeDirName}' in '{ForwardGitFile}' to relative: '{TargetGitDir}'",
+                        worktreeDirName, forwardGitFile, targetGitDir);
                 }
             }
             catch (Exception ex)
@@ -417,7 +438,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             }
         }
 
-        // 2. Reverse pointer in canonical clone: <canonical>/.git/worktrees/task-{taskId}/gitdir
+        // 2. Reverse pointer in canonical clone: <canonical>/.git/worktrees/<worktreeDirName>/gitdir
         var hostCanonical = ResolveHostAccessiblePath(canonicalPath, workspace.WslDistribution);
         var gitVersion = await GetInstalledGitVersionAsync(canonicalPath, workspace.WslDistribution, cancellationToken).ConfigureAwait(false);
         var supportsRelativeWorktrees = gitVersion is not null && gitVersion >= GitRelativeWorktreeMinimumVersion;
@@ -431,7 +452,8 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             expectedReverse = $"{reverseGitDir}\n";
         }
 
-        var reverseGitDirFile = Path.Combine(hostCanonical, ".git", "worktrees", $"task-{taskId}", "gitdir");
+        string? resolvedAdminDir = null;
+        var reverseGitDirFile = Path.Combine(hostCanonical, ".git", "worktrees", worktreeDirName, "gitdir");
         if (File.Exists(reverseGitDirFile))
         {
             try
@@ -449,11 +471,12 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                     }
 
                     await File.WriteAllTextAsync(reverseGitDirFile, expectedReverse, cancellationToken).ConfigureAwait(false);
-                    _logger.LogInformation("Normalized reverse worktree pointer for task #{TaskId} in '{ReverseGitDirFile}' to: '{ExpectedReverse}'",
-                        taskId, reverseGitDirFile, expectedReverse.Trim());
+                    _logger.LogInformation("Normalized reverse worktree pointer for '{WorktreeDirName}' in '{ReverseGitDirFile}' to: '{ExpectedReverse}'",
+                        worktreeDirName, reverseGitDirFile, expectedReverse.Trim());
                 }
 
-                GitWorktreeMetadataSanitizer.EnsureWorktreeCommonDirAndLock(Path.GetDirectoryName(reverseGitDirFile)!, _logger);
+                resolvedAdminDir = Path.GetDirectoryName(reverseGitDirFile)!;
+                GitWorktreeMetadataSanitizer.EnsureWorktreeCommonDirAndLock(resolvedAdminDir, _logger);
             }
             catch (Exception ex)
             {
@@ -473,9 +496,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                         if (File.Exists(candidate))
                         {
                             var content = (await File.ReadAllTextAsync(candidate, cancellationToken).ConfigureAwait(false)).Trim();
-                            if (content.EndsWith($"/task-{taskId}/.git", StringComparison.OrdinalIgnoreCase) ||
-                                content.EndsWith($"\\task-{taskId}\\.git", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(Path.GetFileName(subDir), $"task-{taskId}", StringComparison.OrdinalIgnoreCase))
+                            if (content.EndsWith($"/{worktreeDirName}/.git", StringComparison.OrdinalIgnoreCase) ||
+                                content.EndsWith($"\\{worktreeDirName}\\.git", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(Path.GetFileName(subDir), worktreeDirName, StringComparison.OrdinalIgnoreCase))
                             {
                                 try
                                 {
@@ -489,6 +512,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                                 await File.WriteAllTextAsync(candidate, expectedReverse, cancellationToken).ConfigureAwait(false);
                                 _logger.LogInformation("Normalized discovered reverse worktree pointer in '{Candidate}' to relative: '{ReverseGitDir}'",
                                     candidate, reverseGitDir);
+                                resolvedAdminDir = subDir;
                                 GitWorktreeMetadataSanitizer.EnsureWorktreeCommonDirAndLock(subDir, _logger);
                                 break;
                             }
@@ -501,6 +525,363 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 }
             }
         }
+
+        // 3. Submodule metadata portability: normalize BOTH <worktree>/<submodule>/.git pointers AND
+        // <canonical>/.git/worktrees/<worktreeDirName>/modules/**/config core.worktree entries recursively.
+        if (resolvedAdminDir is not null)
+        {
+            try
+            {
+                var adminEntryName = Path.GetFileName(resolvedAdminDir);
+                var execAdminDir = $"{normCanonical}/.git/worktrees/{adminEntryName}";
+                GitWorktreeMetadataSanitizer.SanitizeWorktreeSubmodules(
+                    hostWorktree,
+                    resolvedAdminDir,
+                    normWorktree,
+                    execAdminDir,
+                    _logger,
+                    normalizeAbsoluteToRelative: true);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Failed to normalize submodule relative metadata for worktree '{WorktreeDirName}'", worktreeDirName);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shared submodule hydration helper for task and verification worktrees (including non-<c>task-{id}</c>
+    /// verification worktrees from Step 12.75). Uses scoped per-command <c>-c protocol.file.allow=always</c>
+    /// and <c>--reference</c> to the canonical mirror's initialized module stores when available.
+    /// </summary>
+    internal async Task HydrateWorktreeSubmodulesAsync(
+        string canonicalPath,
+        string worktreePath,
+        string? wslDistribution,
+        CancellationToken cancellationToken,
+        bool onlyInitializeMissing = false)
+    {
+        var hostWorktree = ResolveHostAccessiblePath(worktreePath, wslDistribution);
+        var gitModulesPath = Path.Combine(hostWorktree, GitSubmoduleConstants.GitModulesFileName);
+        if (!File.Exists(gitModulesPath))
+        {
+            return;
+        }
+
+        var gitModulesContent = await File.ReadAllTextAsync(gitModulesPath, cancellationToken).ConfigureAwait(false);
+        var declaredSubmodules = GitSubmoduleHelper.ParseDeclaredSubmodules(gitModulesContent);
+        if (declaredSubmodules.Count == 0)
+        {
+            _logger.LogDebug("Skipping submodule hydration in '{WorktreePath}': {FileName} declares zero submodules.",
+                worktreePath, GitSubmoduleConstants.GitModulesFileName);
+            return;
+        }
+
+        HashSet<string>? uninitializedPaths = null;
+        if (onlyInitializeMissing)
+        {
+            uninitializedPaths = await GetUninitializedSubmodulePathsAsync(worktreePath, wslDistribution, cancellationToken).ConfigureAwait(false);
+        }
+
+        var parentOriginUrl = await TryGetRemoteUrlAsync(worktreePath, GitSubmoduleConstants.OriginRemoteName, wslDistribution, cancellationToken).ConfigureAwait(false);
+
+        var hostCanonical = ResolveHostAccessiblePath(canonicalPath, wslDistribution);
+        var isTargetWsl = IsWindows && (worktreePath.StartsWith('/') || worktreePath.StartsWith('~') || WslPathConverter.IsWslUncPath(worktreePath));
+        var canonicalModulesHostRoot = Path.Combine(hostCanonical, GitSubmoduleConstants.GitDirectoryName, GitSubmoduleConstants.ModulesDirectoryName);
+        var canonicalModulesExecRoot = $"{ToExecPath(canonicalPath, isTargetWsl).TrimEnd('/')}/{GitSubmoduleConstants.GitDirectoryName}/{GitSubmoduleConstants.ModulesDirectoryName}";
+
+        await HydrateSubmodulesRecursiveAsync(
+            worktreePath,
+            hostWorktree,
+            canonicalModulesHostRoot,
+            canonicalModulesExecRoot,
+            parentOriginUrl,
+            declaredSubmodules,
+            wslDistribution,
+            isTargetWsl,
+            isRootDepth: true,
+            onlyInitializeMissing,
+            uninitializedPaths,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task HydrateSubmodulesRecursiveAsync(
+        string executionRootPath,
+        string hostRootPath,
+        string referenceModulesHostRoot,
+        string referenceModulesExecRoot,
+        string? parentOriginUrl,
+        IReadOnlyList<GitSubmoduleEntry> declaredSubmodules,
+        string? wslDistribution,
+        bool isTargetWsl,
+        bool isRootDepth,
+        bool onlyInitializeMissing,
+        HashSet<string>? uninitializedPaths,
+        CancellationToken cancellationToken)
+    {
+        // 1. Sync submodule configuration ONCE at root depth (never pass protocol.file.allow=always to sync).
+        if (isRootDepth && !onlyInitializeMissing)
+        {
+            await ExecuteWorktreeSubmoduleCommandAsync(
+                executionRootPath,
+                [
+                    GitSubmoduleConstants.ConfigFlag, GitSubmoduleConstants.NoFsMonitorConfigArg,
+                    GitSubmoduleConstants.SubmoduleCommand,
+                    GitSubmoduleConstants.SubmoduleSyncCommand,
+                    GitSubmoduleConstants.RecursiveFlag
+                ],
+                wslDistribution,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        // 2. Initialize/update each declared submodule, leveraging mirror reference stores keyed by entry.Name.
+        foreach (var entry in declaredSubmodules)
+        {
+            var safeName = GitSubmoduleHelper.ValidateSafeRelativeSubmodulePath(entry.Name, "submodule name");
+            var safePath = GitSubmoduleHelper.ValidateSafeRelativeSubmodulePath(entry.Path, "submodule path");
+
+            var referenceHostPath = Path.Combine(referenceModulesHostRoot, safeName.Replace('/', Path.DirectorySeparatorChar));
+            var referenceExecPath = $"{referenceModulesExecRoot.TrimEnd('/')}/{safeName}";
+            var hasMirrorReference = GitSubmoduleHelper.IsInitializedGitDir(referenceHostPath);
+
+            var subHostPath = Path.Combine(hostRootPath, safePath.Replace('/', Path.DirectorySeparatorChar));
+            var isAlreadyInitialized = GitSubmoduleHelper.IsInitializedSubmoduleWorkingTree(subHostPath);
+            var isEffectiveRemote = GitSubmoduleHelper.IsEffectiveRemoteNetworkUrl(entry.Url, parentOriginUrl);
+
+            var needsUpdate = !onlyInitializeMissing ||
+                              !isAlreadyInitialized ||
+                              (uninitializedPaths is not null && uninitializedPaths.Contains(safePath));
+
+            var overrideUrl = false;
+            if (needsUpdate)
+            {
+                if (onlyInitializeMissing && isRootDepth)
+                {
+                    // Ensure URL config is synced lazily before initializing a missing submodule on resume.
+                    await ExecuteWorktreeSubmoduleCommandAsync(
+                        executionRootPath,
+                        [
+                            GitSubmoduleConstants.ConfigFlag, GitSubmoduleConstants.NoFsMonitorConfigArg,
+                            GitSubmoduleConstants.SubmoduleCommand,
+                            GitSubmoduleConstants.SubmoduleSyncCommand,
+                            GitSubmoduleConstants.RecursiveFlag
+                        ],
+                        wslDistribution,
+                        cancellationToken).ConfigureAwait(false);
+                    isRootDepth = false;
+                }
+
+                var args = new List<string>
+                {
+                    GitSubmoduleConstants.ConfigFlag, GitSubmoduleConstants.NoFsMonitorConfigArg
+                };
+
+                overrideUrl = hasMirrorReference && isEffectiveRemote;
+                var useReference = hasMirrorReference && !isAlreadyInitialized && !isEffectiveRemote;
+                var isLocalFilesystem = !isEffectiveRemote && GitSubmoduleHelper.IsLocalFilesystemUrl(entry.Url);
+                var usesLocalProtocol = overrideUrl || useReference || isLocalFilesystem;
+
+                if (usesLocalProtocol)
+                {
+                    args.Add(GitSubmoduleConstants.ConfigFlag);
+                    args.Add(GitSubmoduleConstants.ProtocolFileAllowAlwaysConfigArg);
+                }
+
+                if (overrideUrl)
+                {
+                    // Override only for this command so remote-backed worktrees stay offline-resilient.
+                    args.Add(GitSubmoduleConstants.ConfigFlag);
+                    args.Add($"submodule.{safeName}.url={referenceExecPath}");
+                }
+
+                args.Add(GitSubmoduleConstants.SubmoduleCommand);
+                args.Add(GitSubmoduleConstants.SubmoduleUpdateCommand);
+                args.Add(GitSubmoduleConstants.InitFlag);
+
+                if (useReference)
+                {
+                    args.Add(GitSubmoduleConstants.ReferenceFlag);
+                    args.Add(referenceExecPath);
+                }
+
+                args.Add("--");
+                args.Add(safePath);
+
+                await ExecuteWorktreeSubmoduleCommandAsync(
+                    executionRootPath,
+                    args,
+                    wslDistribution,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            // 3. Recurse into any nested .gitmodules inside the hydrated submodule.
+            var nestedGitModulesPath = Path.Combine(subHostPath, GitSubmoduleConstants.GitModulesFileName);
+            if (!File.Exists(nestedGitModulesPath))
+            {
+                continue;
+            }
+
+            var nestedContent = await File.ReadAllTextAsync(nestedGitModulesPath, cancellationToken).ConfigureAwait(false);
+            var nestedDeclared = GitSubmoduleHelper.ParseDeclaredSubmodules(nestedContent);
+            if (nestedDeclared.Count == 0)
+            {
+                continue;
+            }
+
+            var nestedExecRoot = isTargetWsl
+                ? $"{ToExecPath(executionRootPath, isTargetWsl).TrimEnd('/')}/{safePath}"
+                : subHostPath;
+            var nestedRefHostRoot = Path.Combine(referenceHostPath, GitSubmoduleConstants.ModulesDirectoryName);
+            var nestedRefExecRoot = $"{referenceExecPath.TrimEnd('/')}/{GitSubmoduleConstants.ModulesDirectoryName}";
+            var resolvedChildOrigin = GitSubmoduleHelper.ResolveChildParentOriginUrl(parentOriginUrl, entry.Url);
+            string? childParentOriginUrl;
+            if (overrideUrl)
+            {
+                // Skip remote.origin.url query because -c submodule.<name>.url=<localPath> writes the local path into origin.
+                childParentOriginUrl = resolvedChildOrigin;
+            }
+            else
+            {
+                var actualOrigin = await TryGetRemoteUrlAsync(
+                    nestedExecRoot,
+                    GitSubmoduleConstants.OriginRemoteName,
+                    wslDistribution,
+                    cancellationToken).ConfigureAwait(false);
+                childParentOriginUrl = string.IsNullOrWhiteSpace(actualOrigin) ||
+                    (!GitSubmoduleHelper.IsRemoteNetworkUrl(actualOrigin) && GitSubmoduleHelper.IsRemoteNetworkUrl(resolvedChildOrigin))
+                    ? resolvedChildOrigin
+                    : actualOrigin;
+            }
+
+            HashSet<string>? nestedUninitializedPaths = null;
+            if (onlyInitializeMissing)
+            {
+                nestedUninitializedPaths = await GetUninitializedSubmodulePathsAsync(nestedExecRoot, wslDistribution, cancellationToken).ConfigureAwait(false);
+            }
+
+            await HydrateSubmodulesRecursiveAsync(
+                nestedExecRoot,
+                subHostPath,
+                nestedRefHostRoot,
+                nestedRefExecRoot,
+                childParentOriginUrl,
+                nestedDeclared,
+                wslDistribution,
+                isTargetWsl,
+                isRootDepth: false,
+                onlyInitializeMissing,
+                nestedUninitializedPaths,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<HashSet<string>> GetUninitializedSubmodulePathsAsync(
+        string executionRootPath,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var statusResult = await ExecuteGitAsync(
+                executionRootPath,
+                GitSubmoduleHelper.PrependNoFsMonitor(
+                    GitSubmoduleConstants.SubmoduleCommand,
+                    GitSubmoduleConstants.SubmoduleStatusCommand,
+                    GitSubmoduleConstants.RecursiveFlag),
+                wslDistribution,
+                timeoutSeconds: GitCliRunner.NetworkOperationTimeoutSeconds,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var summary = GitSubmoduleHelper.ParseSubmoduleStatusOutput(statusResult.StandardOutput);
+            return new HashSet<string>(summary.UninitializedPaths, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Submodule status probe failed in '{ExecutionRootPath}'; falling back to filesystem check.", executionRootPath);
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    private async Task<string?> TryGetRemoteUrlAsync(
+        string repoPath,
+        string remoteName,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var remoteResult = await ExecuteGitAsync(
+                repoPath,
+                GitSubmoduleHelper.PrependNoFsMonitor("remote", "get-url", remoteName),
+                wslDistribution,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            return remoteResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(remoteResult.StandardOutput)
+                ? remoteResult.StandardOutput.Trim()
+                : null;
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Could not resolve remote '{RemoteName}' URL in '{RepoPath}'.", remoteName, repoPath);
+            return null;
+        }
+    }
+
+    private async Task ExecuteWorktreeSubmoduleCommandAsync(
+        string workingDirectory,
+        IReadOnlyList<string> args,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await ExecuteGitAsync(
+                workingDirectory,
+                args,
+                wslDistribution,
+                timeoutSeconds: GitCliRunner.NetworkOperationTimeoutSeconds,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (result.ExitCode != 0)
+            {
+                var redactedOut = GitCredentialRedactor.Redact(result.StandardOutput);
+                var redactedErr = GitCredentialRedactor.Redact(result.StandardError);
+                var redactedArgs = GitCredentialRedactor.RedactArguments(args);
+                _logger.LogError(
+                    "Worktree submodule hydration failed in '{WorkingDirectory}' (exit {ExitCode}): {Error}",
+                    workingDirectory,
+                    result.ExitCode,
+                    redactedErr);
+                throw new GitCommandException(workingDirectory, redactedArgs, result.ExitCode, redactedOut, redactedErr);
+            }
+        }
+        catch (GitCommandException ex)
+        {
+            var redactedOut = GitCredentialRedactor.Redact(ex.StandardOutput);
+            var redactedErr = GitCredentialRedactor.Redact(ex.StandardError);
+            var redactedArgs = GitCredentialRedactor.RedactArguments(args);
+            _logger.LogError(
+                "Worktree submodule hydration failed in '{WorkingDirectory}' (exit {ExitCode}): {Error}",
+                workingDirectory,
+                ex.ExitCode,
+                redactedErr);
+            throw new GitCommandException(workingDirectory, redactedArgs, ex.ExitCode, redactedOut, redactedErr);
+        }
+    }
+
+    private static string ToExecPath(string path, bool isTargetWsl)
+    {
+        if (isTargetWsl)
+        {
+            if (WslPathConverter.TryExtractWslUnc(path, out _, out var linuxPath))
+            {
+                return linuxPath.Replace('\\', '/');
+            }
+
+            return WslPathConverter.ToWslPath(path);
+        }
+
+        return path.Replace('\\', '/');
     }
 
     /// <inheritdoc />
@@ -630,8 +1011,8 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         // Stage all changes
         await ExecuteGitAsync(workingPath, ["add", "-A"], workspace.WslDistribution, cancellationToken: cancellationToken);
 
-        // Check if there are changes to commit
-        var status = await ExecuteGitAsync(workingPath, ["status", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
+        // Check if there are changes to commit (ignore dirty working trees inside unmodified submodules)
+        var status = await ExecuteGitAsync(workingPath, ["status", "--porcelain", GitSubmoduleConstants.IgnoreSubmodulesDirtyArg], workspace.WslDistribution, cancellationToken: cancellationToken);
         if (string.IsNullOrWhiteSpace(status.StandardOutput))
         {
             // Empty commit to guarantee checkpoint creation
@@ -1194,13 +1575,13 @@ public class GitWorkspaceManager : IGitWorkspaceManager
                 MergeCommitSha: null);
         }
 
-        // 2. Precondition: Worktree must be clean if merge is not in progress
-        var statusCheck = await ExecuteGitAsync(worktreePath, ["status", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
+        // 2. Precondition: Worktree must be clean if merge is not in progress (ignore dirty submodule working trees)
+        var statusCheck = await ExecuteGitAsync(worktreePath, ["status", "--porcelain", GitSubmoduleConstants.IgnoreSubmodulesDirtyArg], workspace.WslDistribution, cancellationToken: cancellationToken);
         if (!string.IsNullOrWhiteSpace(statusCheck.StandardOutput))
         {
             throw new GitCommandException(
                 worktreePath,
-                ["status", "--porcelain"],
+                ["status", "--porcelain", GitSubmoduleConstants.IgnoreSubmodulesDirtyArg],
                 1,
                 statusCheck.StandardOutput,
                 $"Worktree for task #{taskId} is dirty with uncommitted changes. Cannot synchronize from base branch.");
@@ -1463,6 +1844,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             await ExecuteGitAsync(worktreePath, ["clean", "-fdx"], workspace.WslDistribution, cancellationToken: cancellationToken);
             await ExecuteGitAsync(worktreePath, ["reset", "--hard", targetResetRef], workspace.WslDistribution, cancellationToken: cancellationToken);
 
+            await HydrateWorktreeSubmodulesAsync(canonicalPath, worktreePath, workspace.WslDistribution, cancellationToken);
             await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
         }
         else
@@ -2299,7 +2681,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
     private static string[] BuildDiffArgs(string revisionRange, bool isStat = false)
     {
-        var args = new List<string> { "diff", revisionRange };
+        var args = new List<string> { "diff", GitSubmoduleConstants.IgnoreSubmodulesDirtyArg, revisionRange };
         if (isStat)
         {
             args.Add($"--stat={GitDiffConstants.DefaultStatWidth},{GitDiffConstants.DefaultStatNameWidth}");

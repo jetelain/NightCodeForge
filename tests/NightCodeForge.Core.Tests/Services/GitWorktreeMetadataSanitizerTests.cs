@@ -441,4 +441,131 @@ public class GitWorktreeMetadataSanitizerTests : IDisposable
         _pathResolverMock.Verify(p => p.ToHostPath(posixClonePath, "Debian-Dev"), Times.Exactly(2));
         _pathResolverMock.Verify(p => p.ToHostPath(strayTmpTarget, "Debian-Dev"), Times.Once);
     }
+
+    [Fact]
+    public void Sanitize_NormalizesSubmoduleGitPointersAndCoreWorktree_IncludingNestedModules()
+    {
+        var cloneDir = Path.Combine(_tempRoot, "clone");
+        var worktreeDir = Path.Combine(_tempRoot, "task-55");
+        var adminDir = Path.Combine(cloneDir, ".git", "worktrees", "task-55");
+        var outerModDir = Path.Combine(adminDir, "modules", "libs", "outer");
+        var innerModDir = Path.Combine(outerModDir, "modules", "deps", "inner");
+        var outerWtDir = Path.Combine(worktreeDir, "libs", "outer");
+        var innerWtDir = Path.Combine(outerWtDir, "deps", "inner");
+
+        Directory.CreateDirectory(innerModDir);
+        Directory.CreateDirectory(innerWtDir);
+
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.GitDirFileName), "../../../../task-55/.git\n");
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.CommonDirFileName), "../..\n");
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.LockedFileName), GitWorktreeMetadataSanitizer.ManagedWorktreeLockReason + "\n");
+
+        // Outer submodule: container-virtual core.worktree and forward .git pointer
+        File.WriteAllText(Path.Combine(outerModDir, "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(outerModDir, "config"),
+            "[core]\n\trepositoryformatversion = 0\n\tworktree = /workspace/task-55/libs/outer\n");
+        File.WriteAllText(Path.Combine(outerWtDir, ".git"),
+            "gitdir: /workspace/clone/.git/worktrees/task-55/modules/libs/outer\n");
+
+        // Nested inner submodule: host-absolute core.worktree with backslashes and forward .git pointer
+        var hostAbsInner = innerWtDir.Replace('/', '\\');
+        var hostAbsInnerMod = innerModDir.Replace('/', '\\');
+        File.WriteAllText(Path.Combine(innerModDir, "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(innerModDir, "config"),
+            $"[core]\n\trepositoryformatversion = 0\n\tworktree = {hostAbsInner}\n");
+        File.WriteAllText(Path.Combine(innerWtDir, ".git"),
+            $"gitdir: {hostAbsInnerMod}\n");
+
+        var repairs = GitWorktreeMetadataSanitizer.Sanitize(cloneDir, _pathResolverMock.Object, NullLogger.Instance);
+
+        Assert.Equal(4, repairs);
+
+        var outerConfig = File.ReadAllText(Path.Combine(outerModDir, "config"));
+        Assert.Contains("worktree = ../../../../../../../task-55/libs/outer", outerConfig);
+        Assert.DoesNotContain("/workspace/", outerConfig);
+
+        var outerGit = File.ReadAllText(Path.Combine(outerWtDir, ".git")).Trim();
+        Assert.Equal("gitdir: ../../../clone/.git/worktrees/task-55/modules/libs/outer", outerGit);
+
+        var innerConfig = File.ReadAllText(Path.Combine(innerModDir, "config"));
+        Assert.Contains("worktree = ../../../../../../../../../../task-55/libs/outer/deps/inner", innerConfig);
+        Assert.DoesNotContain("\\", innerConfig);
+
+        var innerGit = File.ReadAllText(Path.Combine(innerWtDir, ".git")).Trim();
+        Assert.Equal("gitdir: ../../../../../clone/.git/worktrees/task-55/modules/libs/outer/modules/deps/inner", innerGit);
+    }
+
+    [Fact]
+    public void SanitizeSubmodulesForWorktree_SupportsNonTaskVerificationWorktreeName()
+    {
+        var cloneDir = Path.Combine(_tempRoot, "clone");
+        var worktreeDir = Path.Combine(_tempRoot, "verify-smoke");
+        var adminDir = Path.Combine(cloneDir, ".git", "worktrees", "verify-smoke");
+        var modDir = Path.Combine(adminDir, "modules", "submod");
+        var subWtDir = Path.Combine(worktreeDir, "submod");
+
+        Directory.CreateDirectory(modDir);
+        Directory.CreateDirectory(subWtDir);
+
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.GitDirFileName), "../../../../verify-smoke/.git\n");
+        File.WriteAllText(Path.Combine(adminDir, GitWorktreeMetadataSanitizer.CommonDirFileName), "../..\n");
+        File.WriteAllText(Path.Combine(modDir, "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+        File.WriteAllText(Path.Combine(modDir, "config"),
+            $"[core]\n\tworktree = {subWtDir}\n");
+        File.WriteAllText(Path.Combine(subWtDir, ".git"),
+            $"gitdir: {modDir}\n");
+
+        var repairs = GitWorktreeMetadataSanitizer.SanitizeSubmodulesForWorktree(
+            cloneDir,
+            "verify-smoke",
+            worktreeDir,
+            _pathResolverMock.Object,
+            NullLogger.Instance);
+
+        Assert.Equal(2, repairs);
+        var updatedConfig = File.ReadAllText(Path.Combine(modDir, "config"));
+        Assert.Contains("worktree = ../../../../../../verify-smoke/submod", updatedConfig);
+        Assert.DoesNotContain("\\", updatedConfig);
+
+        var updatedSubGit = File.ReadAllText(Path.Combine(subWtDir, ".git")).Trim();
+        Assert.Equal("gitdir: ../../clone/.git/worktrees/verify-smoke/modules/submod", updatedSubGit);
+    }
+
+    [Fact]
+    public void SanitizeWorktreeSubmodules_MapsModuleNameToDeclaredPath_WhenNameDiffersFromPath()
+    {
+        var cloneDir = Path.Combine(_tempRoot, "clone");
+        var worktreeDir = Path.Combine(_tempRoot, "task-77");
+        var adminDir = Path.Combine(cloneDir, ".git", "worktrees", "task-77");
+        var modDir = Path.Combine(adminDir, "modules", "alias-name");
+        var actualWtDir = Path.Combine(worktreeDir, "libs", "actual-dir");
+
+        Directory.CreateDirectory(modDir);
+        Directory.CreateDirectory(actualWtDir);
+
+        File.WriteAllText(
+            Path.Combine(worktreeDir, ".gitmodules"),
+            "[submodule \"alias-name\"]\n\tpath = libs/actual-dir\n\turl = ../actual.git\n");
+        File.WriteAllText(Path.Combine(modDir, "HEAD"), "0123456789abcdef0123456789abcdef01234567\n");
+        File.WriteAllText(Path.Combine(modDir, "config"),
+            $"[core]\n\tworktree = {actualWtDir}\n");
+        File.WriteAllText(Path.Combine(actualWtDir, ".git"),
+            $"gitdir: /workspace/clone/.git/worktrees/task-77/modules/alias-name\n");
+
+        var repairs = GitWorktreeMetadataSanitizer.SanitizeWorktreeSubmodules(
+            worktreeDir,
+            adminDir,
+            worktreeDir,
+            adminDir,
+            NullLogger.Instance);
+
+        Assert.Equal(2, repairs);
+
+        var config = File.ReadAllText(Path.Combine(modDir, "config"));
+        Assert.Contains("worktree = ../../../../../../task-77/libs/actual-dir", config);
+        Assert.DoesNotContain("alias-name", config.Split("worktree =")[1]);
+
+        var subGit = File.ReadAllText(Path.Combine(actualWtDir, ".git")).Trim();
+        Assert.Equal("gitdir: ../../../clone/.git/worktrees/task-77/modules/alias-name", subGit);
+    }
 }

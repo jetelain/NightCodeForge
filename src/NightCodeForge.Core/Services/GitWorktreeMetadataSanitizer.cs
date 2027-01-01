@@ -22,10 +22,16 @@ public static partial class GitWorktreeMetadataSanitizer
     public const string WorktreePruneExpireNeverValue = "never";
     public const string GitDirectoryName = ".git";
     public const string WorktreesDirectoryName = "worktrees";
+    public const string ModulesDirectoryName = "modules";
+    public const string ConfigFileName = "config";
+    public const string HeadFileName = "HEAD";
+    public const string ObjectsDirectoryName = "objects";
 
     private const string GitDirPrefix = "gitdir:";
     private const string TmpRootPath = "/tmp";
     private const string TmpPrefix = "/tmp/";
+    private const string CoreSectionName = "core";
+    private const string WorktreeKeyName = "worktree";
 
     private static readonly string[] ContainerVirtualPrefixes = ["/workspace", "/clone", "/nightcodeforge"];
     private static readonly string[] SiblingCanonicalDirNames = ["clone", "repo", "mirror"];
@@ -45,6 +51,15 @@ public static partial class GitWorktreeMetadataSanitizer
 
     [GeneratedRegex(@"^[/\\]{2}wsl(?:\.localhost|\$)?[/\\]([^/\\]+)(?:[/\\](.*))?$", RegexOptions.IgnoreCase)]
     private static partial Regex WslUncPathRegex();
+
+    [GeneratedRegex(@"^[A-Za-z]:[/\\]")]
+    private static partial Regex WindowsDrivePathRegex();
+
+    [GeneratedRegex(@"^\s*\[([^\]]+)\]\s*$")]
+    private static partial Regex IniSectionHeaderRegex();
+
+    [GeneratedRegex(@"^(\s*)worktree(\s*=\s*)(.*?)\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex CoreWorktreeLineRegex();
 
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="dirName"/> is one of the canonical sibling repository
@@ -369,6 +384,15 @@ public static partial class GitWorktreeMetadataSanitizer
                     }
                 }
 
+                var execAdminDir = $"{normExecCanonical}/{GitDirectoryName}/{WorktreesDirectoryName}/{entryName}";
+                repairs += SanitizeWorktreeSubmodules(
+                    hostWorktreeDir,
+                    entryDir,
+                    execWorktreeDir,
+                    execAdminDir,
+                    logger,
+                    normalizeAbsoluteToRelative: supportsRelativeWorktrees != false);
+
                 return repairs;
             }
 
@@ -399,7 +423,537 @@ public static partial class GitWorktreeMetadataSanitizer
             return 1;
         }
 
+        // Non-task managed worktrees (e.g., Step 12.75 verification worktrees): if the worktree exists on disk,
+        // sanitize any submodule metadata (gitdir pointers and core.worktree entries) inside its admin dir.
+        if (!string.IsNullOrWhiteSpace(currentGitDir))
+        {
+            var resolvedNonTaskWorktree = ResolveExistingWorktreeDirectoryFromGitDir(
+                entryDir,
+                currentGitDir,
+                normExecCanonical,
+                normHostCanonical,
+                pathResolver,
+                wslDistribution);
+
+            if (resolvedNonTaskWorktree is not null)
+            {
+                var execAdminDir = $"{normExecCanonical}/{GitDirectoryName}/{WorktreesDirectoryName}/{entryName}";
+                return SanitizeWorktreeSubmodules(
+                    resolvedNonTaskWorktree.Value.HostWorktreeDir,
+                    entryDir,
+                    resolvedNonTaskWorktree.Value.ExecWorktreeDir,
+                    execAdminDir,
+                    logger,
+                    normalizeAbsoluteToRelative: supportsRelativeWorktrees != false);
+            }
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// Normalizes submodule metadata for a named worktree (not restricted to <c>task-{id}</c> naming),
+    /// rewriting both <c>&lt;worktree&gt;/&lt;submodule&gt;/.git</c> pointers and <c>core.worktree</c> entries inside
+    /// <c>&lt;canonical&gt;/.git/worktrees/&lt;worktreeName&gt;/modules/&lt;submodule&gt;/config</c> (including nested
+    /// <c>modules/*/modules/*</c>) to container-portable relative forward-slash paths.
+    /// </summary>
+    public static int SanitizeSubmodulesForWorktree(
+        string canonicalRepoPath,
+        string worktreeName,
+        string worktreePath,
+        IWorkspacePathResolver pathResolver,
+        ILogger logger,
+        string? wslDistribution = null,
+        bool normalizeAbsoluteToRelative = true)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(canonicalRepoPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreeName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreePath);
+        ArgumentNullException.ThrowIfNull(pathResolver);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        var normalizedDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var (hostCanonical, execCanonical, extractedDistro) = ResolvePathsWithDistro(canonicalRepoPath, pathResolver, logger, normalizedDistro);
+        var effectiveDistro = normalizedDistro ?? extractedDistro;
+        var (hostWorktree, execWorktree) = ResolvePaths(worktreePath, pathResolver, logger, effectiveDistro);
+
+        if (string.IsNullOrWhiteSpace(hostCanonical) || string.IsNullOrWhiteSpace(hostWorktree))
+        {
+            return 0;
+        }
+
+        var hostAdminDir = Path.Combine(hostCanonical, GitDirectoryName, WorktreesDirectoryName, worktreeName);
+        if (!Directory.Exists(hostAdminDir))
+        {
+            // Fallback: locate admin dir whose gitdir points to this worktree directory.
+            var worktreesDir = Path.Combine(hostCanonical, GitDirectoryName, WorktreesDirectoryName);
+            if (!Directory.Exists(worktreesDir))
+            {
+                return 0;
+            }
+
+            hostAdminDir = FindWorktreeAdminDirByTarget(worktreesDir, worktreeName, execWorktree);
+            if (hostAdminDir is null)
+            {
+                return 0;
+            }
+        }
+
+        var resolvedAdminName = Path.GetFileName(hostAdminDir);
+        var execAdminDir = $"{execCanonical.Replace('\\', '/').TrimEnd('/')}/{GitDirectoryName}/{WorktreesDirectoryName}/{resolvedAdminName}";
+        return SanitizeWorktreeSubmodules(
+            hostWorktree,
+            hostAdminDir,
+            execWorktree,
+            execAdminDir,
+            logger,
+            normalizeAbsoluteToRelative);
+    }
+
+    /// <summary>
+    /// Recursively normalizes <c>&lt;worktree&gt;/&lt;submodule&gt;/.git</c> pointers and
+    /// <c>core.worktree</c> entries inside <c>&lt;hostWorktreeAdminDir&gt;/modules/**/config</c>
+    /// (including nested <c>modules/*/modules/*</c>) to relative forward-slash paths.
+    /// </summary>
+    public static int SanitizeWorktreeSubmodules(
+        string hostWorktreeDir,
+        string hostWorktreeAdminDir,
+        string execWorktreeDir,
+        string execWorktreeAdminDir,
+        ILogger logger,
+        bool normalizeAbsoluteToRelative = true)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+
+        if (string.IsNullOrWhiteSpace(hostWorktreeDir) ||
+            string.IsNullOrWhiteSpace(hostWorktreeAdminDir) ||
+            string.IsNullOrWhiteSpace(execWorktreeDir) ||
+            string.IsNullOrWhiteSpace(execWorktreeAdminDir))
+        {
+            return 0;
+        }
+
+        var hostModulesRoot = Path.Combine(hostWorktreeAdminDir, ModulesDirectoryName);
+        if (!Directory.Exists(hostModulesRoot))
+        {
+            return 0;
+        }
+
+        var normExecWorktree = execWorktreeDir.Replace('\\', '/').TrimEnd('/');
+        var normExecAdminDir = execWorktreeAdminDir.Replace('\\', '/').TrimEnd('/');
+        var execModulesRoot = $"{normExecAdminDir}/{ModulesDirectoryName}";
+
+        return SanitizeModulesRecursive(
+            hostModulesRoot,
+            hostModulesRoot,
+            hostWorktreeDir,
+            execModulesRoot,
+            normExecWorktree,
+            ReadSubmoduleNameToPathMap(hostWorktreeDir, logger),
+            normalizeAbsoluteToRelative,
+            logger);
+    }
+
+    private static Dictionary<string, string> ReadSubmoduleNameToPathMap(string hostWorktreeDir, ILogger logger)
+    {
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var entry in GitSubmoduleHelper.ReadDeclaredSubmodules(hostWorktreeDir))
+            {
+                map[entry.Name] = entry.Path;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Failed to parse .gitmodules in '{HostWorktreeDir}' while normalizing submodule metadata.", hostWorktreeDir);
+        }
+
+        return map;
+    }
+
+    private static int SanitizeModulesRecursive(
+        string currentHostDir,
+        string enclosingHostModulesRoot,
+        string enclosingHostWorktreeDir,
+        string enclosingExecModulesRoot,
+        string enclosingExecWorktreeDir,
+        IReadOnlyDictionary<string, string> nameToPathMap,
+        bool normalizeAbsoluteToRelative,
+        ILogger logger)
+    {
+        var repairs = 0;
+        IEnumerable<string> subDirs;
+        try
+        {
+            subDirs = Directory.EnumerateDirectories(currentHostDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            logger.LogDebug(ex, "Failed to enumerate submodule metadata directory '{Dir}'.", currentHostDir);
+            return 0;
+        }
+
+        foreach (var subDir in subDirs)
+        {
+            var dirName = Path.GetFileName(subDir);
+            if (IsSubmoduleGitDir(subDir))
+            {
+                var rawRelModuleName = Path.GetRelativePath(enclosingHostModulesRoot, subDir).Replace('\\', '/').Trim('/');
+                if (!GitSubmoduleHelper.IsSafeRelativeSubmodulePath(rawRelModuleName))
+                {
+                    logger.LogWarning("Skipping unsafe submodule module directory name '{ModuleName}' under '{ModulesRoot}'.", rawRelModuleName, enclosingHostModulesRoot);
+                    continue;
+                }
+
+                var relModuleName = GitSubmoduleHelper.NormalizeSubmodulePath(rawRelModuleName);
+                var relWorktreePath = nameToPathMap.TryGetValue(relModuleName, out var mappedPath)
+                    ? mappedPath
+                    : relModuleName;
+
+                if (!GitSubmoduleHelper.IsSafeRelativeSubmodulePath(relWorktreePath))
+                {
+                    logger.LogWarning("Skipping unsafe submodule working-tree path '{WorktreePath}' for module '{ModuleName}'.", relWorktreePath, relModuleName);
+                    continue;
+                }
+
+                relWorktreePath = GitSubmoduleHelper.NormalizeSubmodulePath(relWorktreePath);
+                var hostSubWorktreeDir = Path.Combine(enclosingHostWorktreeDir, relWorktreePath.Replace('/', Path.DirectorySeparatorChar));
+                var execSubModuleDir = $"{enclosingExecModulesRoot}/{relModuleName}";
+                var execSubWorktreeDir = $"{enclosingExecWorktreeDir}/{relWorktreePath}";
+
+                repairs += NormalizeSubmodulePair(
+                    subDir,
+                    hostSubWorktreeDir,
+                    execSubModuleDir,
+                    execSubWorktreeDir,
+                    normalizeAbsoluteToRelative,
+                    logger);
+
+                var nestedModulesRoot = Path.Combine(subDir, ModulesDirectoryName);
+                if (Directory.Exists(nestedModulesRoot))
+                {
+                    repairs += SanitizeModulesRecursive(
+                        nestedModulesRoot,
+                        nestedModulesRoot,
+                        hostSubWorktreeDir,
+                        $"{execSubModuleDir}/{ModulesDirectoryName}",
+                        execSubWorktreeDir,
+                        ReadSubmoduleNameToPathMap(hostSubWorktreeDir, logger),
+                        normalizeAbsoluteToRelative,
+                        logger);
+                }
+            }
+            else if (!string.Equals(dirName, ObjectsDirectoryName, StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(dirName, "refs", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(dirName, "logs", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(dirName, "hooks", StringComparison.OrdinalIgnoreCase) &&
+                     !string.Equals(dirName, "info", StringComparison.OrdinalIgnoreCase))
+            {
+                repairs += SanitizeModulesRecursive(
+                    subDir,
+                    enclosingHostModulesRoot,
+                    enclosingHostWorktreeDir,
+                    enclosingExecModulesRoot,
+                    enclosingExecWorktreeDir,
+                    nameToPathMap,
+                    normalizeAbsoluteToRelative,
+                    logger);
+            }
+        }
+
+        return repairs;
+    }
+
+    private static bool IsSubmoduleGitDir(string directoryPath)
+    {
+        var configPath = Path.Combine(directoryPath, ConfigFileName);
+        if (!File.Exists(configPath))
+        {
+            return false;
+        }
+
+        return File.Exists(Path.Combine(directoryPath, HeadFileName)) ||
+               Directory.Exists(Path.Combine(directoryPath, ObjectsDirectoryName));
+    }
+
+    private static int NormalizeSubmodulePair(
+        string hostModuleDir,
+        string hostSubWorktreeDir,
+        string execSubModuleDir,
+        string execSubWorktreeDir,
+        bool normalizeAbsoluteToRelative,
+        ILogger logger)
+    {
+        var repairs = 0;
+
+        // 1. Normalize core.worktree inside <moduleDir>/config
+        var configPath = Path.Combine(hostModuleDir, ConfigFileName);
+        if (File.Exists(configPath))
+        {
+            var expectedCoreWorktree = ComputeRelativePosixPath(execSubModuleDir, execSubWorktreeDir);
+            if (UpdateCoreWorktreeInConfig(configPath, expectedCoreWorktree, normalizeAbsoluteToRelative, logger))
+            {
+                repairs++;
+            }
+        }
+
+        // 2. Normalize <worktree>/<submodule>/.git forward pointer
+        var subGitFile = Path.Combine(hostSubWorktreeDir, GitDirectoryName);
+        if (File.Exists(subGitFile))
+        {
+            var currentContent = TryReadTrimmedText(subGitFile);
+            var currentTarget = ExtractGitDirPointerTarget(currentContent);
+            var expectedRelativeTarget = ComputeRelativePosixPath(execSubWorktreeDir, execSubModuleDir);
+            var expectedLine = $"{GitDirPrefix} {expectedRelativeTarget}\n";
+
+            var shouldRewrite = false;
+            if (string.IsNullOrWhiteSpace(currentTarget))
+            {
+                shouldRewrite = true;
+            }
+            else if (IsContainerVirtualPath(currentTarget) || currentTarget.Contains('\\'))
+            {
+                shouldRewrite = true;
+            }
+            else if (normalizeAbsoluteToRelative && !string.Equals(currentTarget, expectedRelativeTarget, StringComparison.Ordinal))
+            {
+                shouldRewrite = true;
+            }
+            else if (IsAbsoluteAnyPlatformPath(currentTarget))
+            {
+                shouldRewrite = true;
+            }
+
+            if (shouldRewrite)
+            {
+                WriteNormalizedFile(subGitFile, expectedLine, logger);
+                repairs++;
+                logger.LogWarning(
+                    "Repaired submodule .git pointer in '{SubGitFile}' from '{PreviousValue}' to '{ExpectedValue}'.",
+                    subGitFile,
+                    currentTarget ?? "<missing>",
+                    expectedRelativeTarget);
+            }
+        }
+
+        return repairs;
+    }
+
+    private static bool UpdateCoreWorktreeInConfig(
+        string configPath,
+        string expectedCoreWorktree,
+        bool normalizeAbsoluteToRelative,
+        ILogger logger)
+    {
+        var original = File.ReadAllText(configPath);
+        var lineEnding = "\n";
+        var lines = original.Split(["\r\n", "\n"], StringSplitOptions.None);
+        var inCoreSection = false;
+        var changed = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var sectionMatch = IniSectionHeaderRegex().Match(line);
+            if (sectionMatch.Success)
+            {
+                var sectionName = sectionMatch.Groups[1].Value.Trim();
+                inCoreSection = string.Equals(sectionName, CoreSectionName, StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            if (!inCoreSection)
+            {
+                continue;
+            }
+
+            var worktreeMatch = CoreWorktreeLineRegex().Match(line);
+            if (!worktreeMatch.Success)
+            {
+                continue;
+            }
+
+            var currentValue = worktreeMatch.Groups[3].Value.Trim();
+            var shouldRepair =
+                IsContainerVirtualPath(currentValue) ||
+                currentValue.Contains('\\') ||
+                IsAbsoluteAnyPlatformPath(currentValue) ||
+                (normalizeAbsoluteToRelative && !string.Equals(currentValue, expectedCoreWorktree, StringComparison.Ordinal));
+
+            if (shouldRepair && !string.Equals(currentValue, expectedCoreWorktree, StringComparison.Ordinal))
+            {
+                lines[i] = $"{worktreeMatch.Groups[1].Value}{WorktreeKeyName}{worktreeMatch.Groups[2].Value}{expectedCoreWorktree}";
+                changed = true;
+                logger.LogWarning(
+                    "Repaired submodule {ConfigKey} in '{ConfigPath}' from '{PreviousValue}' to '{ExpectedValue}'.",
+                    $"{CoreSectionName}.{WorktreeKeyName}",
+                    configPath,
+                    currentValue,
+                    expectedCoreWorktree);
+            }
+        }
+
+        if (!changed)
+        {
+            return false;
+        }
+
+        var updated = string.Join(lineEnding, lines);
+        if (!updated.EndsWith(lineEnding, StringComparison.Ordinal))
+        {
+            updated += lineEnding;
+        }
+
+        WriteNormalizedFile(configPath, updated, logger);
+        return true;
+    }
+
+    private static string? FindWorktreeAdminDirByTarget(string worktreesDir, string worktreeName, string execWorktree)
+    {
+        var normExecWorktree = execWorktree.Replace('\\', '/').TrimEnd('/');
+        foreach (var subDir in Directory.EnumerateDirectories(worktreesDir))
+        {
+            if (string.Equals(Path.GetFileName(subDir), worktreeName, StringComparison.OrdinalIgnoreCase))
+            {
+                return subDir;
+            }
+
+            var currentGitDir = TryReadTrimmedText(Path.Combine(subDir, GitDirFileName));
+            if (string.IsNullOrWhiteSpace(currentGitDir))
+            {
+                continue;
+            }
+
+            var normalized = currentGitDir.Replace('\\', '/').TrimEnd('/');
+            if (normalized.Equals($"{normExecWorktree}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase) ||
+                normalized.EndsWith($"/{worktreeName}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase) ||
+                normalized.Equals($"{worktreeName}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase))
+            {
+                return subDir;
+            }
+        }
+
+        return null;
+    }
+
+    private static (string HostWorktreeDir, string ExecWorktreeDir)? ResolveExistingWorktreeDirectoryFromGitDir(
+        string entryDir,
+        string currentGitDir,
+        string normExecCanonical,
+        string normHostCanonical,
+        IWorkspacePathResolver pathResolver,
+        string? wslDistribution)
+    {
+        var normalized = currentGitDir.Trim().Replace('\\', '/').TrimEnd('/');
+        if (!normalized.EndsWith($"/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var gitDirParent = normalized[..^(GitDirectoryName.Length + 1)];
+        string execWorktreeDir;
+        string hostWorktreeDir;
+
+        if (normalized.StartsWith("..", StringComparison.Ordinal))
+        {
+            execWorktreeDir = ResolveRelativePosixPath($"{normExecCanonical}/{GitDirectoryName}/{WorktreesDirectoryName}/{Path.GetFileName(entryDir)}", gitDirParent);
+            hostWorktreeDir = Path.GetFullPath(Path.Combine(entryDir, gitDirParent.Replace('/', Path.DirectorySeparatorChar)));
+            if (!Directory.Exists(hostWorktreeDir) && !string.IsNullOrWhiteSpace(normHostCanonical))
+            {
+                var altHost = ResolveHostPath(pathResolver, execWorktreeDir, wslDistribution);
+                if (!string.IsNullOrWhiteSpace(altHost))
+                {
+                    hostWorktreeDir = altHost;
+                }
+            }
+        }
+        else
+        {
+            execWorktreeDir = gitDirParent;
+            hostWorktreeDir = RuntimeInformation.IsOSPlatform(OSPlatform.Windows) && execWorktreeDir.StartsWith('/')
+                ? ResolveHostPath(pathResolver, execWorktreeDir, wslDistribution)
+                : execWorktreeDir;
+        }
+
+        return Directory.Exists(hostWorktreeDir) ? (hostWorktreeDir, execWorktreeDir) : null;
+    }
+
+    private static string ResolveRelativePosixPath(string baseDir, string relativePath)
+    {
+        var baseParts = baseDir.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+        var isRootedPosix = baseDir.StartsWith('/');
+        foreach (var part in relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (part == ".")
+            {
+                continue;
+            }
+
+            if (part == "..")
+            {
+                if (baseParts.Count > 0)
+                {
+                    baseParts.RemoveAt(baseParts.Count - 1);
+                }
+            }
+            else
+            {
+                baseParts.Add(part);
+            }
+        }
+
+        var joined = string.Join('/', baseParts);
+        return isRootedPosix ? $"/{joined}" : joined;
+    }
+
+    private static bool IsAbsoluteAnyPlatformPath(string path) =>
+        path.StartsWith('/') ||
+        path.StartsWith(@"\\", StringComparison.Ordinal) ||
+        WindowsDrivePathRegex().IsMatch(path);
+
+    /// <summary>
+    /// Computes a forward-slash relative path from <paramref name="fromDir"/> to <paramref name="toPath"/>.
+    /// Falls back to normalized <paramref name="toPath"/> when paths are on incompatible drives/styles.
+    /// </summary>
+    public static string ComputeRelativePosixPath(string fromDir, string toPath)
+    {
+        var normFrom = fromDir.Replace('\\', '/').TrimEnd('/');
+        var normTo = toPath.Replace('\\', '/').TrimEnd('/');
+
+        var fromIsWindows = WindowsDrivePathRegex().IsMatch(normFrom);
+        var toIsWindows = WindowsDrivePathRegex().IsMatch(normTo);
+        var fromParts = normFrom.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var toParts = normTo.Split('/', StringSplitOptions.RemoveEmptyEntries);
+
+        var comparison = fromIsWindows || toIsWindows
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var common = 0;
+        var minLen = Math.Min(fromParts.Length, toParts.Length);
+        while (common < minLen && string.Equals(fromParts[common], toParts[common], comparison))
+        {
+            common++;
+        }
+
+        if (common == 0 && (fromIsWindows || toIsWindows))
+        {
+            return normTo;
+        }
+
+        var parts = new List<string>(fromParts.Length - common + (toParts.Length - common));
+        for (var i = common; i < fromParts.Length; i++)
+        {
+            parts.Add("..");
+        }
+
+        for (var i = common; i < toParts.Length; i++)
+        {
+            parts.Add(toParts[i]);
+        }
+
+        return parts.Count == 0 ? "." : string.Join('/', parts);
     }
 
     private static (string WorktreeDirName, string HostWorktreeDir, string ExecWorktreeDir, WorktreeLayoutKind LayoutKind)

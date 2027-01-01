@@ -2,8 +2,10 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 
 namespace NightCodeForge.Infrastructure.Git;
@@ -30,6 +32,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     private readonly IWorkspacePathResolver _pathResolver;
     private readonly IWslMetadataService _wslMetadataService;
     private readonly GitMirrorOptions _options;
+    private readonly IOptionsMonitor<SecurityOptions> _securityOptions;
     private readonly IProcessRunner _processRunner;
     private readonly ILogger<GitMirrorSyncService> _logger;
 
@@ -39,6 +42,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         IWorkspacePathResolver pathResolver,
         IWslMetadataService wslMetadataService,
         IOptions<GitMirrorOptions> options,
+        IOptionsMonitor<SecurityOptions> securityOptions,
         IProcessRunner processRunner,
         ILogger<GitMirrorSyncService> logger)
     {
@@ -48,6 +52,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         _wslMetadataService = wslMetadataService ?? throw new ArgumentNullException(nameof(wslMetadataService));
         ArgumentNullException.ThrowIfNull(options);
         _options = options.Value ?? throw new ArgumentException("Options value cannot be null.", nameof(options));
+        _securityOptions = securityOptions ?? throw new ArgumentNullException(nameof(securityOptions));
         _processRunner = processRunner ?? throw new ArgumentNullException(nameof(processRunner));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -99,7 +104,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         {
             var stagedResult = await _gitCliRunner.ExecuteAsync(
                 hostRepoPath,
-                ["diff", "--cached", "--name-only"],
+                GitSubmoduleHelper.PrependNoFsMonitor("diff", "--cached", "--name-only"),
                 cancellationToken: cancellationToken);
 
             preExistingStagedFiles = stagedResult.StandardOutput
@@ -351,26 +356,17 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         await ConfigureHostRepositoryAsync(workspace.RepositoryPath, cancellationToken);
 
         var wslDistro = string.IsNullOrWhiteSpace(workspace.WslDistribution) ? null : workspace.WslDistribution.Trim();
+        var (isTargetWsl, resolvedWslDistro, resolvedWslUser) = ResolveWslTargetContext(targetMirrorDir, wslDistro);
         var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
-        var isTargetWsl = isWindows && (targetMirrorDir.StartsWith('/') || targetMirrorDir.StartsWith('~'));
         var remoteUrl = isTargetWsl
             ? _pathResolver.GetHostRemoteUrl(workspace.RepositoryPath)
             : workspace.RepositoryPath;
 
         // 2. Clone repository into targetMirrorDir if not already initialized
         var isAlreadyInitialized = false;
-        string? resolvedWslDistro = wslDistro;
-        string? resolvedWslUser = null;
-        if (isTargetWsl)
+        if (isTargetWsl && !WslPathConverter.IsWslUncPath(targetMirrorDir) && !string.IsNullOrWhiteSpace(resolvedWslUser))
         {
-            resolvedWslDistro ??= _wslMetadataService.GetDefaultDistributionName();
-            resolvedWslUser = !string.IsNullOrWhiteSpace(resolvedWslDistro)
-                ? _wslMetadataService.GetDefaultUserName(resolvedWslDistro)
-                : _wslMetadataService.GetDefaultUserName();
-            if (!string.IsNullOrWhiteSpace(resolvedWslUser))
-            {
-                targetMirrorDir = WslHomePathHelper.ExpandPosixTilde(targetMirrorDir, resolvedWslUser);
-            }
+            targetMirrorDir = WslHomePathHelper.ExpandPosixTilde(targetMirrorDir, resolvedWslUser);
         }
         else if (!isWindows && (targetMirrorDir == "~" || targetMirrorDir.StartsWith("~/", StringComparison.Ordinal) || targetMirrorDir.StartsWith("~\\", StringComparison.Ordinal)))
         {
@@ -382,7 +378,7 @@ public class GitMirrorSyncService : IGitMirrorSyncService
             }
         }
 
-        var checkPath = isTargetWsl
+        var checkPath = isTargetWsl && !WslPathConverter.IsWslUncPath(targetMirrorDir)
             ? WslPathConverter.ToWslUncPath(targetMirrorDir, resolvedWslDistro!, resolvedWslUser!)
             : targetMirrorDir;
 
@@ -513,6 +509,16 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                 targetMirrorDir);
         }
 
+        // 4. Initialize and synchronize declared Git submodules recursively (local-first, AirGappedMode-aware)
+        await SynchronizeSubmodulesAsync(
+            targetMirrorDir,
+            workspace.RepositoryPath,
+            wslDistro,
+            isTargetWsl,
+            resolvedWslDistro,
+            resolvedWslUser,
+            cancellationToken);
+
         workspace.Ext4MirrorPath = targetMirrorDir;
         return targetMirrorDir;
     }
@@ -582,7 +588,478 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     mirrorRepoPath, baseBranch);
             }
         }
+
+        // 3. Synchronize declared Git submodules recursively OUTSIDE the swallowing catch above
+        // so real submodule hydration failures and AirGappedMode violations fail loudly.
+        var normalizedWslDistro = string.IsNullOrWhiteSpace(wslDistribution) ? null : wslDistribution.Trim();
+        var (isTargetWsl, resolvedWslDistro, resolvedWslUser) = ResolveWslTargetContext(mirrorRepoPath, normalizedWslDistro);
+
+        await SynchronizeSubmodulesAsync(
+            mirrorRepoPath,
+            hostRepoPath: null,
+            normalizedWslDistro,
+            isTargetWsl,
+            resolvedWslDistro,
+            resolvedWslUser,
+            cancellationToken);
     }
+
+    internal (bool IsTargetWsl, string? ResolvedWslDistro, string? ResolvedWslUser) ResolveWslTargetContext(
+        string path,
+        string? normalizedWslDistro)
+    {
+        var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        var isTargetWsl = isWindows && (path.StartsWith('/') || path.StartsWith('~') || WslPathConverter.IsWslUncPath(path));
+        if (!isTargetWsl)
+        {
+            return (false, normalizedWslDistro, null);
+        }
+
+        var resolvedWslDistro = WslPathConverter.TryExtractWslUnc(path, out var uncDistro, out _) && !string.IsNullOrWhiteSpace(uncDistro)
+            ? uncDistro
+            : (normalizedWslDistro ?? _wslMetadataService.GetDefaultDistributionName());
+
+        var resolvedWslUser = !string.IsNullOrWhiteSpace(resolvedWslDistro)
+            ? _wslMetadataService.GetDefaultUserName(resolvedWslDistro)
+            : _wslMetadataService.GetDefaultUserName();
+
+        return (true, resolvedWslDistro, resolvedWslUser);
+    }
+
+    private async Task SynchronizeSubmodulesAsync(
+        string mirrorRepoPath,
+        string? hostRepoPath,
+        string? wslDistribution,
+        bool isTargetWsl,
+        string? resolvedWslDistro,
+        string? resolvedWslUser,
+        CancellationToken cancellationToken)
+    {
+        var hostMirrorPath = isTargetWsl && !WslPathConverter.IsWslUncPath(mirrorRepoPath) &&
+                             !string.IsNullOrWhiteSpace(resolvedWslDistro) && !string.IsNullOrWhiteSpace(resolvedWslUser)
+            ? WslPathConverter.ToWslUncPath(mirrorRepoPath, resolvedWslDistro, resolvedWslUser)
+            : mirrorRepoPath;
+
+        var gitModulesHostPath = Path.Combine(hostMirrorPath, GitSubmoduleConstants.GitModulesFileName);
+        if (!File.Exists(gitModulesHostPath))
+        {
+            return;
+        }
+
+        var gitModulesContent = await File.ReadAllTextAsync(gitModulesHostPath, cancellationToken).ConfigureAwait(false);
+        var declaredSubmodules = GitSubmoduleHelper.ParseDeclaredSubmodules(gitModulesContent);
+        if (declaredSubmodules.Count == 0)
+        {
+            _logger.LogDebug("Skipping submodule sync in '{MirrorRepoPath}': {FileName} declares zero submodules.",
+                mirrorRepoPath, GitSubmoduleConstants.GitModulesFileName);
+            return;
+        }
+
+        var resolvedHostRepoPath = hostRepoPath;
+        if (string.IsNullOrWhiteSpace(resolvedHostRepoPath))
+        {
+            resolvedHostRepoPath = await TryResolveHostOriginPathAsync(mirrorRepoPath, wslDistribution, cancellationToken).ConfigureAwait(false);
+        }
+
+        var parentOriginUrl = await TryGetRemoteUrlAsync(
+            mirrorRepoPath,
+            GitSubmoduleConstants.OriginRemoteName,
+            wslDistribution,
+            cancellationToken).ConfigureAwait(false) ?? resolvedHostRepoPath;
+
+        var hostModulesBasePath = !string.IsNullOrWhiteSpace(resolvedHostRepoPath)
+            ? Path.Combine(resolvedHostRepoPath, GitSubmoduleConstants.GitDirectoryName, GitSubmoduleConstants.ModulesDirectoryName)
+            : null;
+        var mirrorModulesBasePath = Path.Combine(hostMirrorPath, GitSubmoduleConstants.GitDirectoryName, GitSubmoduleConstants.ModulesDirectoryName);
+
+        await SynchronizeSubmodulesAtRootAsync(
+            mirrorRepoPath,
+            hostMirrorPath,
+            resolvedHostRepoPath,
+            hostModulesBasePath,
+            mirrorModulesBasePath,
+            parentOriginUrl,
+            declaredSubmodules,
+            wslDistribution,
+            isTargetWsl,
+            isRootDepth: true,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task SynchronizeSubmodulesAtRootAsync(
+        string executionRootPath,
+        string hostWorkingTreePath,
+        string? hostSuperprojectRoot,
+        string? hostModulesBasePath,
+        string mirrorModulesBasePath,
+        string? parentOriginUrl,
+        IReadOnlyList<GitSubmoduleEntry> declaredSubmodules,
+        string? wslDistribution,
+        bool isTargetWsl,
+        bool isRootDepth,
+        CancellationToken cancellationToken)
+    {
+        var airGappedMode = _securityOptions.CurrentValue.AirGappedMode;
+
+        // 1. Validate AirGappedMode policy BEFORE issuing any git submodule command that might touch the network.
+        var seedOverrides = new Dictionary<string, (string HostSeedPath, string ExecSeedPath, bool OverrideUrl)>(StringComparer.Ordinal);
+        foreach (var entry in declaredSubmodules)
+        {
+            var safeName = GitSubmoduleHelper.ValidateSafeRelativeSubmodulePath(entry.Name, "submodule name");
+            var safePath = GitSubmoduleHelper.ValidateSafeRelativeSubmodulePath(entry.Path, "submodule path");
+
+            var hostSeedPath = ResolveLocalSubmoduleSeedPath(hostModulesBasePath, hostSuperprojectRoot, safeName, safePath);
+            var mirrorModuleHostPath = Path.Combine(mirrorModulesBasePath, safeName.Replace('/', Path.DirectorySeparatorChar));
+            var mirrorModuleExists = GitSubmoduleHelper.IsInitializedGitDir(mirrorModuleHostPath);
+            var isEffectiveRemote = GitSubmoduleHelper.IsEffectiveRemoteNetworkUrl(entry.Url, parentOriginUrl);
+
+            if (airGappedMode && isEffectiveRemote)
+            {
+                if (hostSeedPath is not null)
+                {
+                    var execSeedPath = ToExecutionSeedPath(hostSeedPath, isTargetWsl);
+                    seedOverrides[safeName] = (hostSeedPath, execSeedPath, OverrideUrl: true);
+                }
+                else if (mirrorModuleExists && await DoesMirrorModuleContainGitlinkCommitAsync(
+                    executionRootPath,
+                    ToExecutionSeedPath(mirrorModuleHostPath, isTargetWsl),
+                    safePath,
+                    wslDistribution,
+                    cancellationToken).ConfigureAwait(false))
+                {
+                    var execMirrorPath = ToExecutionSeedPath(mirrorModuleHostPath, isTargetWsl);
+                    seedOverrides[safeName] = (mirrorModuleHostPath, execMirrorPath, OverrideUrl: true);
+                }
+                else
+                {
+                    var redactedUrl = GitCredentialRedactor.Redact(entry.Url ?? parentOriginUrl ?? "<empty>");
+                    throw new AirGappedOperationException(
+                        $"Air-Gapped mode (Security:AirGappedMode) prohibits fetching submodule '{safePath}' from remote URL '{redactedUrl}' because no local seed clone is available.");
+                }
+            }
+            else if (hostSeedPath is not null && !mirrorModuleExists)
+            {
+                var execSeedPath = ToExecutionSeedPath(hostSeedPath, isTargetWsl);
+                seedOverrides[safeName] = (hostSeedPath, execSeedPath, OverrideUrl: false);
+            }
+        }
+
+        // 2. Sync submodule URLs ONCE at root depth (never pass protocol.file.allow=always to sync).
+        if (isRootDepth)
+        {
+            await ExecuteSubmoduleCommandOrThrowAsync(
+                executionRootPath,
+                [
+                    GitSubmoduleConstants.ConfigFlag, GitSubmoduleConstants.NoFsMonitorConfigArg,
+                    GitSubmoduleConstants.SubmoduleCommand,
+                    GitSubmoduleConstants.SubmoduleSyncCommand,
+                    GitSubmoduleConstants.RecursiveFlag
+                ],
+                wslDistribution,
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        // 3. Update/initialize each declared submodule cleanly, passing scoped -c protocol.file.allow=always
+        // strictly when using a local filesystem URL, local seed URL override, or --reference <localPath>.
+        foreach (var entry in declaredSubmodules)
+        {
+            var safeName = GitSubmoduleHelper.ValidateSafeRelativeSubmodulePath(entry.Name, "submodule name");
+            var safePath = GitSubmoduleHelper.ValidateSafeRelativeSubmodulePath(entry.Path, "submodule path");
+            var isEffectiveRemote = GitSubmoduleHelper.IsEffectiveRemoteNetworkUrl(entry.Url, parentOriginUrl);
+
+            var args = new List<string>
+            {
+                GitSubmoduleConstants.ConfigFlag, GitSubmoduleConstants.NoFsMonitorConfigArg
+            };
+
+            string? referenceExecPath = null;
+            var overrideUrl = false;
+            string? overrideExecUrl = null;
+            if (seedOverrides.TryGetValue(safeName, out var seed))
+            {
+                if (seed.OverrideUrl)
+                {
+                    overrideUrl = true;
+                    overrideExecUrl = seed.ExecSeedPath;
+                }
+                else
+                {
+                    referenceExecPath = seed.ExecSeedPath;
+                }
+            }
+
+            var isLocalFilesystem = !isEffectiveRemote && GitSubmoduleHelper.IsLocalFilesystemUrl(entry.Url);
+            var usesLocalProtocol = overrideUrl || !string.IsNullOrWhiteSpace(referenceExecPath) || isLocalFilesystem;
+            if (usesLocalProtocol)
+            {
+                args.Add(GitSubmoduleConstants.ConfigFlag);
+                args.Add(GitSubmoduleConstants.ProtocolFileAllowAlwaysConfigArg);
+            }
+
+            if (overrideUrl && !string.IsNullOrWhiteSpace(overrideExecUrl))
+            {
+                args.Add(GitSubmoduleConstants.ConfigFlag);
+                args.Add($"submodule.{safeName}.url={overrideExecUrl}");
+            }
+
+            args.Add(GitSubmoduleConstants.SubmoduleCommand);
+            args.Add(GitSubmoduleConstants.SubmoduleUpdateCommand);
+            args.Add(GitSubmoduleConstants.InitFlag);
+
+            if (!string.IsNullOrWhiteSpace(referenceExecPath))
+            {
+                args.Add(GitSubmoduleConstants.ReferenceFlag);
+                args.Add(referenceExecPath);
+            }
+
+            args.Add("--");
+            args.Add(safePath);
+
+            await ExecuteSubmoduleCommandOrThrowAsync(
+                executionRootPath,
+                args,
+                wslDistribution,
+                cancellationToken).ConfigureAwait(false);
+
+            // 4. Recurse into any nested .gitmodules inside the hydrated submodule.
+            var subHostPath = Path.Combine(hostWorkingTreePath, safePath.Replace('/', Path.DirectorySeparatorChar));
+            var nestedGitModulesPath = Path.Combine(subHostPath, GitSubmoduleConstants.GitModulesFileName);
+            if (!File.Exists(nestedGitModulesPath))
+            {
+                continue;
+            }
+
+            var nestedContent = await File.ReadAllTextAsync(nestedGitModulesPath, cancellationToken).ConfigureAwait(false);
+            var nestedDeclared = GitSubmoduleHelper.ParseDeclaredSubmodules(nestedContent);
+            if (nestedDeclared.Count == 0)
+            {
+                continue;
+            }
+
+            var nestedExecRoot = isTargetWsl
+                ? $"{ToExecutionSeedPath(executionRootPath, isTargetWsl).TrimEnd('/')}/{safePath}"
+                : subHostPath;
+            var nestedHostRoot = !string.IsNullOrWhiteSpace(hostSuperprojectRoot)
+                ? Path.Combine(hostSuperprojectRoot, safePath.Replace('/', Path.DirectorySeparatorChar))
+                : null;
+            var nestedHostModulesBase = !string.IsNullOrWhiteSpace(hostModulesBasePath)
+                ? Path.Combine(hostModulesBasePath, safeName.Replace('/', Path.DirectorySeparatorChar), GitSubmoduleConstants.ModulesDirectoryName)
+                : null;
+            var nestedMirrorModulesBase = Path.Combine(
+                mirrorModulesBasePath,
+                safeName.Replace('/', Path.DirectorySeparatorChar),
+                GitSubmoduleConstants.ModulesDirectoryName);
+
+            var resolvedChildOrigin = GitSubmoduleHelper.ResolveChildParentOriginUrl(parentOriginUrl, entry.Url);
+            string? childParentOriginUrl;
+            if (overrideUrl)
+            {
+                // Skip remote.origin.url query because -c submodule.<name>.url=<localPath> writes the local path into origin.
+                childParentOriginUrl = resolvedChildOrigin;
+            }
+            else
+            {
+                var actualOrigin = await TryGetRemoteUrlAsync(
+                    nestedExecRoot,
+                    GitSubmoduleConstants.OriginRemoteName,
+                    wslDistribution,
+                    cancellationToken).ConfigureAwait(false);
+                childParentOriginUrl = string.IsNullOrWhiteSpace(actualOrigin) ||
+                    (!GitSubmoduleHelper.IsRemoteNetworkUrl(actualOrigin) && GitSubmoduleHelper.IsRemoteNetworkUrl(resolvedChildOrigin))
+                    ? resolvedChildOrigin
+                    : actualOrigin;
+            }
+
+            await SynchronizeSubmodulesAtRootAsync(
+                nestedExecRoot,
+                subHostPath,
+                nestedHostRoot,
+                nestedHostModulesBase,
+                nestedMirrorModulesBase,
+                childParentOriginUrl,
+                nestedDeclared,
+                wslDistribution,
+                isTargetWsl,
+                isRootDepth: false,
+                cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ExecuteSubmoduleCommandOrThrowAsync(
+        string workingDirectory,
+        IReadOnlyList<string> args,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await ExecuteGitAsync(
+                workingDirectory,
+                args,
+                wslDistribution,
+                timeoutSeconds: GitCliRunner.NetworkOperationTimeoutSeconds,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (result.ExitCode != 0)
+            {
+                var redactedOut = GitCredentialRedactor.Redact(result.StandardOutput);
+                var redactedErr = GitCredentialRedactor.Redact(result.StandardError);
+                var redactedArgs = GitCredentialRedactor.RedactArguments(args);
+                _logger.LogError(
+                    "Submodule synchronization failed in '{WorkingDirectory}' (exit {ExitCode}): {Error}",
+                    workingDirectory,
+                    result.ExitCode,
+                    redactedErr);
+                throw new GitCommandException(workingDirectory, redactedArgs, result.ExitCode, redactedOut, redactedErr);
+            }
+        }
+        catch (GitCommandException ex)
+        {
+            var redactedOut = GitCredentialRedactor.Redact(ex.StandardOutput);
+            var redactedErr = GitCredentialRedactor.Redact(ex.StandardError);
+            var redactedArgs = GitCredentialRedactor.RedactArguments(args);
+            _logger.LogError(
+                "Submodule synchronization failed in '{WorkingDirectory}' (exit {ExitCode}): {Error}",
+                workingDirectory,
+                ex.ExitCode,
+                redactedErr);
+            throw new GitCommandException(workingDirectory, redactedArgs, ex.ExitCode, redactedOut, redactedErr);
+        }
+    }
+
+    private async Task<string?> TryGetRemoteUrlAsync(
+        string repoPath,
+        string remoteName,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var remoteResult = await ExecuteGitAsync(
+                repoPath,
+                GitSubmoduleHelper.PrependNoFsMonitor("remote", "get-url", remoteName),
+                wslDistribution,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            return remoteResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(remoteResult.StandardOutput)
+                ? remoteResult.StandardOutput.Trim()
+                : null;
+        }
+        catch (GitCommandException ex)
+        {
+            _logger.LogDebug(ex, "Could not resolve remote '{RemoteName}' URL in '{RepoPath}'.", remoteName, repoPath);
+            return null;
+        }
+    }
+
+    private async Task<string?> TryResolveHostOriginPathAsync(
+        string mirrorRepoPath,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        var rawRemote = await TryGetRemoteUrlAsync(
+            mirrorRepoPath,
+            GitSubmoduleConstants.HostOriginRemoteName,
+            wslDistribution,
+            cancellationToken).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(rawRemote))
+        {
+            return null;
+        }
+
+        string candidate;
+        if (rawRemote.StartsWith(GitSubmoduleConstants.FileUrlSchemePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!Uri.TryCreate(rawRemote, UriKind.Absolute, out var uri) || !uri.IsFile)
+            {
+                return null;
+            }
+
+            candidate = uri.LocalPath;
+        }
+        else
+        {
+            var isWindows = IsWindowsOverride ?? RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            candidate = isWindows && WslPathConverter.IsWslMountPath(rawRemote)
+                ? WslPathConverter.ToWindowsPath(rawRemote)
+                : rawRemote;
+        }
+
+        return Directory.Exists(candidate) ? candidate : null;
+    }
+
+    private async Task<bool> DoesMirrorModuleContainGitlinkCommitAsync(
+        string executionRootPath,
+        string mirrorModuleExecPath,
+        string submodulePath,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var lsTree = await ExecuteGitAsync(
+                executionRootPath,
+                GitSubmoduleHelper.PrependNoFsMonitor("ls-tree", "HEAD", "--", submodulePath),
+                wslDistribution,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (lsTree.ExitCode != 0 || string.IsNullOrWhiteSpace(lsTree.StandardOutput))
+            {
+                return false;
+            }
+
+            var tokens = lsTree.StandardOutput.Trim().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length < 3 || !string.Equals(tokens[1], "commit", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var expectedSha = tokens[2];
+            var catFile = await ExecuteGitAsync(
+                executionRootPath,
+                GitSubmoduleHelper.PrependNoFsMonitor($"--git-dir={mirrorModuleExecPath}", "cat-file", "-e", expectedSha),
+                wslDistribution,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            return catFile.ExitCode == 0;
+        }
+        catch (Exception ex) when (ex is GitCommandException or DirectoryNotFoundException)
+        {
+            _logger.LogDebug(ex, "Submodule commit presence check failed for '{SubmodulePath}' in '{RootPath}'.", submodulePath, executionRootPath);
+            return false;
+        }
+    }
+
+    private static string? ResolveLocalSubmoduleSeedPath(
+        string? hostModulesBasePath,
+        string? hostSuperprojectRoot,
+        string submoduleName,
+        string submodulePath)
+    {
+        if (!string.IsNullOrWhiteSpace(hostModulesBasePath))
+        {
+            var moduleGitDir = Path.Combine(hostModulesBasePath, submoduleName.Replace('/', Path.DirectorySeparatorChar));
+            if (GitSubmoduleHelper.IsInitializedGitDir(moduleGitDir))
+            {
+                return moduleGitDir;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(hostSuperprojectRoot))
+        {
+            var workingTreeSubDir = Path.Combine(hostSuperprojectRoot, submodulePath.Replace('/', Path.DirectorySeparatorChar));
+            if (GitSubmoduleHelper.IsInitializedSubmoduleWorkingTree(workingTreeSubDir))
+            {
+                return workingTreeSubDir;
+            }
+        }
+
+        return null;
+    }
+
+    private static string ToExecutionSeedPath(string hostSeedPath, bool isTargetWsl) =>
+        isTargetWsl ? WslPathConverter.ToWslPath(hostSeedPath).Replace('\\', '/') : hostSeedPath;
 
     private async Task TryResetMirrorBaseBranchAsync(
         string mirrorRepoPath,

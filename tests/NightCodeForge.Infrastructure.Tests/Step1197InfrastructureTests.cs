@@ -8,6 +8,7 @@ using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Infrastructure.Execution;
 using NightCodeForge.Infrastructure.Git;
@@ -289,6 +290,7 @@ public class Step1197InfrastructureTests : IDisposable
             pathResolver,
             wslMeta.Object,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             processRunnerMock.Object,
             NullLogger<GitMirrorSyncService>.Instance)
         {

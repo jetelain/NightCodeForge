@@ -4,6 +4,7 @@ using Moq;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Infrastructure.Execution;
 using NightCodeForge.Infrastructure.Git;
@@ -42,6 +43,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             processRunner,
             NullLogger<GitMirrorSyncService>.Instance);
 
@@ -213,6 +215,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
@@ -264,6 +267,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
@@ -319,6 +323,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             customOptions,
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
@@ -459,6 +464,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance),
             recordingLogger);
 
@@ -502,6 +508,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 
@@ -531,6 +538,7 @@ public class GitMirrorSyncServiceTests : IDisposable
             pathResolver,
             wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 

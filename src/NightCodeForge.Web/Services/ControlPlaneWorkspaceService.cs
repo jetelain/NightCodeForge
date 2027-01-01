@@ -62,9 +62,17 @@ public sealed class ControlPlaneWorkspaceService : IControlPlaneWorkspaceService
             RemoteUrls: sanitizedRemotes,
             HasAgentsMarkdown: result.HasAgentsMarkdown,
             HasUnbornHead: result.HasUnbornHead,
-            WarningMessage: result.WarningMessage == null ? null : _secretRedactor.Redact(result.WarningMessage),
-            LineEndingRecommendation: result.LineEndingRecommendation == null ? null : _secretRedactor.Redact(result.LineEndingRecommendation));
+            WarningMessage: RedactDiagnostic(result.WarningMessage),
+            LineEndingRecommendation: RedactDiagnostic(result.LineEndingRecommendation),
+            HasSubmodules: result.HasSubmodules,
+            SubmoduleCount: result.SubmoduleCount,
+            UninitializedSubmoduleCount: result.UninitializedSubmoduleCount,
+            DirtySubmoduleCount: result.DirtySubmoduleCount,
+            SubmoduleWarning: RedactDiagnostic(result.SubmoduleWarning));
     }
+
+    private string? RedactDiagnostic(string? value) =>
+        value == null ? null : _secretRedactor.Redact(GitCredentialRedactor.Redact(value));
 
     public async Task<ControlPlaneWorkspaceDetailDto> CreateAsync(
         ControlPlaneCreateWorkspaceRequest request,

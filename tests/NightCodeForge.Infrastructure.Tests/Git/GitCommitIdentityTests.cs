@@ -59,6 +59,7 @@ public sealed class GitCommitIdentityTests : IDisposable
             _pathResolver,
             _wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             _processRunner,
             NullLogger<GitMirrorSyncService>.Instance);
 
@@ -357,6 +358,7 @@ public sealed class GitCommitIdentityTests : IDisposable
             _pathResolver,
             _wslMetadata,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             ambientProcessRunner,
             NullLogger<GitMirrorSyncService>.Instance);
         var ambientWorkspaceManager = new GitWorkspaceManager(

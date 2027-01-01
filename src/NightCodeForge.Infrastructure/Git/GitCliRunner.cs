@@ -423,7 +423,8 @@ public class GitCliRunner : IGitCliRunner
         "fetch",
         "push",
         "pull",
-        "ls-remote"
+        "ls-remote",
+        GitSubmoduleConstants.SubmoduleCommand
     };
 
     private static readonly HashSet<string> GlobalOptionsWithValue = new(StringComparer.Ordinal)

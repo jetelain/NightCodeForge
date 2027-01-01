@@ -189,6 +189,7 @@ public sealed class Step1179WslDistroAndDotnetTests
             pathResolver,
             wslMock.Object,
             Options.Create(new GitMirrorOptions()),
+            Mock.Of<IOptionsMonitor<SecurityOptions>>(m => m.CurrentValue == new SecurityOptions()),
             Mock.Of<IProcessRunner>(),
             NullLogger<GitMirrorSyncService>.Instance);
 

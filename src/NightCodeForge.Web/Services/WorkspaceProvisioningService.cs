@@ -143,10 +143,11 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                 RemoteUrls: Array.Empty<string>());
         }
 
-        // Git repository detected: probe branches, sanitized remote URLs, and HEAD commit state
+        // Git repository detected: probe branches, sanitized remote URLs, submodules, and HEAD commit state
         var hasUnbornHead = await HasUnbornHeadAsync(trimmedPath, cancellationToken);
         var branches = await ProbeBranchesAsync(trimmedPath, cancellationToken);
         var remoteUrls = await ProbeSanitizedRemoteUrlsAsync(trimmedPath, cancellationToken);
+        var submoduleProbe = await ProbeSubmodulesAsync(trimmedPath, cancellationToken);
         var detectedBaseBranch = ResolveDefaultBaseBranch(branches);
         string? probeWarning = hasUnbornHead
             ? "Git repository has no commits yet (unborn HEAD). Create an initial commit (e.g. 'git commit --allow-empty -m \"Initial commit\"') before onboarding into NightCodeForge."
@@ -231,7 +232,12 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             LineEndingRecommendation: lineEndingRecommendation,
             HasUnbornHead: hasUnbornHead,
             CanonicalPath: canonicalPath,
-            RemoteUrls: remoteUrls);
+            RemoteUrls: remoteUrls,
+            HasSubmodules: submoduleProbe.HasSubmodules,
+            SubmoduleCount: submoduleProbe.SubmoduleCount,
+            UninitializedSubmoduleCount: submoduleProbe.UninitializedSubmoduleCount,
+            DirtySubmoduleCount: submoduleProbe.DirtySubmoduleCount,
+            SubmoduleWarning: submoduleProbe.SubmoduleWarning);
     }
 
     /// <inheritdoc />
@@ -747,6 +753,80 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         }
 
         return urls;
+    }
+
+    private sealed record SubmoduleProbeSummary(
+        bool HasSubmodules,
+        int SubmoduleCount,
+        int UninitializedSubmoduleCount,
+        int DirtySubmoduleCount,
+        string? SubmoduleWarning);
+
+    private async Task<SubmoduleProbeSummary> ProbeSubmodulesAsync(string directoryPath, CancellationToken cancellationToken)
+    {
+        var gitModulesPath = Path.Combine(directoryPath, GitSubmoduleConstants.GitModulesFileName);
+        if (!File.Exists(gitModulesPath))
+        {
+            return new SubmoduleProbeSummary(false, 0, 0, 0, null);
+        }
+
+        IReadOnlyList<GitSubmoduleEntry> declared;
+        try
+        {
+            var content = await File.ReadAllTextAsync(gitModulesPath, cancellationToken).ConfigureAwait(false);
+            declared = GitSubmoduleHelper.ParseDeclaredSubmodules(content);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Failed to read {FileName} in '{DirectoryPath}'.", GitSubmoduleConstants.GitModulesFileName, directoryPath);
+            var warning = GitCredentialRedactor.Redact(
+                $"Failed to read {GitSubmoduleConstants.GitModulesFileName}: {ex.Message}");
+            return new SubmoduleProbeSummary(false, 0, 0, 0, warning);
+        }
+
+        // Empty, whitespace-only, or comment-only .gitmodules must return healthy with zero warnings.
+        if (declared.Count == 0)
+        {
+            return new SubmoduleProbeSummary(false, 0, 0, 0, null);
+        }
+
+        try
+        {
+            var statusResult = await ExecuteGitNoFsMonitorAsync(
+                directoryPath,
+                [
+                    GitSubmoduleConstants.SubmoduleCommand,
+                    GitSubmoduleConstants.SubmoduleStatusCommand,
+                    GitSubmoduleConstants.RecursiveFlag
+                ],
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (statusResult.ExitCode != 0)
+            {
+                var redactedErr = GitCredentialRedactor.Redact(
+                    string.IsNullOrWhiteSpace(statusResult.StandardError) ? statusResult.StandardOutput : statusResult.StandardError).Trim();
+                var warning = GitCredentialRedactor.Redact(
+                    $"Failed to inspect Git submodules ({redactedErr}). Run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}'.");
+                return new SubmoduleProbeSummary(true, declared.Count, 0, 0, warning);
+            }
+
+            var parsed = GitSubmoduleHelper.ParseSubmoduleStatusOutput(statusResult.StandardOutput);
+            var totalCount = Math.Max(declared.Count, parsed.TotalCount);
+            var uninitializedCount = parsed.UninitializedPaths.Count;
+            var dirtyCount = parsed.ModifiedOrDirtyPaths.Count + parsed.ConflictPaths.Count;
+            var warningMessage = GitSubmoduleHelper.BuildSubmoduleWarning(parsed);
+
+            return new SubmoduleProbeSummary(true, totalCount, uninitializedCount, dirtyCount, warningMessage);
+        }
+        catch (GitCommandException ex)
+        {
+            var redactedErr = GitCredentialRedactor.Redact(
+                string.IsNullOrWhiteSpace(ex.StandardError) ? ex.Message : ex.StandardError).Trim();
+            _logger.LogWarning(ex, "Failed to query recursive submodule status in '{DirectoryPath}': {Error}", directoryPath, redactedErr);
+            var warning = GitCredentialRedactor.Redact(
+                $"Failed to inspect Git submodules ({redactedErr}). Run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}'.");
+            return new SubmoduleProbeSummary(true, declared.Count, 0, 0, warning);
+        }
     }
 
     private Task<GitCommandResult> ExecuteGitNoFsMonitorAsync(

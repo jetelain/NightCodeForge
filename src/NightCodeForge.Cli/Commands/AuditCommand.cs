@@ -7,6 +7,7 @@ using NightCodeForge.Cli.Common;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Core.Workflow;
 
@@ -184,11 +185,59 @@ public class AuditCommand
             return new PillarResult("Git Health", PillarStatus.Blocker, $"Not on primary branch ({currentBranch})", details);
         }
 
+        // Check submodules when .gitmodules exists and declares at least one submodule.*.path entry
+        GitSubmoduleStatusSummary? submoduleStatus = null;
+        var declaredSubmodules = GitSubmoduleHelper.ReadDeclaredSubmodules(targetDir);
+        if (declaredSubmodules.Count > 0)
+        {
+            var submoduleCheck = await CliProcessHelper.RunCommandAsync(
+                _processRunner,
+                $"git {GitSubmoduleConstants.ConfigFlag} {GitSubmoduleConstants.NoFsMonitorConfigArg} {GitSubmoduleConstants.SubmoduleCommand} {GitSubmoduleConstants.SubmoduleStatusCommand} {GitSubmoduleConstants.RecursiveFlag}",
+                targetDir,
+                15,
+                cancellationToken);
+
+            if (submoduleCheck.ExitCode != 0)
+            {
+                var err = GitCredentialRedactor.Redact(
+                    string.IsNullOrWhiteSpace(submoduleCheck.StandardError) ? submoduleCheck.StandardOutput : submoduleCheck.StandardError).Trim();
+                details.Add($"Submodule status check failed (exit code {submoduleCheck.ExitCode}).");
+                if (!string.IsNullOrWhiteSpace(err))
+                {
+                    details.Add($"  {Truncate(err, 300)}");
+                }
+                details.Add($"Remediation: Run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}' to repair submodules.");
+                return new PillarResult("Git Health", PillarStatus.Blocker, "Submodule check failed", details);
+            }
+
+            submoduleStatus = GitSubmoduleHelper.ParseSubmoduleStatusOutput(submoduleCheck.StandardOutput);
+
+            if (submoduleStatus.ConflictPaths.Count > 0)
+            {
+                details.Add($"Conflicted submodule(s) detected ({submoduleStatus.ConflictPaths.Count}): {GitCredentialRedactor.Redact(string.Join(", ", submoduleStatus.ConflictPaths))}.");
+                details.Add($"Remediation: Resolve submodule merge conflicts, commit the resolution, and run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}'.");
+                return new PillarResult("Git Health", PillarStatus.Blocker, "Submodule merge conflicts", details);
+            }
+
+            if (submoduleStatus.UninitializedPaths.Count > 0)
+            {
+                details.Add($"Uninitialized submodule(s) detected ({submoduleStatus.UninitializedPaths.Count}): {GitCredentialRedactor.Redact(string.Join(", ", submoduleStatus.UninitializedPaths))}.");
+                details.Add($"Remediation: Run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}' before running automated workflows.");
+                return new PillarResult("Git Health", PillarStatus.Blocker, "Uninitialized submodules", details);
+            }
+        }
+
         // Check clean working tree
         var statusCheck = await CliProcessHelper.RunCommandAsync(_processRunner, "git status --porcelain", targetDir, 10, cancellationToken);
+        var modifiedSubmoduleSet = submoduleStatus?.ModifiedOrDirtyPaths.Count > 0
+            ? new HashSet<string>(submoduleStatus.ModifiedOrDirtyPaths, StringComparer.OrdinalIgnoreCase)
+            : null;
+
         var dirtyLines = statusCheck.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .Where(l => !l.Trim().Replace('\\', '/').EndsWith(".nightcodeforge/audit-report.md", StringComparison.OrdinalIgnoreCase))
+            .Where(l => !IsOnlyPointerMismatchedSubmoduleLine(l, declaredSubmodules, modifiedSubmoduleSet))
             .Select(l => l.Trim())
-            .Where(l => !l.Replace('\\', '/').EndsWith(".nightcodeforge/audit-report.md", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (dirtyLines.Count > 0)
@@ -202,12 +251,68 @@ public class AuditCommand
             {
                 details.Add($"  ... and {dirtyLines.Count - 5} more.");
             }
+            if (submoduleStatus?.ModifiedOrDirtyPaths.Count > 0)
+            {
+                details.Add($"Also detected dirty or pointer-mismatched submodule(s): {GitCredentialRedactor.Redact(string.Join(", ", submoduleStatus.ModifiedOrDirtyPaths))}.");
+                details.Add($"Submodule remediation: Run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}' or commit the intended submodule pointer change.");
+            }
             details.Add("Remediation: Commit or stash baseline changes before running automated workflows.");
             return new PillarResult("Git Health", PillarStatus.Blocker, "Dirty working tree", details);
         }
 
-        details.Add($"Committed HEAD on branch '{currentBranch}'. Clean working tree.");
+        if (submoduleStatus?.ModifiedOrDirtyPaths.Count > 0)
+        {
+            details.Add($"Dirty or pointer-mismatched submodule(s) detected ({submoduleStatus.ModifiedOrDirtyPaths.Count}): {GitCredentialRedactor.Redact(string.Join(", ", submoduleStatus.ModifiedOrDirtyPaths))}.");
+            details.Add($"Remediation: Run '{GitSubmoduleConstants.SubmoduleUpdateRemediationCommand}' to align with the committed gitlink, or commit the updated submodule pointer so baseline commits stay reproducible.");
+            return new PillarResult("Git Health", PillarStatus.Warning, "Submodule pointer mismatch", details);
+        }
+
+        var submoduleNote = declaredSubmodules.Count > 0
+            ? $" {Math.Max(declaredSubmodules.Count, submoduleStatus?.TotalCount ?? 0)} submodule(s) initialized and aligned."
+            : string.Empty;
+        details.Add($"Committed HEAD on branch '{currentBranch}'. Clean working tree.{submoduleNote}");
         return new PillarResult("Git Health", PillarStatus.Healthy, $"Clean HEAD on {currentBranch}", details);
+    }
+
+    private static bool IsOnlyPointerMismatchedSubmoduleLine(
+        string rawPorcelainLine,
+        IReadOnlyList<GitSubmoduleEntry> declaredSubmodules,
+        HashSet<string>? modifiedSubmoduleSet)
+    {
+        if (modifiedSubmoduleSet is null || modifiedSubmoduleSet.Count == 0 || rawPorcelainLine.Length < 4)
+        {
+            return false;
+        }
+
+        // Porcelain v1 format: XY <path>; worktree-only submodule drift is " M <path>" (unstaged).
+        var indexStatus = rawPorcelainLine[0];
+        var worktreeStatus = rawPorcelainLine[1];
+        if (indexStatus != ' ' || worktreeStatus != 'M')
+        {
+            return false;
+        }
+
+        var rawPath = rawPorcelainLine[3..].Trim();
+        if (rawPath.Length >= 2 && rawPath[0] == '"' && rawPath[^1] == '"')
+        {
+            rawPath = rawPath[1..^1];
+        }
+
+        var path = GitSubmoduleHelper.NormalizeSubmodulePath(rawPath);
+        if (modifiedSubmoduleSet.Contains(path))
+        {
+            return true;
+        }
+
+        // When a nested submodule drifts (+), Git reports the enclosing declared submodule as " M <outer>".
+        var isDeclaredSubmodule = declaredSubmodules.Any(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (!isDeclaredSubmodule)
+        {
+            return false;
+        }
+
+        var prefix = path + "/";
+        return modifiedSubmoduleSet.Any(m => m.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<PillarResult> AuditBuildDeterminismAsync(
