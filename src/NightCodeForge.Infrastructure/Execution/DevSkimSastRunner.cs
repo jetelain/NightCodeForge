@@ -20,6 +20,11 @@ namespace NightCodeForge.Infrastructure.Execution;
 public class DevSkimSastRunner : IDevSkimSastRunner
 {
     private const string TempSarifSubdirectory = "ncf-devskim";
+    private const string AnalyzeSubcommand = "analyze";
+    private const string SarifFormat = "sarif";
+    private const string DisplaySourcePath = ".";
+    private const string SarifOutputPlaceholder = "<sarif-output>";
+    private const string TempDirPlaceholder = "<temp-dir>";
     private const string PathPreambleCommand =
         $"if [ \"$1\" = \"analyze\" ] && [ \"$2\" = \"-I\" ]; then src=\"$3\"; case \"$src\" in '~') src=\"$HOME\";; '~/'*) src=\"$HOME/${{src#'~/'}}\";; esac; shift 3; set -- analyze -I \"$src\" \"$@\"; fi; {WslDotnetShellBootstrap.BootstrapSnippet} && exec devskim \"$@\"";
 
@@ -167,7 +172,8 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             .ToList();
 
         var devSkimArgs = BuildDevSkimArgs(cliSourcePath, cliSarifPath, ignoreGlobs, ignoreRules);
-        var displayCommand = $"{SecurityConstants.DevSkimToolCommand} {string.Join(' ', devSkimArgs)}";
+        var displayArgs = BuildDevSkimDisplayArgs(ignoreGlobs, ignoreRules);
+        var displayCommand = $"{SecurityConstants.DevSkimToolCommand} {string.Join(' ', displayArgs)}";
         var spec = BuildProcessStartSpec(
             devSkimArgs,
             useWsl,
@@ -193,8 +199,17 @@ public class DevSkimSastRunner : IDevSkimSastRunner
                 var err = !string.IsNullOrWhiteSpace(processResult.StandardError)
                     ? processResult.StandardError
                     : processResult.StandardOutput;
+                var scrubbedErr = ScrubHostAndTempPaths(
+                    err,
+                    cliSourcePath,
+                    hostWorkingDirectory,
+                    request.WorkingDirectory,
+                    hostSarifPath,
+                    cliSarifPath,
+                    hostTempDir,
+                    isWindowsHost);
                 throw new SecurityScanExecutionException(
-                    $"DevSkim CLI exited with code {processResult.ExitCode}: {err}".Trim(),
+                    $"DevSkim CLI exited with code {processResult.ExitCode}: {scrubbedErr}".Trim(),
                     processResult.ExitCode);
             }
 
@@ -219,6 +234,15 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             var rawOutput = string.IsNullOrWhiteSpace(processResult.StandardError)
                 ? processResult.StandardOutput
                 : $"{processResult.StandardOutput}\n{processResult.StandardError}".Trim();
+            var scrubbedOutput = ScrubHostAndTempPaths(
+                rawOutput,
+                cliSourcePath,
+                hostWorkingDirectory,
+                request.WorkingDirectory,
+                hostSarifPath,
+                cliSarifPath,
+                hostTempDir,
+                isWindowsHost);
 
             return new DevSkimScanResult(
                 status,
@@ -228,7 +252,7 @@ public class DevSkimSastRunner : IDevSkimSastRunner
                 persistedFindings,
                 blockingCount,
                 advisoryCount,
-                rawOutput);
+                scrubbedOutput);
         }
         finally
         {
@@ -402,11 +426,34 @@ public class DevSkimSastRunner : IDevSkimSastRunner
     {
         var args = new List<string>
         {
-            "analyze",
+            AnalyzeSubcommand,
             "-I", cliSourcePath,
-            "-O", cliSarifPath,
-            "-f", "sarif"
+            "-O", cliSarifPath
         };
+        AppendCommonDevSkimFlags(args, ignoreGlobs, ignoreRules);
+        return args;
+    }
+
+    internal static List<string> BuildDevSkimDisplayArgs(
+        IReadOnlyList<string> ignoreGlobs,
+        IReadOnlyList<string> ignoreRules)
+    {
+        var args = new List<string>
+        {
+            AnalyzeSubcommand,
+            "-I", DisplaySourcePath
+        };
+        AppendCommonDevSkimFlags(args, ignoreGlobs, ignoreRules);
+        return args;
+    }
+
+    private static void AppendCommonDevSkimFlags(
+        List<string> args,
+        IReadOnlyList<string> ignoreGlobs,
+        IReadOnlyList<string> ignoreRules)
+    {
+        args.Add("-f");
+        args.Add(SarifFormat);
 
         if (ignoreGlobs.Count > 0)
         {
@@ -419,9 +466,154 @@ public class DevSkimSastRunner : IDevSkimSastRunner
             args.Add("--ignore-rule-ids");
             args.Add(string.Join(',', ignoreRules));
         }
-
-        return args;
     }
+
+    internal static string ScrubHostAndTempPaths(
+        string text,
+        string cliSourcePath,
+        string hostWorkingDirectory,
+        string requestWorkingDirectory,
+        string hostSarifPath,
+        string cliSarifPath,
+        string hostTempDir,
+        bool caseInsensitivePaths)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return text;
+        }
+
+        var comparison = caseInsensitivePaths ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var seen = new HashSet<string>(caseInsensitivePaths ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var replacements = new List<(string Pattern, string Replacement)>();
+
+        void AddPathVariants(string? rawPath, string replacement, bool includeWslVariant)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath))
+            {
+                return;
+            }
+
+            AddSinglePathVariants(rawPath, replacement, seen, replacements);
+            if (includeWslVariant)
+            {
+                var wslVariant = WslPathConverter.ToWslPath(rawPath);
+                if (!string.IsNullOrWhiteSpace(wslVariant))
+                {
+                    AddSinglePathVariants(wslVariant, replacement, seen, replacements);
+                }
+            }
+        }
+
+        AddPathVariants(hostSarifPath, SarifOutputPlaceholder, includeWslVariant: true);
+        AddPathVariants(cliSarifPath, SarifOutputPlaceholder, includeWslVariant: false);
+        AddPathVariants(hostTempDir, TempDirPlaceholder, includeWslVariant: true);
+        AddPathVariants(cliSourcePath, DisplaySourcePath, includeWslVariant: false);
+        AddPathVariants(hostWorkingDirectory, DisplaySourcePath, includeWslVariant: false);
+        AddPathVariants(requestWorkingDirectory, DisplaySourcePath, includeWslVariant: false);
+
+        if (replacements.Count == 0)
+        {
+            return text;
+        }
+
+        replacements.Sort(static (a, b) => b.Pattern.Length.CompareTo(a.Pattern.Length));
+
+        var result = text;
+        foreach (var (pattern, replacement) in replacements)
+        {
+            result = ReplacePathLiteral(result, pattern, replacement, comparison);
+        }
+
+        return result;
+    }
+
+    private static void AddSinglePathVariants(
+        string rawPath,
+        string replacement,
+        ISet<string> seen,
+        ICollection<(string Pattern, string Replacement)> replacements)
+    {
+        var trimmed = rawPath.Trim().TrimEnd('/', '\\');
+        if (IsRootOrTrivialPath(trimmed))
+        {
+            return;
+        }
+
+        if (seen.Add(trimmed))
+        {
+            replacements.Add((trimmed, replacement));
+        }
+
+        var forward = trimmed.Replace('\\', '/');
+        if (!IsRootOrTrivialPath(forward) && seen.Add(forward))
+        {
+            replacements.Add((forward, replacement));
+        }
+
+        var backward = trimmed.Replace('/', '\\');
+        if (!IsRootOrTrivialPath(backward) && seen.Add(backward))
+        {
+            replacements.Add((backward, replacement));
+        }
+    }
+
+    private static bool IsRootOrTrivialPath(string path) =>
+        string.IsNullOrWhiteSpace(path) ||
+        path is "/" or "\\" or "." or ".." ||
+        (path.Length == 2 && char.IsAsciiLetter(path[0]) && path[1] == ':');
+
+    private static string ReplacePathLiteral(
+        string input,
+        string pattern,
+        string replacement,
+        StringComparison comparison)
+    {
+        var searchStart = 0;
+        var index = input.IndexOf(pattern, searchStart, comparison);
+        if (index < 0)
+        {
+            return input;
+        }
+
+        StringBuilder? sb = null;
+        var copyStart = 0;
+
+        while (index >= 0)
+        {
+            var hasValidStart = index == 0 || !IsPathTokenChar(input[index - 1]);
+            var endIndex = index + pattern.Length;
+            var hasValidEnd = endIndex >= input.Length || !IsPathTokenChar(input[endIndex]);
+
+            if (hasValidStart && hasValidEnd)
+            {
+                sb ??= new StringBuilder(input.Length);
+                sb.Append(input, copyStart, index - copyStart);
+                sb.Append(replacement);
+                copyStart = endIndex;
+                searchStart = endIndex;
+            }
+            else
+            {
+                searchStart = index + 1;
+            }
+
+            index = searchStart < input.Length
+                ? input.IndexOf(pattern, searchStart, comparison)
+                : -1;
+        }
+
+        if (sb == null)
+        {
+            return input;
+        }
+
+        sb.Append(input, copyStart, input.Length - copyStart);
+        return sb.ToString();
+    }
+
+    private static bool IsPathTokenChar(char c) =>
+        char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.';
 
     internal static ProcessStartSpec BuildProcessStartSpec(
         IReadOnlyList<string> devSkimArgs,

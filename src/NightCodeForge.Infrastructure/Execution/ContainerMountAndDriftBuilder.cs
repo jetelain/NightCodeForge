@@ -2192,7 +2192,7 @@ public partial class ContainerMountAndDriftBuilder
         }
 
         // In --read-only rootfs mode, runc cannot create missing .store/<pkg-id> mountpoints.
-        // On .NET stack images all 4 .store/<pkg-id> directories exist; non-.NET stack images only ship mdfetch;
+        // On .NET stack images all 5 .store/<pkg-id> directories exist; non-.NET stack images ship mdfetch and devskim;
         // base images have an empty /opt/ncf-dotnet-tools directory. When ResolvedStackImageSpec is unknown in
         // --read-only mode, emit all excluded .store/<pkg-id> masks (intended for .NET stack images; use
         // MountHostDotnetTools=false or AllowedDotnetTools=[] for full masking on base images).
@@ -2212,7 +2212,11 @@ public partial class ContainerMountAndDriftBuilder
 
             if (hasKnownSpec && !specHasDotnet)
             {
-                if (!specHasAnyStack || !string.Equals(toolCommand, MarkdownFetchToolCommand, StringComparison.OrdinalIgnoreCase))
+                var isBakedInNonDotnetStack =
+                    specHasAnyStack &&
+                    (string.Equals(toolCommand, MarkdownFetchToolCommand, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(toolCommand, SecurityConstants.DevSkimToolCommand, StringComparison.OrdinalIgnoreCase));
+                if (!isBakedInNonDotnetStack)
                 {
                     continue;
                 }

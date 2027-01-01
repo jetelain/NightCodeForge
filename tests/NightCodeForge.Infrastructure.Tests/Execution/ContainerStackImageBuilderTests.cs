@@ -2,7 +2,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Infrastructure.Execution;
 
 namespace NightCodeForge.Infrastructure.Tests.Execution;
@@ -104,7 +106,8 @@ public sealed class ContainerStackImageBuilderTests : IDisposable
         Assert.Contains("Pmad.CSharpNav", dockerfile);
         Assert.Contains("Pmad.MarkdownFetch", dockerfile);
         Assert.Contains("Pmad.CodeCondenser", dockerfile);
-        Assert.Contains("ENV DOTNET_ROLL_FORWARD=LatestMajor", dockerfile);
+        Assert.Contains(SecurityConstants.DevSkimPackageId, dockerfile);
+        Assert.Contains($"ENV {DotNetCliEnvironmentConstants.RollForwardEnvVar}={DotNetCliEnvironmentConstants.RollForwardLatestMajor}", dockerfile);
     }
 
     [Fact]
@@ -234,7 +237,10 @@ public sealed class ContainerStackImageBuilderTests : IDisposable
         Assert.Contains("COPY --from=ncf-dotnet-runtime-stage /usr/share/dotnet/host /opt/ncf-dotnet-runtime/host", dockerfile);
         Assert.Contains("COPY --from=ncf-dotnet-runtime-stage /usr/share/dotnet/shared/Microsoft.NETCore.App /opt/ncf-dotnet-runtime/shared/Microsoft.NETCore.App", dockerfile);
         Assert.Contains("COPY --from=ncf-mdfetch-stage /opt/ncf-dotnet-tools /opt/ncf-dotnet-tools", dockerfile);
+        Assert.Contains("RUN dotnet tool install --tool-path /opt/ncf-dotnet-tools Pmad.MarkdownFetch\n", dockerfile);
+        Assert.Contains($"RUN dotnet tool install --tool-path /opt/ncf-dotnet-tools {SecurityConstants.DevSkimPackageId}\n", dockerfile);
         Assert.Contains("ENV DOTNET_ROOT=/opt/ncf-dotnet-runtime", dockerfile);
+        Assert.Contains($"ENV {DotNetCliEnvironmentConstants.RollForwardEnvVar}={DotNetCliEnvironmentConstants.RollForwardLatestMajor}", dockerfile);
         var pathLine = dockerfile.Split('\n').Single(l => l.StartsWith("ENV PATH=", StringComparison.Ordinal));
         Assert.DoesNotContain("/usr/share/dotnet", pathLine);
         Assert.DoesNotContain("/opt/ncf-dotnet-runtime", pathLine);
@@ -274,8 +280,64 @@ public sealed class ContainerStackImageBuilderTests : IDisposable
             Assert.StartsWith("RUN mkdir -p /tmp/ncf-build-home && HOME=/tmp/ncf-build-home NUGET_PACKAGES=/tmp/ncf-build-home/nuget-packages /usr/share/dotnet/dotnet tool install ", line, StringComparison.Ordinal);
             Assert.EndsWith(" --add-source /tmp/ncf-offline-nupkgs --no-cache && rm -rf /tmp/ncf-build-home", line, StringComparison.Ordinal);
         });
+        Assert.Contains(toolLines, l => l.Contains(SecurityConstants.DevSkimPackageId, StringComparison.Ordinal));
+        var lastToolIdx = Array.FindLastIndex(lines, l => l.Contains("/dotnet tool install ", StringComparison.Ordinal));
+        var nupkgCleanupIdx = Array.IndexOf(lines, "RUN rm -rf /tmp/ncf-offline-nupkgs");
+        Assert.True(nupkgCleanupIdx > lastToolIdx, "Expected /tmp/ncf-offline-nupkgs cleanup after all .NET tool installs.");
         Assert.Contains("RUN mkdir -p /tmp/ncf-build-home && HOME=/tmp/ncf-build-home NUGET_PACKAGES=/tmp/ncf-build-home/nuget-packages /usr/share/dotnet/dotnet workload install wasm-tools --skip-manifest-update --source /tmp/ncf-offline-workloads && rm -rf /tmp/ncf-offline-workloads /tmp/ncf-build-home\n", dockerfile);
         Assert.Contains("RUN mkdir -p /ncf-home/.local/share && chmod -R 777 /ncf-home\n", dockerfile);
+    }
+
+    [Fact]
+    public void GenerateDockerfile_NonDotnetStackWithOfflineNuGetContext_InstallsMdfetchAndDevSkimBeforeDeferredCleanup()
+    {
+        var spec = new ContainerStackImageSpec(
+            "ncf-stack-python-offline:v7",
+            ["python"],
+            new Dictionary<string, string>(),
+            [],
+            IncludePlaywrightDeps: false,
+            IncludeAndroidSdk: false,
+            Platform: null,
+            TargetArchitecture: "amd64",
+            CustomDockerfilePath: null,
+            IsBaseImage: false,
+            ExtraPathDirectories: [],
+            StackEnvironmentVariables: new Dictionary<string, string>());
+
+        var dockerfile = CreateBuilder().GenerateDockerfile(spec, "offline-nupkgs");
+        var lines = dockerfile.Split('\n');
+
+        var mdfetchLine = $"RUN dotnet tool install --tool-path /opt/ncf-dotnet-tools Pmad.MarkdownFetch --add-source /tmp/ncf-offline-nupkgs --no-cache";
+        var devSkimLine = $"RUN dotnet tool install --tool-path /opt/ncf-dotnet-tools {SecurityConstants.DevSkimPackageId} --add-source /tmp/ncf-offline-nupkgs --no-cache";
+        var cleanupLine = "RUN rm -rf /tmp/ncf-offline-nupkgs";
+
+        var mdfetchIdx = Array.IndexOf(lines, mdfetchLine);
+        var devSkimIdx = Array.IndexOf(lines, devSkimLine);
+        var cleanupIdx = Array.IndexOf(lines, cleanupLine);
+
+        Assert.True(mdfetchIdx >= 0, "Expected offline Pmad.MarkdownFetch install line in ncf-mdfetch-stage.");
+        Assert.True(devSkimIdx >= 0, "Expected offline DevSkim install line in ncf-mdfetch-stage.");
+        Assert.True(cleanupIdx > mdfetchIdx && cleanupIdx > devSkimIdx, "Expected /tmp/ncf-offline-nupkgs cleanup after both installs.");
+        Assert.Contains($"ENV {DotNetCliEnvironmentConstants.RollForwardEnvVar}={DotNetCliEnvironmentConstants.RollForwardLatestMajor}", dockerfile);
+        var pathLine = lines.Single(l => l.StartsWith("ENV PATH=", StringComparison.Ordinal));
+        Assert.Contains("/opt/ncf-dotnet-tools", pathLine);
+        Assert.DoesNotContain("/usr/share/dotnet", pathLine);
+        Assert.DoesNotContain("/opt/ncf-dotnet-runtime", pathLine);
+    }
+
+    [Fact]
+    public void GenerateDockerfile_BaseImage_RemainsFreeOfDotnetRuntimeAndDevSkim()
+    {
+        var baseSpec = new ContainerStackImageSpec(
+            ContainerStackImageBuilder.BaseImageTag, [], new Dictionary<string, string>(), [], false, false, null, "amd64", null, true, [], new Dictionary<string, string>());
+        var baseDockerfile = CreateBuilder().GenerateDockerfile(baseSpec);
+
+        Assert.DoesNotContain(SecurityConstants.DevSkimPackageId, baseDockerfile, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(SecurityConstants.DevSkimToolCommand, baseDockerfile, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DOTNET_ROOT", baseDockerfile, StringComparison.Ordinal);
+        Assert.DoesNotContain("ncf-dotnet-runtime", baseDockerfile, StringComparison.Ordinal);
+        Assert.DoesNotContain("ncf-mdfetch-stage", baseDockerfile, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -8,7 +8,9 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using NightCodeForge.Core.Domain;
+using NightCodeForge.Core.Execution;
 using NightCodeForge.Core.Interfaces;
+using NightCodeForge.Core.Security;
 using NightCodeForge.Core.Services;
 using NightCodeForge.Infrastructure.Git;
 
@@ -87,7 +89,14 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         "NightCodeForge.Cli",
         "Pmad.CSharpNav",
         "Pmad.MarkdownFetch",
-        "Pmad.CodeCondenser"
+        "Pmad.CodeCondenser",
+        SecurityConstants.DevSkimPackageId
+    ];
+
+    private static readonly string[] NonDotnetCompanionPackages =
+    [
+        "Pmad.MarkdownFetch",
+        SecurityConstants.DevSkimPackageId
     ];
 
     private const string StackImageListFormat = "{{.Repository}}:{{.Tag}},{{.ID}},{{.Size}},{{.CreatedAt}}";
@@ -595,11 +604,18 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             {
                 var rel = offlineNuGetPackagesContextRelativePath.Replace('\\', '/').Trim('/');
                 sb.AppendLine($"COPY {rel}/ /tmp/ncf-offline-nupkgs/");
-                sb.AppendLine($"RUN dotnet tool install --tool-path {DotnetToolsPath} Pmad.MarkdownFetch --add-source /tmp/ncf-offline-nupkgs --no-cache && rm -rf /tmp/ncf-offline-nupkgs");
+                foreach (var pkg in NonDotnetCompanionPackages)
+                {
+                    sb.AppendLine($"RUN dotnet tool install --tool-path {DotnetToolsPath} {pkg} --add-source /tmp/ncf-offline-nupkgs --no-cache");
+                }
+                sb.AppendLine("RUN rm -rf /tmp/ncf-offline-nupkgs");
             }
             else
             {
-                sb.AppendLine($"RUN dotnet tool install --tool-path {DotnetToolsPath} Pmad.MarkdownFetch");
+                foreach (var pkg in NonDotnetCompanionPackages)
+                {
+                    sb.AppendLine($"RUN dotnet tool install --tool-path {DotnetToolsPath} {pkg}");
+                }
             }
         }
 
@@ -642,7 +658,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         {
             sb.AppendLine($"COPY --from=ncf-dotnet-stage {DotnetRootPath} {DotnetRootPath}");
             sb.AppendLine($"ENV DOTNET_ROOT={DotnetRootPath}");
-            sb.AppendLine("ENV DOTNET_ROLL_FORWARD=LatestMajor");
+            sb.AppendLine($"ENV {DotNetCliEnvironmentConstants.RollForwardEnvVar}={DotNetCliEnvironmentConstants.RollForwardLatestMajor}");
             pathSegments.Add(DotnetRootPath);
             pathSegments.Add(DotnetToolsPath);
 
@@ -686,6 +702,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
             sb.AppendLine($"COPY --from=ncf-dotnet-runtime-stage {DotnetRootPath}/shared/Microsoft.NETCore.App {DotnetMinimalRuntimePath}/shared/Microsoft.NETCore.App");
             sb.AppendLine($"COPY --from=ncf-mdfetch-stage {DotnetToolsPath} {DotnetToolsPath}");
             sb.AppendLine($"ENV DOTNET_ROOT={DotnetMinimalRuntimePath}");
+            sb.AppendLine($"ENV {DotNetCliEnvironmentConstants.RollForwardEnvVar}={DotNetCliEnvironmentConstants.RollForwardLatestMajor}");
             pathSegments.Add(DotnetToolsPath);
         }
 

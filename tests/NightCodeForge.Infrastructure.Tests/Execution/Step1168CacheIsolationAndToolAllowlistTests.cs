@@ -112,8 +112,9 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
 
         var allowlistedArgs = ContainerMountAndDriftBuilder.BuildDockerRunArgs(allowlisted);
         var tmpfsValues = GetFlagValues(allowlistedArgs, "--tmpfs");
-        Assert.Single(tmpfsValues);
-        Assert.Equal($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/nightcodeforge.cli:ro,noexec,nosuid,size=1m", tmpfsValues[0]);
+        Assert.Equal(2, tmpfsValues.Count);
+        Assert.Contains($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/nightcodeforge.cli:ro,noexec,nosuid,size=1m", tmpfsValues);
+        Assert.Contains($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/microsoft.cst.devskim.cli:ro,noexec,nosuid,size=1m", tmpfsValues);
 
         var preamble = await CapturePreambleAsync(allowlisted);
         Assert.Contains($"rm -rf \"{ContainerExecutorOptions.AllowedDotnetToolsContainerPath}\" && mkdir -p \"{ContainerExecutorOptions.AllowedDotnetToolsContainerPath}\"", preamble);
@@ -121,6 +122,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
         Assert.Contains($"[ -x \"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/codecondenser\" ] && ln -sf \"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/codecondenser\" \"{ContainerExecutorOptions.AllowedDotnetToolsContainerPath}/codecondenser\" || true", preamble);
         Assert.Contains($"[ -x \"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/mdfetch\" ] && ln -sf \"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/mdfetch\" \"{ContainerExecutorOptions.AllowedDotnetToolsContainerPath}/mdfetch\" || true", preamble);
         Assert.DoesNotContain($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/ncf\"", preamble);
+        Assert.DoesNotContain($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/{SecurityConstants.DevSkimToolCommand}\"", preamble);
         Assert.Equal(1, CountOccurrences(preamble, $"ln -sf \"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/csnav\""));
     }
 
@@ -199,8 +201,9 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
         var pythonToolTmpfs = GetFlagValues(ContainerMountAndDriftBuilder.BuildDockerRunArgs(pythonOptions), "--tmpfs")
             .Where(v => v.StartsWith(ContainerExecutorOptions.HostDotnetToolsContainerPath, StringComparison.Ordinal))
             .ToList();
-        Assert.Single(pythonToolTmpfs);
-        Assert.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/pmad.markdownfetch:ro", pythonToolTmpfs[0]);
+        Assert.Equal(2, pythonToolTmpfs.Count);
+        Assert.Contains(pythonToolTmpfs, v => v.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/pmad.markdownfetch:ro"));
+        Assert.Contains(pythonToolTmpfs, v => v.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/microsoft.cst.devskim.cli:ro"));
 
         var dotnetSpec = baseSpec with
         {
@@ -221,10 +224,11 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
         var dotnetToolTmpfs = GetFlagValues(ContainerMountAndDriftBuilder.BuildDockerRunArgs(dotnetOptions), "--tmpfs")
             .Where(v => v.StartsWith(ContainerExecutorOptions.HostDotnetToolsContainerPath, StringComparison.Ordinal))
             .ToList();
-        Assert.Equal(3, dotnetToolTmpfs.Count);
+        Assert.Equal(4, dotnetToolTmpfs.Count);
         Assert.Contains(dotnetToolTmpfs, v => v.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/nightcodeforge.cli:ro"));
         Assert.Contains(dotnetToolTmpfs, v => v.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/pmad.markdownfetch:ro"));
         Assert.Contains(dotnetToolTmpfs, v => v.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/pmad.codecondenser:ro"));
+        Assert.Contains(dotnetToolTmpfs, v => v.StartsWith($"{ContainerExecutorOptions.HostDotnetToolsContainerPath}/.store/microsoft.cst.devskim.cli:ro"));
     }
 
     [Fact]
@@ -236,7 +240,7 @@ public sealed class Step1168CacheIsolationAndToolAllowlistTests
             ContainerImage = ContainerExecutorOptions.DefaultAgentBaseImage,
             HostWorkspacePath = "/tmp/bench-wks",
             MountHostDotnetTools = true,
-            AllowedDotnetTools = ["csnav", "codecondenser", "mdfetch"],
+            AllowedDotnetTools = ["csnav", "codecondenser", "mdfetch", SecurityConstants.DevSkimToolCommand],
             MountPackageCaches = false
         };
         var mountsOut = FormatMounts(ContainerMountAndDriftBuilder.BuildVolumeMounts(allowlisted));

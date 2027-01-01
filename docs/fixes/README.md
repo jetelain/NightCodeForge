@@ -22,9 +22,7 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ### 🔍 `v0.2` — Wave 8 Diagnostics & Hardening Fixes
 
-| Step | Specification | Focus & Key Deliverables | Status |
-| :--- | :--- | :--- | :--- |
-| **11.103** | [🛡️ Step 11.103: DevSkim Sanitized Command & In-Container Reproducibility](STEP_11_103_DEVSKIM_SANITIZED_COMMAND_AND_CONTAINER_REPRODUCIBILITY.md) | Sanitize DevSkim `ExecutedCommand` (`-I .`, container-safe `-O`, scrub host/temp paths from output/errors) and bake `Microsoft.CST.DevSkim.CLI` into `.NET` and non-`.NET` stack containers (`DOTNET_ROLL_FORWARD=LatestMajor`, offline parity) while keeping `ncf-agent-base:v7` base-only. | Planned (`v0.2`) |
+*Completed — All five Wave 8 Phase 11 fixes (`11.99`–`11.103`) are archived in [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md) (`docs/archive/phase-11/`).*
 
 ### 🔭 `v0.4+` / Opportunistic Fixes
 
@@ -36,10 +34,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
 
-- [ ] **Step 11.103 (DevSkim Sanitized Command & In-Container Reproducibility — `v0.2`):**
-  - [ ] Separate host execution args from sanitized `ExecutedCommand` (`-I .`, omit host temp `-O` or use `/tmp/devskim.sarif`, preserve `-f sarif`/`-g`/`--ignore-rule-ids`) and scrub host/WSL temp paths (including `cliSarifPath`) from `DevSkimScanResult.RawOutput` and exception messages in `DevSkimSastRunner`.
-  - [ ] Bake `SecurityConstants.DevSkimPackageId` into `/opt/ncf-dotnet-tools` for both `.NET` (`DotnetCompanionPackages` with `BuildHomePath`/`BuildNuGetPackagesPath` isolation) and non-`.NET` stack images (`ncf-mdfetch-stage` + `ENV DOTNET_ROLL_FORWARD=LatestMajor` + offline NuGet parity), keeping `ncf-agent-base:v7` base-only.
-  - [ ] Add unit tests in `NightCodeForge.Infrastructure.Tests` covering sanitized command/output redaction and `.NET`/non-`.NET` Dockerfile generation (online & offline), and pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 - [ ] **Step 11.43C (`Pmad.AI` Opt-In SLM Delegating Chat Clients — `v0.4+`):**
   - [ ] Add `ToolCallHealing`, `ToolLoopCircuitBreaker`, `ThinkingTraceCompaction`, and `ToolResultCompaction` (`default: false`, opt-in) to `LocalOptimizationFlags` and `LocalOptimizationFlags.Clone()`.
   - [ ] Wire `ThinkingTraceCompactionChatClient`, `ToolResultCompactionChatClient`, `ToolCallHealingChatClient`, and `ToolLoopCircuitBreakerChatClient` into the `IChatClient` pipeline in `CrucibleAgentHarness` and `IdeationService` (preserving uncompacted `chatHistory` via `MutateInPlace = false`).
@@ -51,6 +45,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 99 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.102`, excluding `11.43C` listed above) are archived in:
+All 100 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.103`, excluding `11.43C` listed above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)

@@ -12,7 +12,7 @@
       3. Unless -SkipInstaller is specified, publishes Native AOT NightCodeForge.Installer into
          NightCodeForge-Setup-<Runtime>.zip in -OutputDir (or unpacks the executable and native runtime
          libraries directly into -InstallerOutputDir when specified).
-      4. Optionally (-IncludeReleasedCompanionTools) downloads published Pmad.CSharpNav, Pmad.MarkdownFetch, and Pmad.CodeCondenser
+      4. Optionally (-IncludeReleasedCompanionTools) downloads published Pmad.CSharpNav, Pmad.MarkdownFetch, Pmad.CodeCondenser, and Microsoft.CST.DevSkim.CLI
          .nupkg files from nuget.org into -OutputDir.
 
     Full Air-Gapped Bundle Assembly Example:
@@ -34,7 +34,7 @@
 .PARAMETER SkipInstaller
     Skips publishing Native AOT NightCodeForge.Installer.
 .PARAMETER IncludeReleasedCompanionTools
-    Downloads Pmad.CSharpNav, Pmad.MarkdownFetch, and Pmad.CodeCondenser .nupkg files from nuget.org into OutputDir.
+    Downloads Pmad.CSharpNav, Pmad.MarkdownFetch, Pmad.CodeCondenser, and Microsoft.CST.DevSkim.CLI .nupkg files from nuget.org into OutputDir.
 .EXAMPLE
     .\package.ps1
 .EXAMPLE
@@ -277,7 +277,7 @@ exec "`$DIR/$launcherBinaryName" "`$@"
             $tlsProtocol = $tlsProtocol -bor [Net.SecurityProtocolType]::Tls13
         }
         [Net.ServicePointManager]::SecurityProtocol = $tlsProtocol
-        foreach ($pkg in @("Pmad.CSharpNav", "Pmad.MarkdownFetch", "Pmad.CodeCondenser")) {
+        foreach ($pkg in @("Pmad.CSharpNav", "Pmad.MarkdownFetch", "Pmad.CodeCondenser", "Microsoft.CST.DevSkim.CLI")) {
             Get-ChildItem -Path $resolvedOutputDir -Filter "$pkg.*.nupkg" -File -ErrorAction SilentlyContinue |
                 Remove-Item -Force -ErrorAction SilentlyContinue
             $idLower = $pkg.ToLowerInvariant()

@@ -97,7 +97,8 @@ public class ContainerExecutorOptions
             ["ncf"] = "nightcodeforge.cli",
             ["csnav"] = "pmad.csharpnav",
             ["mdfetch"] = "pmad.markdownfetch",
-            ["codecondenser"] = "pmad.codecondenser"
+            ["codecondenser"] = "pmad.codecondenser",
+            [SecurityConstants.DevSkimToolCommand] = "microsoft.cst.devskim.cli"
         };
 
     public const string HostSkillsContainerPath = SandboxMountTable.GlobalSkillsVirtualPath;
