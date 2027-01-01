@@ -506,6 +506,22 @@ public class AuditCommand
             {
                 details.Add($"  ... and {findings.Count - 8} more.");
             }
+
+            var hasWindowsOnlyFinding = findings.Any(f =>
+                f.Contains("Targets Windows-only TFM", StringComparison.OrdinalIgnoreCase) ||
+                f.Contains("<UseWPF>true</UseWPF>", StringComparison.OrdinalIgnoreCase) ||
+                f.Contains("<UseWindowsForms>true</UseWindowsForms>", StringComparison.OrdinalIgnoreCase));
+
+            if (hasWindowsOnlyFinding)
+            {
+                var discovery = CodeStackPresets.DiscoverDotNetSolutions(targetDir);
+                var totalSolutions = discovery.RootSolutions.Count + discovery.NestedSolutions.Count;
+                if (totalSolutions > 1)
+                {
+                    details.Add("Remediation: Multiple .NET solutions detected alongside Windows-only target(s). Run 'ncf init --solution <linux-solution>' to isolate Linux container builds.");
+                }
+            }
+
             return new PillarResult("Isolation Readiness", PillarStatus.Warning, $"{findings.Count} potential isolation warnings", details);
         }
 

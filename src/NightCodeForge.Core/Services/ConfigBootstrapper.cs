@@ -19,7 +19,12 @@ public static class ConfigBootstrapper
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public static string GenerateConfigJson(CodeStackPreset preset, string baseBranch, string? existingJson = null)
+    public static string GenerateConfigJson(
+        CodeStackPreset preset,
+        string baseBranch,
+        string? existingJson = null,
+        bool overwriteCommands = false,
+        bool? allowNoTests = null)
     {
         WorkspaceProjectConfig config;
 
@@ -41,9 +46,25 @@ public static class ConfigBootstrapper
         }
 
         config.CodeStack = preset.Name;
-        config.BuildCommand ??= preset.BuildCommand;
-        config.TestCommand ??= preset.TestCommand;
-        config.FormatCommand ??= preset.FormatCommand;
+        if (overwriteCommands)
+        {
+            config.BuildCommand = preset.BuildCommand;
+            config.TestCommand = preset.TestCommand;
+            config.FormatCommand = preset.FormatCommand;
+            config.CoverageCommand = preset.CoverageCommand;
+        }
+        else
+        {
+            config.BuildCommand ??= preset.BuildCommand;
+            config.TestCommand ??= preset.TestCommand;
+            config.FormatCommand ??= preset.FormatCommand;
+        }
+
+        if (allowNoTests.HasValue)
+        {
+            config.AllowNoTests = allowNoTests.Value;
+        }
+
         config.IgnoreFormatFailures ??= true;
         config.BuildTimeoutSeconds ??= NcfConstants.DefaultCliCommandTimeoutSeconds;
         config.TestTimeoutSeconds ??= NcfConstants.DefaultCliCommandTimeoutSeconds;
@@ -53,7 +74,14 @@ public static class ConfigBootstrapper
         return JsonSerializer.Serialize(config, JsonOptions).Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
     }
 
-    public static void BootstrapConfig(string workspaceRoot, CodeStackPreset preset, string baseBranch, bool dryRun = false, Action<string>? log = null)
+    public static void BootstrapConfig(
+        string workspaceRoot,
+        CodeStackPreset preset,
+        string baseBranch,
+        bool dryRun = false,
+        Action<string>? log = null,
+        bool overwriteCommands = false,
+        bool? allowNoTests = null)
     {
         var configDir = Path.Combine(workspaceRoot, ".nightcodeforge");
         var configPath = Path.Combine(configDir, "config.json");
@@ -64,7 +92,7 @@ public static class ConfigBootstrapper
             existingContent = File.ReadAllText(configPath);
         }
 
-        var json = GenerateConfigJson(preset, baseBranch, existingContent);
+        var json = GenerateConfigJson(preset, baseBranch, existingContent, overwriteCommands, allowNoTests);
 
         if (dryRun)
         {

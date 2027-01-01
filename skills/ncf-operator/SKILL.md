@@ -1,6 +1,6 @@
 ---
 name: ncf-operator
-version: 2
+version: 3
 description: Safely diagnose, monitor reactively, tune runtime ops, inspect queues/LLM/egress/workflows/friction/metrics/logs, sync tasks, and operate a live NightCodeForge instance through the ncf CLI control plane without touching SQLite, Hangfire, or WSL internals directly.
 ---
 
@@ -129,6 +129,15 @@ Targeted safe runtime remediation primitives:
   ncf config sandbox env-unset MY_VAR [--workspace <id|name>] --as agent --json
   ncf config sandbox ref-add docs /path/to/docs [--workspace <id|name>] --as agent --json
   ncf config sandbox ref-remove docs [--workspace <id|name>] --as agent --json
+  ```
+- Onboard, link GitHub, verify sandbox build/test readiness, and manage multi-solution `.NET` repos:
+  ```bash
+  ncf init --solution <relative-path> [--allow-no-tests]
+  ncf workspace add <path> --github <owner/repo|auto> [--pr-delivery] [--pr-draft] [--issue-triage] [--issue-scope <assigned-or-unassigned|assigned-only|all>] [--issue-label <label>] [--task-mirroring] [--configure-hygiene] [--playwright-deps] --as agent --json
+  ncf workspace github-test [<id|name>] --json
+  ncf workspace verify [<id|name>] [--skip-tests] [--timeout <sec>] --as agent --json
+  ncf config show github --workspace <id|name> --json
+  ncf config set github enabled=true repositoryOwner=<owner> repositoryName=<repo> --workspace <id|name> --as agent --json
   ```
 
 ## 7. Authoring & Syncing Tasks (Single Authoring Surface)

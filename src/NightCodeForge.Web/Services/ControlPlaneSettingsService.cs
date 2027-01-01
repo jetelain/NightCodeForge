@@ -60,6 +60,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
     private readonly IGlobalOptimizationSettingsService _optimizationSettingsService;
     private readonly ISandboxCustomizationUiService _sandboxUiService;
     private readonly ILlmWorkerConcurrencyManager _concurrencyManager;
+    private readonly ControlPlaneGitHubSettingsFacade _gitHubFacade;
 
     public ControlPlaneSettingsService(
         IOptionsMonitor<LlmProviderOptions> llmOptions,
@@ -70,7 +71,8 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         IWebSearchSettingsService webSearchSettingsService,
         IGlobalOptimizationSettingsService optimizationSettingsService,
         ISandboxCustomizationUiService sandboxUiService,
-        ILlmWorkerConcurrencyManager concurrencyManager)
+        ILlmWorkerConcurrencyManager concurrencyManager,
+        ControlPlaneGitHubSettingsFacade gitHubFacade)
     {
         _llmOptions = llmOptions ?? throw new ArgumentNullException(nameof(llmOptions));
         _llmConfigWriter = llmConfigWriter ?? throw new ArgumentNullException(nameof(llmConfigWriter));
@@ -81,6 +83,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
         _optimizationSettingsService = optimizationSettingsService ?? throw new ArgumentNullException(nameof(optimizationSettingsService));
         _sandboxUiService = sandboxUiService ?? throw new ArgumentNullException(nameof(sandboxUiService));
         _concurrencyManager = concurrencyManager ?? throw new ArgumentNullException(nameof(concurrencyManager));
+        _gitHubFacade = gitHubFacade ?? throw new ArgumentNullException(nameof(gitHubFacade));
     }
 
     public async Task<ControlPlaneSettingsResponse> GetGlobalAsync(string section, CancellationToken cancellationToken)
@@ -130,6 +133,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             ControlPlaneSettingsSections.Profiles => await GetWorkspaceProfilesResponseAsync(workspaceId, cancellationToken),
             ControlPlaneSettingsSections.Security => await _securityFacade.GetWorkspaceSecurityAsync(workspaceId, cancellationToken),
             ControlPlaneSettingsSections.Sandbox => await BuildWorkspaceSandboxResponseAsync(workspaceId, cancellationToken),
+            ControlPlaneSettingsSections.GitHub => await _gitHubFacade.GetWorkspaceGitHubAsync(workspaceId, cancellationToken),
             _ => throw new UnknownSettingsSectionException(section, workspaceId)
         };
     }
@@ -142,6 +146,7 @@ public sealed class ControlPlaneSettingsService : IControlPlaneSettingsService
             ControlPlaneSettingsSections.Profiles => await PatchWorkspaceProfilesAsync(workspaceId, patch, cancellationToken),
             ControlPlaneSettingsSections.Security => await _securityFacade.PatchWorkspaceSecurityAsync(workspaceId, patch, cancellationToken),
             ControlPlaneSettingsSections.Sandbox => await PatchWorkspaceSandboxAsync(workspaceId, patch, cancellationToken),
+            ControlPlaneSettingsSections.GitHub => await _gitHubFacade.PatchWorkspaceGitHubAsync(workspaceId, patch, cancellationToken),
             _ => throw new UnknownSettingsSectionException(section, workspaceId)
         };
     }

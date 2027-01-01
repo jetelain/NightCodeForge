@@ -157,6 +157,7 @@ try
     builder.Services.AddScoped<IWorkspaceLifecycleService, WorkspaceLifecycleService>();
     builder.Services.AddScoped<IControlPlaneWorkspaceService, ControlPlaneWorkspaceService>();
     builder.Services.AddScoped<ControlPlaneSecuritySettingsFacade>();
+    builder.Services.AddScoped<ControlPlaneGitHubSettingsFacade>();
     builder.Services.AddScoped<IControlPlaneSettingsService, ControlPlaneSettingsService>();
     builder.Services.AddScoped<IControlPlaneMemoryService, ControlPlaneMemoryService>();
     builder.Services.AddSingleton<IControlPlaneTriageService, ControlPlaneTriageService>();

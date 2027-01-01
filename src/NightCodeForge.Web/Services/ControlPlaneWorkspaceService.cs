@@ -24,17 +24,20 @@ public sealed class ControlPlaneWorkspaceService : IControlPlaneWorkspaceService
     private readonly IWorkspaceLifecycleService _lifecycleService;
     private readonly IControlPlaneQueryService _queryService;
     private readonly ISecretRedactor _secretRedactor;
+    private readonly ControlPlaneGitHubSettingsFacade _gitHubFacade;
 
     public ControlPlaneWorkspaceService(
         IWorkspaceProvisioningService provisioningService,
         IWorkspaceLifecycleService lifecycleService,
         IControlPlaneQueryService queryService,
-        ISecretRedactor secretRedactor)
+        ISecretRedactor secretRedactor,
+        ControlPlaneGitHubSettingsFacade gitHubFacade)
     {
         _provisioningService = provisioningService ?? throw new ArgumentNullException(nameof(provisioningService));
         _lifecycleService = lifecycleService ?? throw new ArgumentNullException(nameof(lifecycleService));
         _queryService = queryService ?? throw new ArgumentNullException(nameof(queryService));
         _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
+        _gitHubFacade = gitHubFacade ?? throw new ArgumentNullException(nameof(gitHubFacade));
     }
 
     public async Task<ControlPlaneWorkspaceProbeResponse> ProbeAsync(
@@ -68,7 +71,8 @@ public sealed class ControlPlaneWorkspaceService : IControlPlaneWorkspaceService
             SubmoduleCount: result.SubmoduleCount,
             UninitializedSubmoduleCount: result.UninitializedSubmoduleCount,
             DirtySubmoduleCount: result.DirtySubmoduleCount,
-            SubmoduleWarning: RedactDiagnostic(result.SubmoduleWarning));
+            SubmoduleWarning: RedactDiagnostic(result.SubmoduleWarning),
+            OriginRemoteUrl: RedactDiagnostic(result.OriginRemoteUrl));
     }
 
     private string? RedactDiagnostic(string? value) =>
@@ -79,6 +83,14 @@ public sealed class ControlPlaneWorkspaceService : IControlPlaneWorkspaceService
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Validate optional GitHub payload BEFORE ProvisionWorkspaceAsync so invalid settings return 400 with no orphan workspace.
+        GitHubIntegrationSettings? validatedGitHub = null;
+        if (request.GitHub.HasValue &&
+            request.GitHub.Value.ValueKind is not System.Text.Json.JsonValueKind.Null and not System.Text.Json.JsonValueKind.Undefined)
+        {
+            validatedGitHub = _gitHubFacade.ValidateForCreate(request.GitHub.Value);
+        }
+
         var canonicalPath = WorkspacePathValidationHelper.CanonicalizeAndValidateHostPath(request.Path);
         if (!Directory.Exists(canonicalPath))
         {
@@ -137,6 +149,15 @@ public sealed class ControlPlaneWorkspaceService : IControlPlaneWorkspaceService
             ? request.DefaultBaseBranch.Trim()
             : (string.IsNullOrWhiteSpace(probe.DetectedBaseBranch) ? "main" : probe.DetectedBaseBranch);
 
+        var hasCapabilityOverrides =
+            request.IncludePlaywrightDeps.HasValue ||
+            request.IncludeAndroidSdk.HasValue ||
+            request.DotnetWorkloads is not null;
+
+        var workloadsText = request.DotnetWorkloads is { Count: > 0 }
+            ? string.Join(", ", request.DotnetWorkloads.Where(w => !string.IsNullOrWhiteSpace(w)).Select(w => w.Trim()))
+            : string.Empty;
+
         var model = new WorkspaceCreationModel
         {
             Name = name,
@@ -146,15 +167,25 @@ public sealed class ControlPlaneWorkspaceService : IControlPlaneWorkspaceService
             DefaultBaseBranch = baseBranch,
             ExecutionMode = executionMode,
             ContainerImage = request.ContainerImage,
+            IncludePlaywrightDeps = request.IncludePlaywrightDeps ?? false,
+            IncludeAndroidSdk = request.IncludeAndroidSdk ?? false,
+            DotnetWorkloadsText = workloadsText,
+            HasContainerCapabilityOverrides = hasCapabilityOverrides,
             WslDistribution = request.WslDistribution,
             BuildTimeoutSeconds = buildTimeout,
             TestTimeoutSeconds = testTimeout,
             UseDedicatedAgentProfiles = request.UseDedicatedAgentProfiles,
             DedicatedModelName = request.DedicatedModelName,
-            ConfigureCrossPlatformHygiene = request.ConfigureCrossPlatformHygiene
+            ConfigureCrossPlatformHygiene = request.ConfigureCrossPlatformHygiene,
+            GitHubSettings = validatedGitHub
         };
 
         var workspace = await _provisioningService.ProvisionWorkspaceAsync(model, progress: null, cancellationToken);
+        if (workspace.GitHubSettings?.Enabled == true)
+        {
+            _gitHubFacade.SynchronizeWorkspaceRecurringJobs(workspace);
+        }
+
         var detail = await _queryService.GetWorkspaceByIdAsync(workspace.Id, cancellationToken)
             ?? throw new WorkspaceNotFoundException(workspace.Id);
         return detail;

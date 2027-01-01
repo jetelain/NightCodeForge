@@ -10,13 +10,16 @@ public enum WorkspaceSubcommand
     Add,
     Update,
     Remove,
-    Verify
+    Verify,
+    GitHubTest
 }
 
 public sealed class WorkspaceCommandOptions
 {
     public const int MinVerifyTimeoutSeconds = 10;
     public const int MaxVerifyTimeoutSeconds = 3600;
+    public const string GitHubAutoToken = "auto";
+    public const string DefaultIssueScopeEnum = "AssignedToMeOrUnassigned";
 
     public WorkspaceSubcommand Subcommand { get; set; }
     public string? Selector { get; set; }
@@ -33,6 +36,15 @@ public sealed class WorkspaceCommandOptions
     public int? TimeoutSeconds { get; set; }
     public bool SkipTests { get; set; }
     public bool InitGit { get; set; }
+    public bool ConfigureCrossPlatformHygiene { get; set; }
+    public bool IncludePlaywrightDeps { get; set; }
+    public string? GitHub { get; set; }
+    public bool PullRequestDelivery { get; set; }
+    public bool PullRequestDraft { get; set; }
+    public bool IssueTriage { get; set; }
+    public string? IssueScope { get; set; }
+    public string? IssueLabel { get; set; }
+    public bool TaskMirroring { get; set; }
     public bool Confirm { get; set; }
     public ControlPlaneConnectionOptions Connection { get; } = new();
 }
@@ -92,7 +104,7 @@ public sealed class WorkspaceCommand
         error = null;
         if (args.Length == 0)
         {
-            error = "Missing workspace subcommand (expected: list, show, probe, add, update, remove, verify).";
+            error = "Missing workspace subcommand (expected: list, show, probe, add, update, remove, verify, github-test).";
             return null;
         }
 
@@ -106,12 +118,13 @@ public sealed class WorkspaceCommand
             "update" => WorkspaceSubcommand.Update,
             "remove" or "rm" => WorkspaceSubcommand.Remove,
             "verify" => WorkspaceSubcommand.Verify,
+            "github-test" => WorkspaceSubcommand.GitHubTest,
             _ => (WorkspaceSubcommand)(-1)
         };
 
         if (!Enum.IsDefined(subcommand))
         {
-            error = $"Unknown workspace subcommand '{args[0]}'. Expected: list, show, probe, add, update, remove, verify.";
+            error = $"Unknown workspace subcommand '{args[0]}'. Expected: list, show, probe, add, update, remove, verify, github-test.";
             return null;
         }
 
@@ -218,6 +231,32 @@ public sealed class WorkspaceCommand
                 continue;
             }
 
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--github", out var githubVal, out error))
+            {
+                if (error != null) return null;
+                options.GitHub = githubVal;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--issue-scope", out var scopeVal, out error))
+            {
+                if (error != null) return null;
+                if (!TryMapIssueScope(scopeVal, out var mappedScope))
+                {
+                    error = $"Invalid '--issue-scope' value '{scopeVal}'. Expected: assigned-or-unassigned, assigned-only, or all.";
+                    return null;
+                }
+                options.IssueScope = mappedScope;
+                continue;
+            }
+
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--issue-label", out var labelVal, out error))
+            {
+                if (error != null) return null;
+                options.IssueLabel = labelVal;
+                continue;
+            }
+
             var arg = args[i].Trim();
             if (arg.Equals("--skip-tests", StringComparison.OrdinalIgnoreCase))
             {
@@ -228,6 +267,42 @@ public sealed class WorkspaceCommand
             if (arg.Equals("--init-git", StringComparison.OrdinalIgnoreCase))
             {
                 options.InitGit = true;
+                continue;
+            }
+
+            if (arg.Equals("--pr-delivery", StringComparison.OrdinalIgnoreCase))
+            {
+                options.PullRequestDelivery = true;
+                continue;
+            }
+
+            if (arg.Equals("--pr-draft", StringComparison.OrdinalIgnoreCase))
+            {
+                options.PullRequestDraft = true;
+                continue;
+            }
+
+            if (arg.Equals("--issue-triage", StringComparison.OrdinalIgnoreCase))
+            {
+                options.IssueTriage = true;
+                continue;
+            }
+
+            if (arg.Equals("--task-mirroring", StringComparison.OrdinalIgnoreCase))
+            {
+                options.TaskMirroring = true;
+                continue;
+            }
+
+            if (arg.Equals("--configure-hygiene", StringComparison.OrdinalIgnoreCase))
+            {
+                options.ConfigureCrossPlatformHygiene = true;
+                continue;
+            }
+
+            if (arg.Equals("--playwright-deps", StringComparison.OrdinalIgnoreCase))
+            {
+                options.IncludePlaywrightDeps = true;
                 continue;
             }
 
@@ -249,7 +324,7 @@ public sealed class WorkspaceCommand
                 continue;
             }
 
-            if (subcommand is WorkspaceSubcommand.Show or WorkspaceSubcommand.Update or WorkspaceSubcommand.Remove or WorkspaceSubcommand.Verify &&
+            if (subcommand is WorkspaceSubcommand.Show or WorkspaceSubcommand.Update or WorkspaceSubcommand.Remove or WorkspaceSubcommand.Verify or WorkspaceSubcommand.GitHubTest &&
                 string.IsNullOrWhiteSpace(options.Selector))
             {
                 options.Selector = arg;
@@ -276,6 +351,23 @@ public sealed class WorkspaceCommand
         {
             error = "Refusing to remove workspace without '--confirm'.";
             return null;
+        }
+
+        if (subcommand == WorkspaceSubcommand.Add && string.IsNullOrWhiteSpace(options.GitHub))
+        {
+            var hasGitHubFlags =
+                options.PullRequestDelivery ||
+                options.PullRequestDraft ||
+                options.IssueTriage ||
+                !string.IsNullOrWhiteSpace(options.IssueScope) ||
+                !string.IsNullOrWhiteSpace(options.IssueLabel) ||
+                options.TaskMirroring;
+
+            if (hasGitHubFlags)
+            {
+                error = "GitHub flags (--pr-delivery, --pr-draft, --issue-triage, --issue-scope, --issue-label, --task-mirroring) require '--github <owner/repo|auto>'.";
+                return null;
+            }
         }
 
         return options;
@@ -360,6 +452,46 @@ public sealed class WorkspaceCommand
             }
             case WorkspaceSubcommand.Add:
             {
+                CreateWorkspaceGitHubSettingsDto? gitHubDto = null;
+                if (!string.IsNullOrWhiteSpace(options.GitHub))
+                {
+                    string owner;
+                    string repo;
+                    var rawGitHub = options.GitHub.Trim();
+                    if (string.Equals(rawGitHub, WorkspaceCommandOptions.GitHubAutoToken, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var probeRes = await client.ProbeWorkspaceAsync(new WorkspaceProbeRequestDto(options.Path!), cancellationToken).ConfigureAwait(false);
+                        if (!probeRes.IsSuccess || probeRes.Value is null)
+                        {
+                            writeError($"[ncf] Error: Failed to probe repository for '--github auto': {probeRes.ErrorMessage}");
+                            return ControlPlaneExitCodes.RuntimeError;
+                        }
+
+                        var originUrl = probeRes.Value.OriginRemoteUrl;
+                        if (string.IsNullOrWhiteSpace(originUrl) || !TryParseGitHubRemote(originUrl, out owner, out repo))
+                        {
+                            writeError($"[ncf] Error: Could not parse a GitHub owner/repo from the 'origin' remote URL ('{originUrl ?? "none"}'). Pass '--github <owner/repo>' explicitly.");
+                            return ControlPlaneExitCodes.UsageError;
+                        }
+                    }
+                    else if (!TryParseExplicitOwnerRepo(rawGitHub, out owner, out repo))
+                    {
+                        writeError($"[ncf] Error: Invalid '--github' value '{rawGitHub}'. Expected '<owner/repo>' or 'auto'.");
+                        return ControlPlaneExitCodes.UsageError;
+                    }
+
+                    gitHubDto = new CreateWorkspaceGitHubSettingsDto(
+                        Enabled: true,
+                        RepositoryOwner: owner,
+                        RepositoryName: repo,
+                        PullRequestDeliveryEnabled: options.PullRequestDelivery,
+                        CreateAsDraft: options.PullRequestDraft,
+                        IssueTriageEnabled: options.IssueTriage,
+                        IssueTriageScope: options.IssueScope ?? WorkspaceCommandOptions.DefaultIssueScopeEnum,
+                        IssueFilterLabel: string.IsNullOrWhiteSpace(options.IssueLabel) ? null : options.IssueLabel.Trim(),
+                        TaskMirroringEnabled: options.TaskMirroring);
+                }
+
                 var createResult = await client.CreateWorkspaceAsync(
                     new CreateWorkspaceRequestDto(
                         Path: options.Path!,
@@ -372,7 +504,10 @@ public sealed class WorkspaceCommand
                         WslDistribution: options.WslDistribution,
                         BuildTimeoutSeconds: options.BuildTimeoutSeconds,
                         TestTimeoutSeconds: options.TestTimeoutSeconds,
-                        InitGit: options.InitGit),
+                        InitGit: options.InitGit,
+                        ConfigureCrossPlatformHygiene: options.ConfigureCrossPlatformHygiene,
+                        IncludePlaywrightDeps: options.IncludePlaywrightDeps ? true : null,
+                        GitHub: gitHubDto),
                     cancellationToken).ConfigureAwait(false);
                 if (!createResult.IsSuccess || createResult.Value is null)
                 {
@@ -470,8 +605,124 @@ public sealed class WorkspaceCommand
                     ? ControlPlaneExitCodes.UnhealthyDoctor
                     : ControlPlaneExitCodes.Success;
             }
+            case WorkspaceSubcommand.GitHubTest:
+            {
+                var resolved = await ControlPlaneWorkspaceResolver.ResolveAsync(
+                    client, options.Selector, _currentDirectory, cancellationToken, allowMissing: false).ConfigureAwait(false);
+                if (!resolved.Success || !resolved.WorkspaceId.HasValue)
+                {
+                    writeError($"[ncf] Error: {resolved.ErrorMessage}");
+                    return resolved.ExitCode;
+                }
+
+                var testResult = await client.TestWorkspaceGitHubAsync(resolved.WorkspaceId.Value, cancellationToken).ConfigureAwait(false);
+                if (!testResult.IsSuccess || testResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {testResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(testResult.Value)
+                    : ControlPlaneOutputFormatter.FormatGitHubTest(testResult.Value));
+
+                return testResult.Value.Success && testResult.Value.HasPushAccess
+                    ? ControlPlaneExitCodes.Success
+                    : ControlPlaneExitCodes.UnhealthyDoctor;
+            }
             default:
                 return ControlPlaneExitCodes.UsageError;
         }
     }
+
+    internal static bool TryMapIssueScope(string? raw, out string enumName)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            enumName = string.Empty;
+            return false;
+        }
+
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "assigned-or-unassigned":
+                enumName = "AssignedToMeOrUnassigned";
+                return true;
+            case "assigned-only":
+                enumName = "AssignedToMeOnly";
+                return true;
+            case "all":
+                enumName = "AllOpenIssues";
+                return true;
+            default:
+                enumName = string.Empty;
+                return false;
+        }
+    }
+
+    internal static bool TryParseExplicitOwnerRepo(string raw, out string owner, out string repo)
+    {
+        owner = string.Empty;
+        repo = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var trimmed = raw.Trim();
+        var parts = trimmed.Split('/');
+        if (parts.Length != 2)
+        {
+            return false;
+        }
+
+        var candidateOwner = parts[0].Trim();
+        var candidateRepo = StripGitSuffix(parts[1].Trim());
+        if (!IsValidGitHubSegment(candidateOwner) || !IsValidGitHubSegment(candidateRepo))
+        {
+            return false;
+        }
+
+        owner = candidateOwner;
+        repo = candidateRepo;
+        return true;
+    }
+
+    internal static bool TryParseGitHubRemote(string rawUrl, out string owner, out string repo)
+    {
+        owner = string.Empty;
+        repo = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return false;
+        }
+
+        var trimmed = rawUrl.Trim();
+        const string scpPrefix = "git@github.com:";
+        if (trimmed.StartsWith(scpPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return TryParseExplicitOwnerRepo(trimmed[scpPrefix.Length..].TrimEnd('/'), out owner, out repo);
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Scheme, "ssh", StringComparison.OrdinalIgnoreCase)))
+        {
+            var path = uri.AbsolutePath.Trim('/');
+            return TryParseExplicitOwnerRepo(path, out owner, out repo);
+        }
+
+        return false;
+    }
+
+    private static string StripGitSuffix(string repo) =>
+        repo.EndsWith(".git", StringComparison.OrdinalIgnoreCase)
+            ? repo[..^4]
+            : repo;
+
+    private static bool IsValidGitHubSegment(string segment) =>
+        !string.IsNullOrWhiteSpace(segment) &&
+        segment is not "." and not ".." &&
+        !segment.Any(ch => char.IsWhiteSpace(ch) || ch == '\\' || ch == ':');
 }

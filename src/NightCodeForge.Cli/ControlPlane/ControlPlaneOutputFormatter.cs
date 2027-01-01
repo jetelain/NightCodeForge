@@ -90,6 +90,12 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(VerifyWorkspaceResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.VerifyWorkspaceResponseDto);
 
+    public static string FormatJson(GitHubStatusResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.GitHubStatusResponseDto);
+
+    public static string FormatJson(GitHubTestResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.GitHubTestResponseDto);
+
     public static string FormatJson(SettingsResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SettingsResponseDto);
 
@@ -579,6 +585,10 @@ public static class ControlPlaneOutputFormatter
         sb.AppendLine($"  Suggested Name: {dto.SuggestedName ?? "-"} | Tech Stack: {dto.DetectedTechStack}");
         sb.AppendLine($"  Base Branch: {dto.DetectedBaseBranch} | Branches: {(dto.AvailableBranches.Count > 0 ? string.Join(", ", dto.AvailableBranches) : "-")}");
         sb.AppendLine($"  AGENTS.md: {dto.HasAgentsMarkdown}");
+        if (!string.IsNullOrWhiteSpace(dto.OriginRemoteUrl))
+        {
+            sb.AppendLine($"  Origin: {dto.OriginRemoteUrl}");
+        }
         if (dto.RemoteUrls.Count > 0)
         {
             sb.AppendLine($"  Remotes: {string.Join(", ", dto.RemoteUrls)}");
@@ -598,6 +608,20 @@ public static class ControlPlaneOutputFormatter
         if (!string.IsNullOrWhiteSpace(dto.LineEndingRecommendation))
         {
             sb.AppendLine($"  Line Endings: {dto.LineEndingRecommendation}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatGitHubTest(GitHubTestResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        var repo = string.IsNullOrWhiteSpace(dto.RepositoryFullName) ? "(unconfigured)" : dto.RepositoryFullName;
+        var outcome = dto.Success ? "OK" : "FAILED";
+        sb.AppendLine($"GitHub Access Probe [{outcome}]: {repo}");
+        sb.AppendLine($"  Push Access:  {dto.HasPushAccess} | Admin Access: {dto.HasAdminAccess}");
+        if (!string.IsNullOrWhiteSpace(dto.ErrorMessage))
+        {
+            sb.AppendLine($"  Error:        {dto.ErrorMessage}");
         }
         return sb.ToString().TrimEnd();
     }

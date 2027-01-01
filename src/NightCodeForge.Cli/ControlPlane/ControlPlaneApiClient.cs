@@ -561,6 +561,22 @@ public sealed class ControlPlaneApiClient : IDisposable
             timeoutOverride);
     }
 
+    public Task<ControlPlaneApiResult<GitHubStatusResponseDto>> GetGitHubStatusAsync(CancellationToken cancellationToken) =>
+        GetAsync(
+            "/api/v1/github/status",
+            ControlPlaneJsonContext.Default.GitHubStatusResponseDto,
+            cancellationToken);
+
+    public Task<ControlPlaneApiResult<GitHubTestResponseDto>> TestWorkspaceGitHubAsync(
+        int workspaceId,
+        CancellationToken cancellationToken) =>
+        PostAsync(
+            $"/api/v1/workspaces/{workspaceId}/github/test",
+            new EmptyRequestDto(),
+            ControlPlaneJsonContext.Default.EmptyRequestDto,
+            ControlPlaneJsonContext.Default.GitHubTestResponseDto,
+            cancellationToken);
+
     public Task<ControlPlaneApiResult<SettingsResponseDto>> GetSettingsAsync(
         string section,
         int? workspaceId,

@@ -58,7 +58,7 @@ public sealed partial class ConfigCommand
 
     private static readonly string[] ExportWorkspaceSections =
     [
-        "profiles", "security", "sandbox"
+        "profiles", "security", "sandbox", "github"
     ];
 
     private readonly Func<ResolvedControlPlaneTarget, ControlPlaneConnectionOptions, ControlPlaneApiClient> _clientFactory;
@@ -424,7 +424,18 @@ public sealed partial class ConfigCommand
                     continue;
                 }
 
-                if (section == "sandbox")
+                if (section == "github")
+                {
+                    if (IsUnconfiguredDefaultGitHubSettings(res.Value.Settings))
+                    {
+                        continue;
+                    }
+
+                    var sanitizedGitHub = ConfigManifestProcessor.ToSanitizedYamlDictionary(res.Value.Settings);
+                    sanitizedGitHub.Remove("triagedIssueNumbers");
+                    wsEntry.Settings[section] = sanitizedGitHub;
+                }
+                else if (section == "sandbox")
                 {
                     var sanitized = ConfigManifestProcessor.ToSanitizedYamlDictionary(res.Value.Settings);
                     // Normalize exported workspace env vars to 'envVars' while keeping server-side support for both.
@@ -663,6 +674,29 @@ public sealed partial class ConfigCommand
         }
 
         return ControlPlaneExitCodes.Success;
+    }
+
+    private static bool IsUnconfiguredDefaultGitHubSettings(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            return false;
+        }
+
+        bool IsTrue(string name) =>
+            element.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.True;
+
+        bool HasText(string name) =>
+            element.TryGetProperty(name, out var prop) &&
+            prop.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(prop.GetString());
+
+        return !IsTrue("enabled") &&
+               !HasText("repositoryOwner") &&
+               !HasText("repositoryName") &&
+               !IsTrue("issueTriageEnabled") &&
+               !IsTrue("pullRequestDeliveryEnabled") &&
+               !IsTrue("taskMirroringEnabled");
     }
 
     private static JsonObject BuildPatchObjectFromAssignments(IReadOnlyList<string> assignments)

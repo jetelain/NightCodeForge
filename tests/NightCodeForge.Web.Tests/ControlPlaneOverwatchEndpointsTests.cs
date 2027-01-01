@@ -183,6 +183,11 @@ public sealed class ControlPlaneOverwatchEndpointsTests
         builder.Services.AddSingleton(Mock.Of<IWebSearchSettingsService>());
         builder.Services.AddSingleton(Mock.Of<IGlobalOptimizationSettingsService>());
         builder.Services.AddSingleton(Mock.Of<IWorkspaceMemoryService>());
+        builder.Services.AddSingleton(Mock.Of<IGitHubDeviceAuthService>());
+        builder.Services.AddSingleton(Mock.Of<IGitHubClientService>());
+        builder.Services.AddSingleton(Mock.Of<Hangfire.IRecurringJobManager>());
+        builder.Services.AddScoped<GitHubSettingsUiService>();
+        builder.Services.AddScoped<ControlPlaneGitHubSettingsFacade>();
         builder.Services.AddScoped<IControlPlaneWorkspaceService, ControlPlaneWorkspaceService>();
         builder.Services.AddScoped<ControlPlaneSecuritySettingsFacade>();
         builder.Services.AddScoped<IControlPlaneSettingsService, ControlPlaneSettingsService>();

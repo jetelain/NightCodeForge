@@ -50,6 +50,9 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
     public Mock<IContainerEgressSettingsService> EgressSettingsService { get; } = new();
     public Mock<IEnvoyConfigGenerator> EnvoyConfigGenerator { get; } = new();
     public Mock<IMarkdownFetchSafetyService> MarkdownFetchSafetyService { get; } = new();
+    public Mock<IGitHubDeviceAuthService> GitHubDeviceAuthService { get; } = new();
+    public Mock<IGitHubClientService> GitHubClientService { get; } = new();
+    public Mock<Hangfire.IRecurringJobManager> RecurringJobManager { get; } = new();
 
     private ControlPlaneStep1268CTestHost(string tempRoot, WebApplication host)
     {
@@ -127,6 +130,11 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
         builder.Services.AddSingleton(ctx.EgressSettingsService.Object);
         builder.Services.AddSingleton(ctx.EnvoyConfigGenerator.Object);
         builder.Services.AddSingleton(ctx.MarkdownFetchSafetyService.Object);
+        builder.Services.AddSingleton(ctx.GitHubDeviceAuthService.Object);
+        builder.Services.AddSingleton(ctx.GitHubClientService.Object);
+        builder.Services.AddSingleton(ctx.RecurringJobManager.Object);
+        builder.Services.AddScoped<GitHubSettingsUiService>();
+        builder.Services.AddScoped<ControlPlaneGitHubSettingsFacade>();
         builder.Services.AddSingleton(Mock.Of<IQueueControlService>());
         builder.Services.AddSingleton(Mock.Of<ILlmRuntimeControlService>());
         builder.Services.AddSingleton(Mock.Of<IOverwatchDiagnosticsService>());

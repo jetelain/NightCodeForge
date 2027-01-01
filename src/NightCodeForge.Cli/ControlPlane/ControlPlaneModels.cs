@@ -559,7 +559,31 @@ public sealed record WorkspaceProbeResponseDto(
     [property: JsonPropertyName("submoduleCount")] int SubmoduleCount = 0,
     [property: JsonPropertyName("uninitializedSubmoduleCount")] int UninitializedSubmoduleCount = 0,
     [property: JsonPropertyName("dirtySubmoduleCount")] int DirtySubmoduleCount = 0,
-    [property: JsonPropertyName("submoduleWarning")] string? SubmoduleWarning = null);
+    [property: JsonPropertyName("submoduleWarning")] string? SubmoduleWarning = null,
+    [property: JsonPropertyName("originRemoteUrl")] string? OriginRemoteUrl = null);
+
+public sealed record CreateWorkspaceGitHubSettingsDto(
+    [property: JsonPropertyName("enabled")] bool Enabled,
+    [property: JsonPropertyName("repositoryOwner")] string RepositoryOwner,
+    [property: JsonPropertyName("repositoryName")] string RepositoryName,
+    [property: JsonPropertyName("pullRequestDeliveryEnabled")] bool PullRequestDeliveryEnabled,
+    [property: JsonPropertyName("createAsDraft")] bool CreateAsDraft,
+    [property: JsonPropertyName("issueTriageEnabled")] bool IssueTriageEnabled,
+    [property: JsonPropertyName("issueTriageScope")] string IssueTriageScope,
+    [property: JsonPropertyName("issueFilterLabel")] string? IssueFilterLabel,
+    [property: JsonPropertyName("taskMirroringEnabled")] bool TaskMirroringEnabled);
+
+public sealed record GitHubStatusResponseDto(
+    [property: JsonPropertyName("isConnected")] bool IsConnected,
+    [property: JsonPropertyName("authenticatedUserLogin")] string? AuthenticatedUserLogin,
+    [property: JsonPropertyName("errorMessage")] string? ErrorMessage);
+
+public sealed record GitHubTestResponseDto(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("repositoryFullName")] string? RepositoryFullName,
+    [property: JsonPropertyName("hasPushAccess")] bool HasPushAccess,
+    [property: JsonPropertyName("hasAdminAccess")] bool HasAdminAccess,
+    [property: JsonPropertyName("errorMessage")] string? ErrorMessage);
 
 public sealed record CreateWorkspaceRequestDto(
     [property: JsonPropertyName("path")] string Path,
@@ -572,7 +596,12 @@ public sealed record CreateWorkspaceRequestDto(
     [property: JsonPropertyName("wslDistribution")] string? WslDistribution = null,
     [property: JsonPropertyName("buildTimeoutSeconds")] int? BuildTimeoutSeconds = null,
     [property: JsonPropertyName("testTimeoutSeconds")] int? TestTimeoutSeconds = null,
-    [property: JsonPropertyName("initGit")] bool InitGit = false);
+    [property: JsonPropertyName("initGit")] bool InitGit = false,
+    [property: JsonPropertyName("configureCrossPlatformHygiene")] bool ConfigureCrossPlatformHygiene = false,
+    [property: JsonPropertyName("includePlaywrightDeps")] bool? IncludePlaywrightDeps = null,
+    [property: JsonPropertyName("includeAndroidSdk")] bool? IncludeAndroidSdk = null,
+    [property: JsonPropertyName("dotnetWorkloads")] IReadOnlyList<string>? DotnetWorkloads = null,
+    [property: JsonPropertyName("gitHub")] CreateWorkspaceGitHubSettingsDto? GitHub = null);
 
 public sealed record UpdateWorkspaceRequestDto(
     [property: JsonPropertyName("name")] string? Name = null,

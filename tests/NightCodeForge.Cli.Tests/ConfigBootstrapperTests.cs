@@ -95,4 +95,37 @@ public class ConfigBootstrapperTests
 
         Assert.Contains("corrupted or invalid JSON", ex.Message);
     }
+
+    [Fact]
+    public void GenerateConfigJson_OverwriteCommandsAndAllowNoTests_ReplacesExistingValues()
+    {
+        const string existing = """
+            {
+              "codeStack": "dotnet",
+              "buildCommand": "dotnet build Old.sln",
+              "testCommand": "dotnet test Old.sln",
+              "formatCommand": "dotnet format Old.sln",
+              "coverageCommand": "dotnet test Old.sln --collect:\"XPlat Code Coverage\"",
+              "allowNoTests": false
+            }
+            """;
+
+        var preset = CodeStackPresets.ApplyExplicitDotNetTarget(CodeStackPresets.DotNet, @"sub dir\Linux.slnx");
+        var json = ConfigBootstrapper.GenerateConfigJson(preset, "main", existing, overwriteCommands: true, allowNoTests: true);
+
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal("dotnet build \"sub dir/Linux.slnx\" --no-incremental", doc.RootElement.GetProperty("buildCommand").GetString());
+        Assert.Equal("dotnet test \"sub dir/Linux.slnx\" --no-build", doc.RootElement.GetProperty("testCommand").GetString());
+        Assert.Equal("dotnet format \"sub dir/Linux.slnx\"", doc.RootElement.GetProperty("formatCommand").GetString());
+        Assert.Equal("dotnet test \"sub dir/Linux.slnx\" --no-build --collect:\"XPlat Code Coverage\" --logger trx", doc.RootElement.GetProperty("coverageCommand").GetString());
+        Assert.True(doc.RootElement.GetProperty("allowNoTests").GetBoolean());
+    }
+
+    [Fact]
+    public void GenerateConfigJson_OmitsCoverageAndAllowNoTests_WhenNullAndNotOverwriting()
+    {
+        var json = ConfigBootstrapper.GenerateConfigJson(CodeStackPresets.DotNet, "main");
+        Assert.DoesNotContain("\"coverageCommand\"", json);
+        Assert.DoesNotContain("\"allowNoTests\"", json);
+    }
 }

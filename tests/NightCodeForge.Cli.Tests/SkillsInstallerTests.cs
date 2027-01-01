@@ -345,7 +345,14 @@ My existing custom instructions written before NCF.";
             SkillsInstaller.InstallSkills(tempDir, dryRun: false, log: null, includeOptional: false, skillNames: ["ncf-operator"]);
             var operatorSkillPath = Path.Combine(tempDir, ".agents", "skills", "ncf-operator", "SKILL.md");
             Assert.True(File.Exists(operatorSkillPath));
-            Assert.Contains("name: ncf-operator", File.ReadAllText(operatorSkillPath));
+            var operatorContent = File.ReadAllText(operatorSkillPath);
+            Assert.Contains("name: ncf-operator", operatorContent);
+            Assert.Equal(3, SkillsInstaller.GetEmbeddedSkillVersion("ncf-operator"));
+            Assert.Contains("ncf workspace verify", operatorContent);
+            Assert.Contains("ncf workspace add <path> --github", operatorContent);
+            Assert.Contains("ncf workspace github-test", operatorContent);
+            Assert.Contains("ncf config show github --workspace", operatorContent);
+            Assert.Contains("ncf init --solution", operatorContent);
         }
         finally
         {

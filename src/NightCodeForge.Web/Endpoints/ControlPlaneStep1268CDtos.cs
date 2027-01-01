@@ -26,7 +26,8 @@ public sealed record ControlPlaneWorkspaceProbeResponse(
     [property: JsonPropertyName("submoduleCount")] int SubmoduleCount = 0,
     [property: JsonPropertyName("uninitializedSubmoduleCount")] int UninitializedSubmoduleCount = 0,
     [property: JsonPropertyName("dirtySubmoduleCount")] int DirtySubmoduleCount = 0,
-    [property: JsonPropertyName("submoduleWarning")] string? SubmoduleWarning = null);
+    [property: JsonPropertyName("submoduleWarning")] string? SubmoduleWarning = null,
+    [property: JsonPropertyName("originRemoteUrl")] string? OriginRemoteUrl = null);
 
 public sealed record ControlPlaneCreateWorkspaceRequest(
     [property: JsonPropertyName("path")] string? Path = null,
@@ -42,7 +43,11 @@ public sealed record ControlPlaneCreateWorkspaceRequest(
     [property: JsonPropertyName("initGit")] bool InitGit = false,
     [property: JsonPropertyName("useDedicatedAgentProfiles")] bool UseDedicatedAgentProfiles = false,
     [property: JsonPropertyName("dedicatedModelName")] string? DedicatedModelName = null,
-    [property: JsonPropertyName("configureCrossPlatformHygiene")] bool ConfigureCrossPlatformHygiene = false);
+    [property: JsonPropertyName("configureCrossPlatformHygiene")] bool ConfigureCrossPlatformHygiene = false,
+    [property: JsonPropertyName("includePlaywrightDeps")] bool? IncludePlaywrightDeps = null,
+    [property: JsonPropertyName("includeAndroidSdk")] bool? IncludeAndroidSdk = null,
+    [property: JsonPropertyName("dotnetWorkloads")] IReadOnlyList<string>? DotnetWorkloads = null,
+    [property: JsonPropertyName("gitHub")] System.Text.Json.JsonElement? GitHub = null);
 
 public sealed record ControlPlaneUpdateWorkspaceRequest(
     [property: JsonPropertyName("name")] string? Name = null,
@@ -114,6 +119,7 @@ public static class ControlPlaneSettingsSections
     public const string Sandbox = "sandbox";
     public const string Egress = "egress";
     public const string MarkdownFetchSafety = "mdfetch-safety";
+    public const string GitHub = "github";
 
     public static readonly IReadOnlyList<string> GlobalSections =
     [
@@ -122,7 +128,7 @@ public static class ControlPlaneSettingsSections
 
     public static readonly IReadOnlyList<string> WorkspaceSections =
     [
-        Profiles, Security, Sandbox
+        Profiles, Security, Sandbox, GitHub
     ];
 }
 
@@ -249,6 +255,37 @@ public sealed record ControlPlaneWorkspaceSandboxSettingsDto(
     [property: JsonPropertyName("globalEnvVars")] IReadOnlyList<ControlPlaneSandboxEnvVarDto> GlobalEnvVars,
     [property: JsonPropertyName("workspaceEnvVars")] IReadOnlyList<ControlPlaneSandboxEnvVarDto> WorkspaceEnvVars,
     [property: JsonPropertyName("referenceMounts")] IReadOnlyList<ControlPlaneSandboxRefMountDto> ReferenceMounts);
+
+public sealed record ControlPlaneGitHubSettingsDto(
+    [property: JsonPropertyName("enabled")] bool Enabled,
+    [property: JsonPropertyName("clientId")] string ClientId,
+    [property: JsonPropertyName("repositoryOwner")] string? RepositoryOwner,
+    [property: JsonPropertyName("repositoryName")] string? RepositoryName,
+    [property: JsonPropertyName("issueTriageEnabled")] bool IssueTriageEnabled,
+    [property: JsonPropertyName("issueTriageScope")] string IssueTriageScope,
+    [property: JsonPropertyName("issueFilterLabel")] string? IssueFilterLabel,
+    [property: JsonPropertyName("pollingIntervalMinutes")] int PollingIntervalMinutes,
+    [property: JsonPropertyName("triagedIssueNumbers")] IReadOnlyList<int> TriagedIssueNumbers,
+    [property: JsonPropertyName("pullRequestDeliveryEnabled")] bool PullRequestDeliveryEnabled,
+    [property: JsonPropertyName("createAsDraft")] bool CreateAsDraft,
+    [property: JsonPropertyName("closeTaskOnPrMerge")] bool CloseTaskOnPrMerge,
+    [property: JsonPropertyName("taskMirroringEnabled")] bool TaskMirroringEnabled,
+    [property: JsonPropertyName("createGitHubIssuesForLocalTasks")] bool CreateGitHubIssuesForLocalTasks,
+    [property: JsonPropertyName("autoAssignIssueOnStart")] bool AutoAssignIssueOnStart,
+    [property: JsonPropertyName("syncStatusLabels")] bool SyncStatusLabels,
+    [property: JsonPropertyName("postMilestoneComments")] bool PostMilestoneComments);
+
+public sealed record ControlPlaneGitHubStatusResponse(
+    [property: JsonPropertyName("isConnected")] bool IsConnected,
+    [property: JsonPropertyName("authenticatedUserLogin")] string? AuthenticatedUserLogin,
+    [property: JsonPropertyName("errorMessage")] string? ErrorMessage);
+
+public sealed record ControlPlaneGitHubTestResponse(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("repositoryFullName")] string? RepositoryFullName,
+    [property: JsonPropertyName("hasPushAccess")] bool HasPushAccess,
+    [property: JsonPropertyName("hasAdminAccess")] bool HasAdminAccess,
+    [property: JsonPropertyName("errorMessage")] string? ErrorMessage);
 
 // ---- Memory Management DTOs ----
 

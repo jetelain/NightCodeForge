@@ -14,12 +14,18 @@ public class InitOptions
     public bool DryRun { get; set; }
     public bool SkipFormat { get; set; }
     public string? Stack { get; set; }
+    public string? Solution { get; set; }
+    public bool AllowNoTests { get; set; }
 }
 
 public class InitCommand
 {
     private const string DotNetRestoreCommand = "dotnet restore";
     private const string DotNetFormatNoRestoreCommand = "dotnet format --no-restore";
+    private static readonly HashSet<string> AllowedSolutionExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".slnx", ".sln", ".csproj", ".fsproj"
+    };
 
     private readonly IProcessRunner _processRunner;
 
@@ -57,7 +63,18 @@ public class InitCommand
             return 2;
         }
 
-        // 2. Stack detection
+        // 2. Explicit --solution/--target validation (before stack detection/mutation)
+        string? explicitRelativeTarget = null;
+        if (!string.IsNullOrWhiteSpace(options.Solution))
+        {
+            if (!TryValidateExplicitSolutionTarget(targetDir, options.Solution, out explicitRelativeTarget, out var targetError))
+            {
+                log($"[ncf] Error: {targetError}");
+                return 2;
+            }
+        }
+
+        // 3. Stack detection
         CodeStackPreset? preset = null;
         if (!string.IsNullOrWhiteSpace(options.Stack))
         {
@@ -67,10 +84,20 @@ public class InitCommand
                 return 2;
             }
 
-            if (preset.Name == CodeStack.DotNet)
+            if (explicitRelativeTarget != null && preset.Name != CodeStack.DotNet)
+            {
+                log($"[ncf] Error: '--solution'/'--target' is only supported for the 'dotnet' stack (got '{preset.Name}').");
+                return 2;
+            }
+
+            if (preset.Name == CodeStack.DotNet && explicitRelativeTarget == null)
             {
                 preset = CodeStackPresets.ApplyDotNetSolutionTarget(preset, targetDir);
             }
+        }
+        else if (explicitRelativeTarget != null)
+        {
+            preset = CodeStackPresets.DotNet;
         }
         else
         {
@@ -82,9 +109,15 @@ public class InitCommand
             }
         }
 
+        if (explicitRelativeTarget != null)
+        {
+            preset = CodeStackPresets.ApplyExplicitDotNetTarget(preset, explicitRelativeTarget);
+            log($"[ncf] Targeting explicit .NET solution/project: {explicitRelativeTarget}");
+        }
+
         log($"[ncf] Detected technology stack: {preset.Name}");
 
-        if (preset.Name == CodeStack.DotNet)
+        if (preset.Name == CodeStack.DotNet && explicitRelativeTarget == null)
         {
             var discovery = CodeStackPresets.DiscoverDotNetSolutions(targetDir);
             if (discovery.RootSolutions.Count > 1)
@@ -160,7 +193,16 @@ public class InitCommand
         SkillsInstaller.InstallSkills(targetDir, options.DryRun, log);
 
         // 7. Bootstrap .nightcodeforge/config.json
-        ConfigBootstrapper.BootstrapConfig(targetDir, preset, baseBranch, options.DryRun, log);
+        var hasExplicitTarget = explicitRelativeTarget != null;
+        bool? allowNoTestsOverride = options.AllowNoTests ? true : null;
+        ConfigBootstrapper.BootstrapConfig(
+            targetDir,
+            preset,
+            baseBranch,
+            options.DryRun,
+            log,
+            overwriteCommands: hasExplicitTarget,
+            allowNoTests: allowNoTestsOverride);
 
         // 8. Initial format pass
         var effectiveFormatCommand = ResolveEffectiveFormatCommand(targetDir, preset);
@@ -237,6 +279,62 @@ public class InitCommand
 
         log("[ncf] Initialization complete! Run 'ncf audit' to verify repository readiness.");
         return 0;
+    }
+
+    internal static bool TryValidateExplicitSolutionTarget(
+        string targetDir,
+        string rawTarget,
+        out string normalizedRelativePath,
+        out string error)
+    {
+        normalizedRelativePath = string.Empty;
+        error = string.Empty;
+
+        var trimmed = rawTarget.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            error = "Explicit '--solution'/'--target' path cannot be empty.";
+            return false;
+        }
+
+        if (Path.IsPathRooted(trimmed))
+        {
+            error = $"Explicit '--solution'/'--target' path '{trimmed}' must be relative to the repository root.";
+            return false;
+        }
+
+        var segments = trimmed.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Any(s => s == ".."))
+        {
+            error = $"Explicit '--solution'/'--target' path '{trimmed}' must not contain path traversal ('..').";
+            return false;
+        }
+
+        var ext = Path.GetExtension(trimmed);
+        if (!AllowedSolutionExtensions.Contains(ext))
+        {
+            error = $"Unsupported target extension '{ext}' for '{trimmed}'. Expected one of: .slnx, .sln, .csproj, .fsproj.";
+            return false;
+        }
+
+        var canonicalRoot = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                            + Path.DirectorySeparatorChar;
+        var fullCandidate = Path.GetFullPath(Path.Combine(targetDir, trimmed));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullCandidate.StartsWith(canonicalRoot, comparison))
+        {
+            error = $"Explicit '--solution'/'--target' path '{trimmed}' resolves outside the repository root.";
+            return false;
+        }
+
+        if (!File.Exists(fullCandidate))
+        {
+            error = $"Target file '{trimmed}' was not found inside '{targetDir}'.";
+            return false;
+        }
+
+        normalizedRelativePath = Path.GetRelativePath(targetDir, fullCandidate).Replace('\\', '/');
+        return true;
     }
 
     internal static string? ResolveEffectiveFormatCommand(string targetDir, CodeStackPreset preset)

@@ -146,7 +146,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         // Git repository detected: probe branches, sanitized remote URLs, submodules, and HEAD commit state
         var hasUnbornHead = await HasUnbornHeadAsync(trimmedPath, cancellationToken);
         var branches = await ProbeBranchesAsync(trimmedPath, cancellationToken);
-        var remoteUrls = await ProbeSanitizedRemoteUrlsAsync(trimmedPath, cancellationToken);
+        var (remoteUrls, originRemoteUrl) = await ProbeRemotesAsync(trimmedPath, cancellationToken);
         var submoduleProbe = await ProbeSubmodulesAsync(trimmedPath, cancellationToken);
         var detectedBaseBranch = ResolveDefaultBaseBranch(branches);
         string? probeWarning = hasUnbornHead
@@ -237,7 +237,8 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             SubmoduleCount: submoduleProbe.SubmoduleCount,
             UninitializedSubmoduleCount: submoduleProbe.UninitializedSubmoduleCount,
             DirtySubmoduleCount: submoduleProbe.DirtySubmoduleCount,
-            SubmoduleWarning: submoduleProbe.SubmoduleWarning);
+            SubmoduleWarning: submoduleProbe.SubmoduleWarning,
+            OriginRemoteUrl: originRemoteUrl);
     }
 
     /// <inheritdoc />
@@ -717,10 +718,15 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
         return branches;
     }
 
-    private async Task<IReadOnlyList<string>> ProbeSanitizedRemoteUrlsAsync(string directoryPath, CancellationToken cancellationToken)
+    private const string OriginRemoteName = "origin";
+    private const string FetchRemoteTypeToken = "(fetch)";
+
+    private async Task<(IReadOnlyList<string> RemoteUrls, string? OriginRemoteUrl)> ProbeRemotesAsync(string directoryPath, CancellationToken cancellationToken)
     {
         var urls = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        string? originFetchUrl = null;
+        string? originFallbackUrl = null;
         try
         {
             var remoteResult = await ExecuteGitNoFsMonitorAsync(
@@ -739,10 +745,25 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
                         continue;
                     }
 
+                    var remoteName = parts[0];
                     var redactedUrl = GitCredentialRedactor.Redact(parts[1]);
-                    if (!string.IsNullOrWhiteSpace(redactedUrl) && seen.Add(redactedUrl))
+                    if (string.IsNullOrWhiteSpace(redactedUrl))
+                    {
+                        continue;
+                    }
+
+                    if (seen.Add(redactedUrl))
                     {
                         urls.Add(redactedUrl);
+                    }
+
+                    if (string.Equals(remoteName, OriginRemoteName, StringComparison.Ordinal))
+                    {
+                        originFallbackUrl ??= redactedUrl;
+                        if (parts.Length >= 3 && string.Equals(parts[2], FetchRemoteTypeToken, StringComparison.OrdinalIgnoreCase))
+                        {
+                            originFetchUrl ??= redactedUrl;
+                        }
                     }
                 }
             }
@@ -752,7 +773,7 @@ public class WorkspaceProvisioningService : IWorkspaceProvisioningService
             _logger.LogDebug(ex, "Failed to probe Git remotes in '{DirectoryPath}'.", directoryPath);
         }
 
-        return urls;
+        return (urls, originFetchUrl ?? originFallbackUrl);
     }
 
     private sealed record SubmoduleProbeSummary(

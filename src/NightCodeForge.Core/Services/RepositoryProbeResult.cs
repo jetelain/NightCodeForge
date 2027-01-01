@@ -22,4 +22,5 @@ public record RepositoryProbeResult(
     int SubmoduleCount = 0,
     int UninitializedSubmoduleCount = 0,
     int DirtySubmoduleCount = 0,
-    string? SubmoduleWarning = null);
+    string? SubmoduleWarning = null,
+    string? OriginRemoteUrl = null);

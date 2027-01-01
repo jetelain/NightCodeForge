@@ -605,6 +605,46 @@ public static class Program
             {
                 options.SkipFormat = true;
             }
+            else if (arg.Equals("--allow-no-tests", StringComparison.OrdinalIgnoreCase))
+            {
+                options.AllowNoTests = true;
+            }
+            else if (arg.Equals("--solution", StringComparison.OrdinalIgnoreCase) ||
+                     arg.Equals("--target", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = $"Missing value for {arg} option.";
+                    return null;
+                }
+                var val = args[++i].Trim();
+                if (string.IsNullOrWhiteSpace(val))
+                {
+                    error = $"Value for {arg} cannot be empty.";
+                    return null;
+                }
+                options.Solution = val;
+            }
+            else if (arg.StartsWith("--solution=", StringComparison.OrdinalIgnoreCase))
+            {
+                var val = arg.Substring("--solution=".Length).Trim();
+                if (string.IsNullOrWhiteSpace(val))
+                {
+                    error = "Value for --solution cannot be empty.";
+                    return null;
+                }
+                options.Solution = val;
+            }
+            else if (arg.StartsWith("--target=", StringComparison.OrdinalIgnoreCase))
+            {
+                var val = arg.Substring("--target=".Length).Trim();
+                if (string.IsNullOrWhiteSpace(val))
+                {
+                    error = "Value for --target cannot be empty.";
+                    return null;
+                }
+                options.Solution = val;
+            }
             else if (arg.Equals("--stack", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length)
@@ -1542,6 +1582,9 @@ OPTIONS:
   --dry-run                        Preview changes without writing to disk or formatting
   --skip-format                    Skip the initial format pass
   --stack <name>                   Explicit stack override (dotnet, node, python, rust, go)
+  --solution <relative-path>       Explicit .NET target (.slnx, .sln, .csproj, .fsproj); alias: --target
+  --target <relative-path>         Alias for --solution
+  --allow-no-tests                 Persist allowNoTests: true in .nightcodeforge/config.json
   --help, -h                       Display this help message
 ");
     }
@@ -1727,10 +1770,11 @@ CONNECTION OPTIONS:
   ncf workspace list [--json] [connection options]
   ncf workspace show [<id|name>] [--json] [connection options]
   ncf workspace probe <path> [--json] [connection options]
-  ncf workspace add <path> [--name <name>] [--branch <branch>] [--mode container|wsl|host] [--emoji <emoji>] [--color <hex>] [--build-timeout <sec>] [--test-timeout <sec>] [--init-git] [--json]
+  ncf workspace add <path> [--name <name>] [--branch <branch>] [--mode container|wsl|host] [--emoji <emoji>] [--color <hex>] [--build-timeout <sec>] [--test-timeout <sec>] [--init-git] [--configure-hygiene] [--playwright-deps] [--github <owner/repo|auto>] [--pr-delivery] [--pr-draft] [--issue-triage] [--issue-scope <assigned-or-unassigned|assigned-only|all>] [--issue-label <label>] [--task-mirroring] [--json]
   ncf workspace update <id|name> [--name ...] [--path ...] [--branch ...] [--mode ...] [--emoji ...] [--color ...] [--build-timeout ...] [--test-timeout ...] [--container-image ...] [--json]
   ncf workspace remove <id|name> --confirm [--json]
   ncf workspace verify [<id|name>] [--skip-tests] [--timeout <sec>] [--json] [connection options]
+  ncf workspace github-test [<id|name>] [--json] [connection options]
 
 CONNECTION OPTIONS:
   --install-dir <path>             Explicit NightCodeForge installation directory
@@ -1759,7 +1803,7 @@ CONNECTION OPTIONS:
 
 SECTIONS:
   Global:    llm, profiles, security, web-search, optimization, sandbox, egress, mdfetch-safety
-  Workspace: profiles, security, sandbox
+  Workspace: profiles, security, sandbox, github
 
 SECURITY:
   ${ENV_VAR} placeholders are resolved strictly client-side for write-only secret fields.

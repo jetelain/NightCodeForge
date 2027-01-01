@@ -33,6 +33,8 @@ public static class ControlPlaneExtendedEndpoints
             .DisableAntiforgery();
 
         adminReadOnlyGroup.MapPost("/workspaces/probe", ProbeWorkspaceAsync);
+        adminReadOnlyGroup.MapPost("/workspaces/{id:int}/github/test", TestWorkspaceGitHubAsync);
+        readGroup.MapGet("/github/status", GetGitHubStatusAsync);
 
         // Mutating workspace lifecycle routes (Admin + Standby 409).
         adminMutatingGroup.MapPost("/workspaces", CreateWorkspaceAsync);
@@ -148,6 +150,21 @@ public static class ControlPlaneExtendedEndpoints
 
             return Results.Ok(response);
         });
+
+    private static Task<IResult> GetGitHubStatusAsync(
+        [FromServices] ControlPlaneGitHubSettingsFacade gitHubFacade,
+        [FromServices] ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(secretRedactor, async () =>
+            Results.Ok(await gitHubFacade.GetConnectionStatusAsync(cancellationToken)));
+
+    private static Task<IResult> TestWorkspaceGitHubAsync(
+        int id,
+        [FromServices] ControlPlaneGitHubSettingsFacade gitHubFacade,
+        [FromServices] ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(secretRedactor, async () =>
+            Results.Ok(await gitHubFacade.TestWorkspaceAccessAsync(id, cancellationToken)));
 
     // ---- Settings ----
 

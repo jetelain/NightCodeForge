@@ -379,17 +379,32 @@ public static class CodeStackPresets
 
         if (!string.IsNullOrWhiteSpace(singleTarget))
         {
-            var target = DotNetCliCommandHelper.FormatPathArgument(singleTarget);
-            return preset with
-            {
-                BuildCommand = $"dotnet build {target} --no-incremental",
-                TestCommand = $"dotnet test {target} --no-build",
-                FormatCommand = $"dotnet format {target}",
-                CoverageCommand = $"dotnet test {target} --no-build --collect:\"XPlat Code Coverage\" --logger trx"
-            };
+            return ApplyExplicitDotNetTarget(preset, singleTarget);
         }
 
         return preset;
+    }
+
+    /// <summary>
+    /// Targets all .NET build, test, format, and coverage commands explicitly at <paramref name="relativeTargetPath"/>.
+    /// </summary>
+    public static CodeStackPreset ApplyExplicitDotNetTarget(CodeStackPreset preset, string relativeTargetPath)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        if (string.IsNullOrWhiteSpace(relativeTargetPath))
+        {
+            throw new ArgumentException("Target path cannot be empty.", nameof(relativeTargetPath));
+        }
+
+        var normalizedRelative = relativeTargetPath.Trim().Replace('\\', '/');
+        var target = DotNetCliCommandHelper.FormatPathArgument(normalizedRelative);
+        return preset with
+        {
+            BuildCommand = $"dotnet build {target} --no-incremental",
+            TestCommand = $"dotnet test {target} --no-build",
+            FormatCommand = $"dotnet format {target}",
+            CoverageCommand = $"dotnet test {target} --no-build --collect:\"XPlat Code Coverage\" --logger trx"
+        };
     }
 
     private static IReadOnlyList<string> EnumerateSolutionFiles(string rootDir, string searchDir) =>
