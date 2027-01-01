@@ -1844,6 +1844,7 @@ CONNECTION OPTIONS:
   ncf env purge-locks [--workspace <id|name>] [--task <id>] [--as user|agent] [--json]
   ncf env recreate-container [--workspace <id|name>] [--task <id>] [--readonly] [--as user|agent] [--json]
   ncf env reset-affinity (--session-id <id> | --task <id> --stage <stageId>) [--as user|agent] [--json]
+  ncf env prune-images [--dry-run] [--as user|agent] [--json]
 
 CONNECTION OPTIONS:
   --install-dir <path>             Explicit NightCodeForge installation directory

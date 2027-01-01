@@ -270,6 +270,7 @@ public sealed class Step1190DiagnosticsAndMultiDistroTests : IDisposable
             Mock.Of<IOperationsTelemetryService>(),
             Options.Create(providerOptions),
             SecretRedactor.CreatePatternOnly(),
+            Mock.Of<IContainerStackImageMaintenanceService>(),
             NullLogger<EnvironmentDiagnosticShellService>.Instance)
         {
             IsWindowsOverride = isWindows

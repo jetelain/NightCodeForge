@@ -264,31 +264,7 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         var runtime = await _runtimeDetector.DetectAsync(useWsl, targetDistro, _options.WslExecutable, cancellationToken)
             .ConfigureAwait(false);
 
-        var isManagedImage = _stackImageBuilder.IsManagedStackImage(scope.ContainerImage);
-        ContainerStackImageSpec? resolvedStackSpec = null;
-        string effectiveImage;
-        if (isManagedImage)
-        {
-            var isLegacyOrDefault = string.IsNullOrWhiteSpace(scope.ContainerImage) ||
-                                    ContainerStackImageBuilder.IsLegacyManagedAlias(scope.ContainerImage);
-            if (isLegacyOrDefault)
-            {
-                resolvedStackSpec = _stackImageBuilder.ResolveStackImage(scope, runtime);
-                effectiveImage = resolvedStackSpec.ImageTag;
-            }
-            else
-            {
-                effectiveImage = scope.ContainerImage!.Trim();
-                var candidateSpec = _stackImageBuilder.ResolveStackImage(scope, runtime);
-                resolvedStackSpec = string.Equals(candidateSpec.ImageTag, effectiveImage, StringComparison.OrdinalIgnoreCase)
-                    ? candidateSpec
-                    : ContainerStackImageBuilder.TryBuildSpecForExplicitManagedImage(effectiveImage, runtime);
-            }
-        }
-        else
-        {
-            effectiveImage = scope.ContainerImage!.Trim();
-        }
+        var (isManagedImage, resolvedStackSpec, effectiveImage) = ResolveTargetImage(scope, runtime);
 
         var mountHostDotnetTools = scope.MountHostDotnetTools;
 
@@ -678,6 +654,178 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
         }
 
         return ids.ToList();
+    }
+
+    public async Task<ContainerImageDriftInspection> InspectAndPrepareImageDriftAsync(
+        SandboxScopeDescriptor scope,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var containerName = ContainerMountAndDriftBuilder.ResolveContainerName(scope);
+        if (scope.ExecutionMode != ExecutionMode.ContainerSandbox)
+        {
+            return new ContainerImageDriftInspection(
+                ContainerExists: false,
+                NeedsRecreation: false,
+                ContainerName: containerName,
+                PreviousImageTag: null,
+                TargetImageTag: null,
+                Reason: null);
+        }
+
+        var useWsl = ShouldUseWslForScope(scope);
+        var targetDistro = ResolveTargetWslDistribution(scope.WslDistribution, useWsl);
+        var runtime = await _runtimeDetector.DetectAsync(useWsl, targetDistro, _options.WslExecutable, cancellationToken)
+            .ConfigureAwait(false);
+
+        var probeOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = containerName,
+            ShellExecutable = runtime.ContainerCliExecutable,
+            UseWsl = useWsl,
+            WslDistribution = targetDistro,
+            WslExecutable = _options.WslExecutable
+        };
+
+        var runningProbe = await _processRunner.RunAsync(
+            ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                probeOptions,
+                ["inspect", "-f", ContainerMountAndDriftBuilder.RunningInspectFormat, containerName],
+                timeoutSeconds: AcpHostProbeTimeoutSeconds),
+            cancellationToken).ConfigureAwait(false);
+
+        if (runningProbe == null)
+        {
+            throw new DockerUnavailableException(
+                $"Docker inspect returned no result for container '{containerName}'.");
+        }
+
+        if (runningProbe.ExitCode != 0)
+        {
+            if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                    runningProbe.ExitCode,
+                    runningProbe.StandardOutput,
+                    runningProbe.StandardError,
+                    probeOptions,
+                    out var dockerDiagnostic))
+            {
+                throw new DockerUnavailableException(dockerDiagnostic);
+            }
+
+            if (ContainerMountAndDriftBuilder.IsMissingContainerInspectMessage(runningProbe.StandardError))
+            {
+                return new ContainerImageDriftInspection(
+                    ContainerExists: false,
+                    NeedsRecreation: false,
+                    ContainerName: containerName,
+                    PreviousImageTag: null,
+                    TargetImageTag: null,
+                    Reason: null);
+            }
+
+            throw new InvalidOperationException(
+                $"Failed to inspect container '{containerName}' (exit code {runningProbe.ExitCode}): {runningProbe.StandardError}");
+        }
+
+        var (isManagedImage, resolvedStackSpec, effectiveImage) = ResolveTargetImage(scope, runtime);
+
+        var inspectOptions = new ContainerExecutorOptions
+        {
+            ContainerNameOrId = containerName,
+            ContainerImage = effectiveImage,
+            ShellExecutable = runtime.ContainerCliExecutable,
+            UseWsl = useWsl,
+            WslDistribution = targetDistro,
+            WslExecutable = _options.WslExecutable
+        };
+
+        var drift = await ContainerMountAndDriftBuilder
+            .InspectContainerImageDriftAsync(_processRunner, inspectOptions, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!drift.HasDrift)
+        {
+            return new ContainerImageDriftInspection(
+                ContainerExists: true,
+                NeedsRecreation: false,
+                ContainerName: containerName,
+                PreviousImageTag: drift.ActualImageTag,
+                TargetImageTag: drift.TargetImageTag,
+                Reason: null);
+        }
+
+        if (resolvedStackSpec != null && isManagedImage)
+        {
+            await _stackImageBuilder.EnsureImageReadyAsync(
+                resolvedStackSpec,
+                useWsl,
+                targetDistro,
+                _options.WslExecutable,
+                runtime.ContainerCliExecutable,
+                _networkSafetyConfigurator.SecurityOptions.AirGappedMode,
+                cancellationToken).ConfigureAwait(false);
+
+            // If tag matched and only target image lookup failed before build, re-verify image IDs after build.
+            if (drift.ActualImageTag != null &&
+                drift.TargetImageId == null &&
+                string.Equals(drift.ActualImageTag, drift.TargetImageTag, StringComparison.OrdinalIgnoreCase))
+            {
+                drift = await ContainerMountAndDriftBuilder
+                    .InspectContainerImageDriftAsync(_processRunner, inspectOptions, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!drift.HasDrift)
+                {
+                    return new ContainerImageDriftInspection(
+                        ContainerExists: true,
+                        NeedsRecreation: false,
+                        ContainerName: containerName,
+                        PreviousImageTag: drift.ActualImageTag,
+                        TargetImageTag: drift.TargetImageTag,
+                        Reason: null);
+                }
+            }
+        }
+
+        return new ContainerImageDriftInspection(
+            ContainerExists: true,
+            NeedsRecreation: true,
+            ContainerName: containerName,
+            PreviousImageTag: drift.ActualImageTag,
+            TargetImageTag: drift.TargetImageTag,
+            Reason: drift.Reason);
+    }
+
+    private (bool IsManagedImage, ContainerStackImageSpec? ResolvedStackSpec, string EffectiveImage) ResolveTargetImage(
+        SandboxScopeDescriptor scope,
+        ContainerRuntimeCapabilities runtime)
+    {
+        var isManagedImage = _stackImageBuilder.IsManagedStackImage(scope.ContainerImage);
+        ContainerStackImageSpec? resolvedStackSpec = null;
+        string effectiveImage;
+        if (isManagedImage)
+        {
+            var isLegacyOrDefault = string.IsNullOrWhiteSpace(scope.ContainerImage) ||
+                                    ContainerStackImageBuilder.IsLegacyManagedAlias(scope.ContainerImage);
+            if (isLegacyOrDefault)
+            {
+                resolvedStackSpec = _stackImageBuilder.ResolveStackImage(scope, runtime);
+                effectiveImage = resolvedStackSpec.ImageTag;
+            }
+            else
+            {
+                effectiveImage = scope.ContainerImage!.Trim();
+                var candidateSpec = _stackImageBuilder.ResolveStackImage(scope, runtime);
+                resolvedStackSpec = string.Equals(candidateSpec.ImageTag, effectiveImage, StringComparison.OrdinalIgnoreCase)
+                    ? candidateSpec
+                    : ContainerStackImageBuilder.TryBuildSpecForExplicitManagedImage(effectiveImage, runtime);
+            }
+        }
+        else
+        {
+            effectiveImage = scope.ContainerImage!.Trim();
+        }
+
+        return (isManagedImage, resolvedStackSpec, effectiveImage);
     }
 
     private async Task<(bool HasAgyBinary, bool HasGeminiDir)> ProbeAcpHostPathsOnceAsync(

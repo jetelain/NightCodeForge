@@ -456,6 +456,7 @@ public class ControlPlaneTriageEndpointsTests
             builder.Services.AddSingleton(ctx.TriageService.Object);
             builder.Services.AddSingleton(Mock.Of<IControlPlaneQueryService>());
             builder.Services.AddSingleton(Mock.Of<IControlPlaneMutationService>());
+            builder.Services.AddSingleton(Mock.Of<NightCodeForge.Core.Interfaces.IContainerStackImageMaintenanceService>());
             builder.Services.AddSingleton<IControlPlaneTriageService, ControlPlaneTriageService>();
 
             var app = builder.Build();

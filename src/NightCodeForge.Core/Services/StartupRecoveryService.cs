@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Repositories;
 
@@ -51,11 +52,16 @@ public class StartupRecoveryService : IStartupRecoveryService
         }
 
         // Reap sandbox containers of closed / rejected / deleted tasks
+        var survivingByWorkspace = new List<(Workspace Workspace, IReadOnlyList<int> TaskIds)>();
         foreach (var workspace in workspaces.Where(w => w.Id > 0))
         {
             try
             {
-                await TaskContainerReaper.ReapAsync(_environmentProvider, _taskRepository, workspace, _logger, cancellationToken);
+                var reapResult = await TaskContainerReaper.ReapWithSurvivorsAsync(_environmentProvider, _taskRepository, workspace, _logger, cancellationToken);
+                if (workspace.ExecutionMode == ExecutionMode.ContainerSandbox && reapResult.SurvivingTaskIds.Count > 0)
+                {
+                    survivingByWorkspace.Add((workspace, reapResult.SurvivingTaskIds));
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -63,10 +69,60 @@ public class StartupRecoveryService : IStartupRecoveryService
             }
         }
 
+        // Eagerly detect image-tag/ID drift on surviving recoverable task containers and recreate before resuming execution
+        await ReconcileActiveTaskContainerImagesAsync(survivingByWorkspace, cancellationToken);
+
         var reconciledCount = await _activeTaskRecoveryService.RecoverAllActiveTasksAsync(
             ActiveTaskRecoveryService.StartupRecoverySource,
             cancellationToken);
 
         _logger.LogInformation("Startup workspace reconciliation completed. Reconciled {Count} active tasks.", reconciledCount);
+    }
+
+    private async Task ReconcileActiveTaskContainerImagesAsync(
+        IReadOnlyList<(Workspace Workspace, IReadOnlyList<int> TaskIds)> survivingByWorkspace,
+        CancellationToken cancellationToken)
+    {
+        foreach (var (workspace, taskIds) in survivingByWorkspace)
+        {
+            foreach (var taskId in taskIds)
+            {
+                ContainerImageDriftRecoveryResult result;
+                try
+                {
+                    result = await _environmentProvider.ReconcileTaskContainerImageAsync(workspace, taskId, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogError(
+                        ex,
+                        "Eager container image drift recovery failed for Workspace #{WorkspaceId} Task #{TaskId}. Aborting startup recovery to avoid resuming on a stale container image.",
+                        workspace.Id,
+                        taskId);
+                    throw;
+                }
+
+                if (result.Outcome == ContainerImageDriftOutcome.Recreated)
+                {
+                    _logger.LogInformation(
+                        "Eagerly recreated drifted container {Container} for Workspace #{WorkspaceId} Task #{TaskId} (Previous: {PreviousImageTag}, Target: {TargetImageTag}, Outcome: {Outcome}, Reason: {Reason}).",
+                        result.ContainerName,
+                        workspace.Id,
+                        taskId,
+                        result.PreviousImageTag ?? "<unknown>",
+                        result.TargetImageTag ?? "<unknown>",
+                        result.Outcome,
+                        result.Reason ?? string.Empty);
+                }
+                else if (result.Outcome == ContainerImageDriftOutcome.SkippedExecuting)
+                {
+                    _logger.LogInformation(
+                        "Skipped eager container image drift recovery for actively executing container {Container} (Workspace #{WorkspaceId} Task #{TaskId}).",
+                        result.ContainerName,
+                        workspace.Id,
+                        taskId);
+                }
+            }
+        }
     }
 }

@@ -659,6 +659,7 @@ public class ControlPlaneIdeationEndpointsTests
             builder.Services.AddScoped<IdeationRefinementService>();
             builder.Services.AddSingleton(Mock.Of<IControlPlaneQueryService>());
             builder.Services.AddSingleton(Mock.Of<IControlPlaneMutationService>());
+            builder.Services.AddSingleton(Mock.Of<NightCodeForge.Core.Interfaces.IContainerStackImageMaintenanceService>());
             builder.Services.AddScoped<IControlPlaneIdeationService, ControlPlaneIdeationService>();
 
             var app = builder.Build();

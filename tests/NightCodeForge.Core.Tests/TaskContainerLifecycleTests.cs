@@ -123,6 +123,15 @@ public class TaskContainerLifecycleTests
         var provider = new Mock<IExecutionEnvironmentProvider>();
         provider.Setup(p => p.ListTaskContainerIdsAsync(It.IsAny<Workspace>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { closed.Id, open.Id, 424242 });
+        provider.Setup(p => p.ReconcileTaskContainerImageAsync(It.IsAny<Workspace>(), open.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ContainerImageDriftRecoveryResult(
+                _workspace.Id,
+                open.Id,
+                $"ncf-sandbox-1-task-{open.Id}",
+                ContainerImageDriftOutcome.UpToDate,
+                "ncf-stack-abc:v7",
+                "ncf-stack-abc:v7",
+                null));
 
         var gitRunner = new Mock<IGitCliRunner>();
         gitRunner.Setup(g => g.ExecuteAsync(It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))

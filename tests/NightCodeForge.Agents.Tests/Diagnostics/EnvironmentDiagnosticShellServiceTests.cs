@@ -88,6 +88,11 @@ public class EnvironmentDiagnosticShellServiceTests
         var resolver = pathResolver ?? Mock.Of<IWorkspacePathResolver>(r =>
             r.ToHostPath(It.IsAny<string>()) == "~/.nightcodeforge/wks");
 
+        var maintenanceMock = new Mock<IContainerStackImageMaintenanceService>();
+        maintenanceMock
+            .Setup(m => m.PruneStackImagesAsync(true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StackImagePruneResult(true, 0, 0, 0, 0, 0, 0, [], [], []));
+
         return new EnvironmentDiagnosticShellService(
             workspaceRepository,
             environmentProvider,
@@ -97,6 +102,7 @@ public class EnvironmentDiagnosticShellServiceTests
             telemetryService,
             Options.Create(providerOptions ?? new ExecutionEnvironmentProviderOptions()),
             SecretRedactor.CreatePatternOnly(),
+            maintenanceMock.Object,
             NullLogger<EnvironmentDiagnosticShellService>.Instance);
     }
 
@@ -425,7 +431,8 @@ public class EnvironmentDiagnosticShellServiceTests
 
         var checks = await service.RunEnvironmentDoctorAsync(new EnvironmentDiagnosticTarget(WorkspaceId: workspace.Id));
 
-        Assert.Equal(6, checks.Count);
+        Assert.Equal(7, checks.Count);
+        Assert.Equal(DoctorCheckStatus.Passed, Assert.Single(checks, c => c.Category == "Images").Status);
         Assert.Equal(DoctorCheckStatus.Passed, Assert.Single(checks, c => c.Category == "Identity").Status);
         Assert.Equal(DoctorCheckStatus.Warning, Assert.Single(checks, c => c.Category == "Storage").Status);
 

@@ -438,6 +438,184 @@ public class ExecutionEnvironmentProvider : IExecutionEnvironmentProvider
         _logger.LogInformation("Invalidated all cached execution environments ({Count} entries).", keySet.Count);
     }
 
+    /// <inheritdoc />
+    public async Task<ContainerImageDriftRecoveryResult> ReconcileTaskContainerImageAsync(
+        Workspace workspace,
+        int taskId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        if (workspace.ExecutionMode != ExecutionMode.ContainerSandbox || taskId <= 0)
+        {
+            return new ContainerImageDriftRecoveryResult(
+                workspace.Id,
+                taskId,
+                ContainerName: string.Empty,
+                Outcome: ContainerImageDriftOutcome.NotApplicable,
+                PreviousImageTag: null,
+                TargetImageTag: null,
+                Reason: null);
+        }
+
+        ContainerImageDriftRecoveryResult? bestResult = null;
+        foreach (var tier in new[] { SandboxSecurityTier.Standard, SandboxSecurityTier.RestrictedReadOnly })
+        {
+            var tierResult = await ReconcileTaskContainerImageForTierAsync(workspace, taskId, tier, cancellationToken)
+                .ConfigureAwait(false);
+
+            if (bestResult == null || GetOutcomePriority(tierResult.Outcome) > GetOutcomePriority(bestResult.Outcome))
+            {
+                bestResult = tierResult;
+            }
+        }
+
+        return bestResult!;
+    }
+
+    private static int GetOutcomePriority(ContainerImageDriftOutcome outcome) => outcome switch
+    {
+        ContainerImageDriftOutcome.Recreated => 4,
+        ContainerImageDriftOutcome.SkippedExecuting => 3,
+        ContainerImageDriftOutcome.UpToDate => 2,
+        ContainerImageDriftOutcome.NoContainer => 1,
+        _ => 0
+    };
+
+    private async Task<ContainerImageDriftRecoveryResult> ReconcileTaskContainerImageForTierAsync(
+        Workspace workspace,
+        int taskId,
+        SandboxSecurityTier securityTier,
+        CancellationToken cancellationToken)
+    {
+        var cacheKey = SandboxScopeDescriptor.BuildCacheKey(SandboxScopeKind.TaskWorktree, workspace.Id, taskId, securityTier);
+        using var _ = await AcquireKeyLockAsync(cacheKey, cancellationToken).ConfigureAwait(false);
+
+        if (_cachedEnvironments.TryGetValue(cacheKey, out var cached) &&
+            cached.Environment is NightCodeForgeContainerExecutor existingExecutor &&
+            existingExecutor.IsExecuting)
+        {
+            var activeContainerName = !string.IsNullOrWhiteSpace(existingExecutor.Options.ContainerNameOrId)
+                ? existingExecutor.Options.ContainerNameOrId
+                : ContainerMountAndDriftBuilder.ResolveContainerName(
+                    cached.Scope ?? _containerEnvironmentFactory.BuildWorkspaceScope(workspace, securityTier, taskId));
+            _logger.LogInformation(
+                "Skipping eager image drift recovery for actively executing container {Container} (Workspace #{WorkspaceId}, Task #{TaskId}, Tier: {SecurityTier}).",
+                activeContainerName,
+                workspace.Id,
+                taskId,
+                securityTier);
+            return new ContainerImageDriftRecoveryResult(
+                workspace.Id,
+                taskId,
+                activeContainerName,
+                ContainerImageDriftOutcome.SkippedExecuting,
+                PreviousImageTag: existingExecutor.Options.ContainerImage,
+                TargetImageTag: null,
+                Reason: "Container is actively executing.");
+        }
+
+        var baseScope = _containerEnvironmentFactory.BuildWorkspaceScope(workspace, securityTier, taskId);
+        var inspection = await _containerEnvironmentFactory
+            .InspectAndPrepareImageDriftAsync(baseScope, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (!inspection.ContainerExists)
+        {
+            return new ContainerImageDriftRecoveryResult(
+                workspace.Id,
+                taskId,
+                inspection.ContainerName,
+                ContainerImageDriftOutcome.NoContainer,
+                PreviousImageTag: null,
+                TargetImageTag: null,
+                Reason: null);
+        }
+
+        if (!inspection.NeedsRecreation)
+        {
+            _logger.LogDebug(
+                "Container {Container} image is up to date for Workspace #{WorkspaceId} Task #{TaskId} ({TargetImageTag}).",
+                inspection.ContainerName,
+                workspace.Id,
+                taskId,
+                inspection.TargetImageTag ?? "<unknown>");
+            return new ContainerImageDriftRecoveryResult(
+                workspace.Id,
+                taskId,
+                inspection.ContainerName,
+                ContainerImageDriftOutcome.UpToDate,
+                PreviousImageTag: inspection.PreviousImageTag,
+                TargetImageTag: inspection.TargetImageTag,
+                Reason: null);
+        }
+
+        _logger.LogWarning(
+            "Image drift detected for container {Container} (Workspace #{WorkspaceId}, Task #{TaskId}, Tier: {SecurityTier}): {PreviousImageTag} -> {TargetImageTag}. Recreating container ({Reason}).",
+            inspection.ContainerName,
+            workspace.Id,
+            taskId,
+            securityTier,
+            inspection.PreviousImageTag ?? "<unknown>",
+            inspection.TargetImageTag ?? "<unknown>",
+            inspection.Reason ?? "image drift");
+
+        var enrichedScope = await EnrichScopeWithCustomizationsAsync(baseScope, cancellationToken).ConfigureAwait(false);
+        await EnsureWorktreeNormalizedIfNeededAsync(workspace, workspace.ExecutionMode, taskId, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (_cachedEnvironments.TryRemove(cacheKey, out var removed))
+        {
+            DisposeIfNotSingletonBareHost(removed.Environment);
+        }
+
+        await _containerEnvironmentFactory.RemoveContainerAsync(enrichedScope, cancellationToken).ConfigureAwait(false);
+
+        var created = await _containerEnvironmentFactory
+            .CreateContainerEnvironmentAsync(enrichedScope, cancellationToken)
+            .ConfigureAwait(false);
+
+        if (created is NightCodeForgeContainerExecutor newContainerExecutor)
+        {
+            try
+            {
+                newContainerExecutor.EnsureContainerRunning();
+            }
+            catch
+            {
+                DisposeIfNotSingletonBareHost(created);
+                throw;
+            }
+        }
+
+        var attachedScope = (created as NightCodeForgeContainerExecutor)?.Options.Scope ?? enrichedScope;
+        _cachedEnvironments[cacheKey] = new CachedEnvironmentEntry(
+            cacheKey,
+            workspace.Id,
+            securityTier,
+            taskId,
+            created,
+            attachedScope);
+
+        _logger.LogInformation(
+            "Recreated container {Container} for Workspace #{WorkspaceId} Task #{TaskId} (Tier: {SecurityTier}, Previous: {PreviousImageTag}, Target: {TargetImageTag}, Outcome: {Outcome}).",
+            inspection.ContainerName,
+            workspace.Id,
+            taskId,
+            securityTier,
+            inspection.PreviousImageTag ?? "<unknown>",
+            inspection.TargetImageTag ?? "<unknown>",
+            ContainerImageDriftOutcome.Recreated);
+
+        return new ContainerImageDriftRecoveryResult(
+            workspace.Id,
+            taskId,
+            inspection.ContainerName,
+            ContainerImageDriftOutcome.Recreated,
+            PreviousImageTag: inspection.PreviousImageTag,
+            TargetImageTag: inspection.TargetImageTag,
+            Reason: inspection.Reason);
+    }
+
     private WslExecutionEnvironment CreateWslEnvironmentForWorkspace(
         Workspace workspace,
         int? effectiveTaskId,

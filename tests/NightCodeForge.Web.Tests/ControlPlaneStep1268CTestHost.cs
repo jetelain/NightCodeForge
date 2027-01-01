@@ -108,6 +108,7 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
         builder.Services.AddSingleton(Mock.Of<IWorkflowPipelineProvider>());
         builder.Services.AddSingleton(ctx.QueryService.Object);
         builder.Services.AddScoped<IControlPlaneMutationService, ControlPlaneMutationService>();
+        builder.Services.AddSingleton(Mock.Of<NightCodeForge.Core.Interfaces.IContainerStackImageMaintenanceService>());
 
         builder.Services.AddSingleton(ctx.ProvisioningService.Object);
         builder.Services.AddSingleton(ctx.LifecycleService.Object);

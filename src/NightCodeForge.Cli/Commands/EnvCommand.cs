@@ -6,7 +6,8 @@ public enum EnvSubcommand
 {
     PurgeLocks,
     RecreateContainer,
-    ResetAffinity
+    ResetAffinity,
+    PruneImages
 }
 
 public sealed class EnvCommandOptions
@@ -15,13 +16,14 @@ public sealed class EnvCommandOptions
     public string? WorkspaceSelector { get; set; }
     public int? TaskId { get; set; }
     public bool ReadOnly { get; set; }
+    public bool DryRun { get; set; }
     public string? SessionId { get; set; }
     public string? StageId { get; set; }
     public ControlPlaneConnectionOptions Connection { get; } = new();
 }
 
 /// <summary>
-/// Implements <c>ncf env purge-locks|recreate-container|reset-affinity</c> strictly over HTTP.
+/// Implements <c>ncf env purge-locks|recreate-container|reset-affinity|prune-images</c> strictly over HTTP.
 /// </summary>
 public sealed class EnvCommand
 {
@@ -60,7 +62,7 @@ public sealed class EnvCommand
         error = null;
         if (args.Length == 0)
         {
-            error = "Missing env subcommand (expected: purge-locks, recreate-container, or reset-affinity).";
+            error = "Missing env subcommand (expected: purge-locks, recreate-container, reset-affinity, or prune-images).";
             return null;
         }
 
@@ -77,8 +79,11 @@ public sealed class EnvCommand
             case "reset-affinity":
                 subcommand = EnvSubcommand.ResetAffinity;
                 break;
+            case "prune-images":
+                subcommand = EnvSubcommand.PruneImages;
+                break;
             default:
-                error = $"Unknown env subcommand '{subRaw}'. Expected: purge-locks, recreate-container, or reset-affinity.";
+                error = $"Unknown env subcommand '{subRaw}'. Expected: purge-locks, recreate-container, reset-affinity, or prune-images.";
                 return null;
         }
 
@@ -143,6 +148,14 @@ public sealed class EnvCommand
                     continue;
                 }
             }
+            else if (subcommand == EnvSubcommand.PruneImages)
+            {
+                if (arg.Equals("--dry-run", StringComparison.OrdinalIgnoreCase))
+                {
+                    options.DryRun = true;
+                    continue;
+                }
+            }
 
             error = $"Unrecognized argument '{arg}' for 'ncf env {subRaw}'.";
             return null;
@@ -191,6 +204,23 @@ public sealed class EnvCommand
         }
 
         using var client = _clientFactory(target, options.Connection);
+
+        if (options.Subcommand == EnvSubcommand.PruneImages)
+        {
+            var pruneResult = await client.PruneStackImagesAsync(
+                new PruneStackImagesRequestDto(DryRun: options.DryRun),
+                cancellationToken).ConfigureAwait(false);
+            if (!pruneResult.IsSuccess || pruneResult.Value is null)
+            {
+                writeError($"[ncf] Error: {pruneResult.ErrorMessage}");
+                return ControlPlaneExitCodes.RuntimeError;
+            }
+
+            writeLine(options.Connection.Json
+                ? ControlPlaneOutputFormatter.FormatJson(pruneResult.Value)
+                : ControlPlaneOutputFormatter.FormatPruneStackImages(pruneResult.Value));
+            return ControlPlaneExitCodes.Success;
+        }
 
         if (options.Subcommand == EnvSubcommand.ResetAffinity)
         {

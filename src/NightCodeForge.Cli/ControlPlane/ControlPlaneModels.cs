@@ -444,6 +444,30 @@ public sealed record RecreateContainerResponseDto(
     [property: JsonPropertyName("isContainerRunning")] bool? IsContainerRunning,
     [property: JsonPropertyName("driftDescription")] string? DriftDescription);
 
+public sealed record PruneStackImagesRequestDto(
+    [property: JsonPropertyName("dryRun")] bool DryRun);
+
+public sealed record StackImageEntryDto(
+    [property: JsonPropertyName("imageTag")] string ImageTag,
+    [property: JsonPropertyName("imageId")] string ImageId,
+    [property: JsonPropertyName("sizeBytes")] long SizeBytes,
+    [property: JsonPropertyName("createdAt")] string? CreatedAt,
+    [property: JsonPropertyName("isReferencedByContainer")] bool IsReferencedByContainer,
+    [property: JsonPropertyName("isProtectedTarget")] bool IsProtectedTarget,
+    [property: JsonPropertyName("protectionReason")] string? ProtectionReason);
+
+public sealed record PruneStackImagesResponseDto(
+    [property: JsonPropertyName("dryRun")] bool DryRun,
+    [property: JsonPropertyName("totalStackImages")] int TotalStackImages,
+    [property: JsonPropertyName("keptCount")] int KeptCount,
+    [property: JsonPropertyName("candidateCount")] int CandidateCount,
+    [property: JsonPropertyName("removedCount")] int RemovedCount,
+    [property: JsonPropertyName("reclaimableBytes")] long ReclaimableBytes,
+    [property: JsonPropertyName("reclaimedBytes")] long ReclaimedBytes,
+    [property: JsonPropertyName("candidates")] IReadOnlyList<StackImageEntryDto> Candidates,
+    [property: JsonPropertyName("kept")] IReadOnlyList<StackImageEntryDto> Kept,
+    [property: JsonPropertyName("removedImageTags")] IReadOnlyList<string> RemovedImageTags);
+
 public sealed record ResetRouterAffinityRequestDto(
     [property: JsonPropertyName("sessionId")] string? SessionId = null,
     [property: JsonPropertyName("taskId")] int? TaskId = null,

@@ -35,6 +35,8 @@ public class QualityGateCorrectnessTests
         public Task CleanupScopeEnvironmentAsync(SandboxScopeDescriptor scope, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateWorkspaceEnvironmentsAsync(int workspaceId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<ContainerImageDriftRecoveryResult> ReconcileTaskContainerImageAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ContainerImageDriftRecoveryResult(workspace.Id, taskId, string.Empty, ContainerImageDriftOutcome.NotApplicable, null, null, null));
 
         public Task<CommandResult> ExecuteAsync(
             string command,
@@ -456,6 +458,8 @@ Passed! - Failed: 0, Passed: 10, Total: 10";
         public Task CleanupScopeEnvironmentAsync(SandboxScopeDescriptor scope, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateWorkspaceEnvironmentsAsync(int workspaceId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<ContainerImageDriftRecoveryResult> ReconcileTaskContainerImageAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ContainerImageDriftRecoveryResult(workspace.Id, taskId, string.Empty, ContainerImageDriftOutcome.NotApplicable, null, null, null));
 
         public Task<CommandResult> ExecuteAsync(
             string command,

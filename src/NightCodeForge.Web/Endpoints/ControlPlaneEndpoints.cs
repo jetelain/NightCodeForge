@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Exceptions;
 using NightCodeForge.Core.Handoff;
+using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Web.Services;
 
@@ -111,6 +112,11 @@ public static class ControlPlaneEndpoints
         adminGroup.MapPost("/operations/pause", PauseOperationsAsync);
         adminGroup.MapPost("/operations/resume", ResumeOperationsAsync);
 
+        // Dry-run stack image pruning is read-only and allowed on Standby; actual deletion (dryRun: false) returns 409 INSTANCE_STANDBY.
+        endpoints.MapPost($"{RoutePrefix}/remediation/prune-stack-images", PruneStackImagesAsync)
+            .RequireAuthorization(AuthPolicyNames.ControlPlaneAdmin)
+            .DisableAntiforgery();
+
         endpoints.MapControlPlaneExtendedEndpoints(group, tasksGroup, adminGroup);
         endpoints.MapControlPlaneInteractiveEndpoints(group, tasksGroup);
         endpoints.MapControlPlaneOverwatchEndpoints(group, tasksGroup, adminGroup);
@@ -132,30 +138,48 @@ public static class ControlPlaneEndpoints
                 StatusCodes.Status409Conflict);
         }
 
+        if (!TryValidateActorHeader(httpContext, out var resolvedActor, out var actorError))
+        {
+            return actorError!;
+        }
+
+        httpContext.Items[ActorItemKey] = resolvedActor;
+        return await next(context);
+    }
+
+    private static bool TryValidateActorHeader(
+        HttpContext httpContext,
+        out string resolvedActor,
+        out IResult? errorResult)
+    {
+        resolvedActor = AuditActors.Cli;
+        errorResult = null;
+
         string? rawActor = null;
         if (httpContext.Request.Headers.TryGetValue(ControlPlaneHeaders.Actor, out var headerValues))
         {
             if (headerValues.Count > 1)
             {
-                return ErrorResult(
+                errorResult = ErrorResult(
                     $"Multiple '{ControlPlaneHeaders.Actor}' headers are not allowed.",
                     ControlPlaneErrorCodes.InvalidActorHeader,
                     StatusCodes.Status400BadRequest);
+                return false;
             }
 
             rawActor = headerValues.ToString();
         }
 
-        if (!ControlPlaneActorValues.TryValidate(rawActor, out var resolvedActor))
+        if (!ControlPlaneActorValues.TryValidate(rawActor, out resolvedActor))
         {
-            return ErrorResult(
+            errorResult = ErrorResult(
                 $"Invalid '{ControlPlaneHeaders.Actor}' header value '{rawActor}'. Allowed values: {string.Join(", ", ControlPlaneActorValues.AllowedValues)}, or omitted.",
                 ControlPlaneErrorCodes.InvalidActorHeader,
                 StatusCodes.Status400BadRequest);
+            return false;
         }
 
-        httpContext.Items[ActorItemKey] = resolvedActor;
-        return await next(context);
+        return true;
     }
 
     internal static string GetValidatedActor(HttpContext httpContext) =>
@@ -665,6 +689,59 @@ public static class ControlPlaneEndpoints
         ExecuteMutationAsync(
             secretRedactor,
             async () => Results.Ok(await mutationService.ResetRouterAffinityAsync(request ?? new ControlPlaneResetRouterAffinityRequest(), cancellationToken)));
+
+    private static Task<IResult> PruneStackImagesAsync(
+        ControlPlanePruneStackImagesRequest? request,
+        HttpContext httpContext,
+        IInstanceOwnershipStore ownershipStore,
+        IContainerStackImageMaintenanceService stackImageMaintenanceService,
+        ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken)
+    {
+        if (!TryValidateActorHeader(httpContext, out _, out var actorError))
+        {
+            return Task.FromResult(actorError!);
+        }
+
+        var effectiveRequest = request ?? new ControlPlanePruneStackImagesRequest();
+        if (!effectiveRequest.DryRun && ownershipStore.IsStandby)
+        {
+            return Task.FromResult(ErrorResult(
+                "This NightCodeForge instance is in Standby mode and rejects mutating control-plane requests.",
+                ControlPlaneErrorCodes.InstanceStandby,
+                StatusCodes.Status409Conflict));
+        }
+
+        return ExecuteMutationAsync(
+            secretRedactor,
+            async () =>
+            {
+                var result = await stackImageMaintenanceService.PruneStackImagesAsync(
+                    effectiveRequest.DryRun,
+                    cancellationToken);
+
+                static ControlPlaneStackImageEntryDto MapEntry(StackImageEntry e) => new(
+                    ImageTag: e.ImageTag,
+                    ImageId: e.ImageId,
+                    SizeBytes: e.SizeBytes,
+                    CreatedAt: e.CreatedAt,
+                    IsReferencedByContainer: e.IsReferencedByContainer,
+                    IsProtectedTarget: e.IsProtectedTarget,
+                    ProtectionReason: e.ProtectionReason);
+
+                return Results.Ok(new ControlPlanePruneStackImagesResponse(
+                    DryRun: result.DryRun,
+                    TotalStackImages: result.TotalStackImages,
+                    KeptCount: result.KeptCount,
+                    CandidateCount: result.CandidateCount,
+                    RemovedCount: result.RemovedCount,
+                    ReclaimableBytes: result.ReclaimableBytes,
+                    ReclaimedBytes: result.ReclaimedBytes,
+                    Candidates: result.Candidates.Select(MapEntry).ToList(),
+                    Kept: result.Kept.Select(MapEntry).ToList(),
+                    RemovedImageTags: result.RemovedImageTags));
+            });
+    }
 
     private static Task<IResult> PauseOperationsAsync(
         ControlPlaneOperationsRequest? request,

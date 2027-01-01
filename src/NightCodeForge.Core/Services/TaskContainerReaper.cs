@@ -6,6 +6,11 @@ using NightCodeForge.Core.Repositories;
 namespace NightCodeForge.Core.Services;
 
 /// <summary>
+/// Outcome of reaping orphaned/idle task sandbox containers for a workspace.
+/// </summary>
+public sealed record TaskContainerReapResult(int ReapedCount, IReadOnlyList<int> SurvivingTaskIds);
+
+/// <summary>
 /// Reaps per-task sandbox containers whose task no longer exists, reached a terminal state (Closed / Rejected / Cancelled / Failed),
 /// or reached an idle state awaiting human action (Ready, WaitingForHuman, DeferredByPause).
 /// Containers of live tasks are left intact (their mounts are validated when execution resumes).
@@ -41,6 +46,18 @@ public static class TaskContainerReaper
         ITaskRepository taskRepository,
         Workspace workspace,
         ILogger logger,
+        CancellationToken cancellationToken) =>
+        (await ReapWithSurvivorsAsync(environmentProvider, taskRepository, workspace, logger, cancellationToken)).ReapedCount;
+
+    /// <summary>
+    /// Removes orphaned or idle task containers of the workspace, evicts idle workspace-level containers,
+    /// and returns both the reaped count and the surviving recoverable task IDs.
+    /// </summary>
+    public static async Task<TaskContainerReapResult> ReapWithSurvivorsAsync(
+        IExecutionEnvironmentProvider environmentProvider,
+        ITaskRepository taskRepository,
+        Workspace workspace,
+        ILogger logger,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(environmentProvider);
@@ -50,6 +67,7 @@ public static class TaskContainerReaper
 
         var containerTaskIds = await environmentProvider.ListTaskContainerIdsAsync(workspace, cancellationToken);
         var reaped = 0;
+        var survivors = new List<int>();
 
         if (containerTaskIds.Count > 0)
         {
@@ -61,6 +79,7 @@ public static class TaskContainerReaper
                 tasks.TryGetValue(taskId, out var task);
                 if (!ShouldReapTaskContainer(task))
                 {
+                    survivors.Add(taskId);
                     continue;
                 }
 
@@ -84,6 +103,6 @@ public static class TaskContainerReaper
             logger.LogWarning(ex, "Failed to evict idle workspace containers for workspace #{WorkspaceId}", workspace.Id);
         }
 
-        return reaped;
+        return new TaskContainerReapResult(reaped, survivors);
     }
 }

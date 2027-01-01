@@ -24,7 +24,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **11.99** | [🐳 Step 11.99: Eager Container Image-Tag Drift Recovery & Safe `ncf-stack-*` Image Pruning](STEP_11_99_CONTAINER_IMAGE_DRIFT_RECOVERY_AND_STACK_IMAGE_PRUNING.md) | Detect/recreate stale sandbox containers eagerly on recovery via Core abstraction when derived `ncf-stack-*` tags change, report orphaned images host-side in doctor diagnostics, and add dry-run-first HTTP-only pruning. | Planned (`v0.2`) |
 | **11.100** | [🧹 Step 11.100: Git Sync Promotion Errors, Windows Daemon Detachment & Doctor/DiffGuard Hygiene](STEP_11_100_GIT_SYNC_PROMOTION_ERRORS_WINDOWS_DAEMON_DETACH_AND_DOCTOR_HYGIENE.md) | Guard premature `feature/task-<id>` push on promotion, suppress missing-worktree warnings for unstarted (`HasExecutionRun == false`) blocked tasks, harden/warn on Windows Job-Object termination for detached `ncf server start`, and clean up `/cache/npm` + `/cache/pnpm` writable-fallback & DiffGuard overlap diagnostics. | Planned (`v0.2`) |
 | **11.101** | [🩺 Step 11.101: Environment Doctor Scope Awareness for System Nightwatch & Read-Only Workspace Clones](STEP_11_101_DOCTOR_SCOPE_AWARENESS_FOR_NIGHTWATCH_AND_CLONE.md) | Avoid requiring `.NET` / companion tools or failing `dotnet` probes on base-only `SystemNightwatch` containers (`ncf-agent-base:v7`), and treat intentionally read-only `/workspace` mounts (`WorkspaceClone`, `SystemNightwatch`) as `Passed` while keeping writable `TaskWorktree` failures fatal. | Planned (`v0.2`) |
 | **11.102** | [📊 Step 11.102: Coverage Gate Rounding-Noise Tolerance & Invariant Culture Formatting](STEP_11_102_COVERAGE_GATE_ROUNDING_TOLERANCE_AND_INVARIANT_FORMATTING.md) | Ignore sub-`0.01%` floating-point jitter in `DeterministicTestWithCoverageGate`, normalize `-0.0` in `QualityGateMetricsExtractor`, prevent contradictory `"85.47% to 85.47% (Delta: -0.00%)"` failures, and format all gate percentages with `CultureInfo.InvariantCulture`. | Planned (`v0.2`) |
@@ -40,10 +39,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
 
-- [ ] **Step 11.99 (Container Image-Tag Drift Recovery & Stack Image Pruning — `v0.2`):**
-  - [ ] Detect derived `ncf-stack-*` image tag drift eagerly during startup/task recovery via Core abstraction and recreate drifted non-running sandbox containers while preserving worktree and named volumes.
-  - [ ] Report orphaned `ncf-stack-*` images host-side and add dry-run/safe HTTP-only operator pruning (never removing images used by containers or active workspace/task targets).
-  - [ ] Add unit/API/CLI tests covering eager drift detection and safe pruning selection, and pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 - [ ] **Step 11.100 (Git Sync Promotion Errors, Windows Daemon Detachment & Doctor/DiffGuard Hygiene — `v0.2`):**
   - [ ] Guard `TaskWorkspacePreparer` mirror push (staying at 10/10 ctor params) so missing `feature/task-<id>` branches are skipped cleanly on promotion while real failures on existing branches still surface.
   - [ ] Suppress missing-worktree startup warnings in `WorkspaceGitRecoveryService` for tasks with `HasExecutionRun == false` while preserving warnings for previously started tasks.
@@ -74,6 +69,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 95 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.98`, excluding `11.43C` listed above) are archived in:
+All 96 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.99`, excluding `11.43C` listed above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)

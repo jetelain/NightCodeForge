@@ -55,4 +55,20 @@ public class SingleExecutionEnvironmentProvider : IExecutionEnvironmentProvider
 
     public Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
+
+    public Task<ContainerImageDriftRecoveryResult> ReconcileTaskContainerImageAsync(
+        Workspace workspace,
+        int taskId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        return Task.FromResult(new ContainerImageDriftRecoveryResult(
+            workspace.Id,
+            taskId,
+            ContainerName: string.Empty,
+            Outcome: ContainerImageDriftOutcome.NotApplicable,
+            PreviousImageTag: null,
+            TargetImageTag: null,
+            Reason: null));
+    }
 }

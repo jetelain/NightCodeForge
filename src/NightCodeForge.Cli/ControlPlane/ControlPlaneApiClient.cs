@@ -426,6 +426,17 @@ public sealed class ControlPlaneApiClient : IDisposable
             cancellationToken);
     }
 
+    public Task<ControlPlaneApiResult<PruneStackImagesResponseDto>> PruneStackImagesAsync(PruneStackImagesRequestDto request, CancellationToken cancellationToken)
+    {
+        var jsonBody = JsonSerializer.Serialize(request, ControlPlaneJsonContext.Default.PruneStackImagesRequestDto);
+        return SendLongOperationAsync(
+            HttpMethod.Post,
+            "/api/v1/remediation/prune-stack-images",
+            jsonBody,
+            ControlPlaneJsonContext.Default.PruneStackImagesResponseDto,
+            cancellationToken);
+    }
+
     public Task<ControlPlaneApiResult<ResetRouterAffinityResponseDto>> ResetRouterAffinityAsync(ResetRouterAffinityRequestDto request, CancellationToken cancellationToken) =>
         PostAsync(
             "/api/v1/remediation/reset-router-affinity",

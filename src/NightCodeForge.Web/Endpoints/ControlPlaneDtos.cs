@@ -465,3 +465,27 @@ public sealed record ControlPlaneOperationsResponse(
     [property: JsonPropertyName("reclaimStatus")] string ReclaimStatus,
     [property: JsonPropertyName("actor")] string Actor,
     [property: JsonPropertyName("message")] string Message);
+
+public sealed record ControlPlanePruneStackImagesRequest(
+    [property: JsonPropertyName("dryRun")] bool DryRun = true);
+
+public sealed record ControlPlaneStackImageEntryDto(
+    [property: JsonPropertyName("imageTag")] string ImageTag,
+    [property: JsonPropertyName("imageId")] string ImageId,
+    [property: JsonPropertyName("sizeBytes")] long SizeBytes,
+    [property: JsonPropertyName("createdAt")] string? CreatedAt,
+    [property: JsonPropertyName("isReferencedByContainer")] bool IsReferencedByContainer,
+    [property: JsonPropertyName("isProtectedTarget")] bool IsProtectedTarget,
+    [property: JsonPropertyName("protectionReason")] string? ProtectionReason);
+
+public sealed record ControlPlanePruneStackImagesResponse(
+    [property: JsonPropertyName("dryRun")] bool DryRun,
+    [property: JsonPropertyName("totalStackImages")] int TotalStackImages,
+    [property: JsonPropertyName("keptCount")] int KeptCount,
+    [property: JsonPropertyName("candidateCount")] int CandidateCount,
+    [property: JsonPropertyName("removedCount")] int RemovedCount,
+    [property: JsonPropertyName("reclaimableBytes")] long ReclaimableBytes,
+    [property: JsonPropertyName("reclaimedBytes")] long ReclaimedBytes,
+    [property: JsonPropertyName("candidates")] IReadOnlyList<ControlPlaneStackImageEntryDto> Candidates,
+    [property: JsonPropertyName("kept")] IReadOnlyList<ControlPlaneStackImageEntryDto> Kept,
+    [property: JsonPropertyName("removedImageTags")] IReadOnlyList<string> RemovedImageTags);

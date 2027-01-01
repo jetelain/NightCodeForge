@@ -107,4 +107,18 @@ public interface IContainerStackImageBuilder
         string containerCliExecutable,
         bool airGappedMode,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Scans local <c>ncf-stack-*</c> images, excludes any image referenced by running or stopped containers
+    /// or present in <paramref name="protectedImageTags"/>, and removes the remaining orphaned images when
+    /// <paramref name="dryRun"/> is <see langword="false"/>.
+    /// </summary>
+    Task<StackImagePruneResult> PruneOrphanedStackImagesAsync(
+        IReadOnlySet<string> protectedImageTags,
+        bool dryRun,
+        bool useWsl,
+        string? wslDistribution,
+        string? wslExecutable,
+        string containerCliExecutable,
+        CancellationToken cancellationToken = default);
 }

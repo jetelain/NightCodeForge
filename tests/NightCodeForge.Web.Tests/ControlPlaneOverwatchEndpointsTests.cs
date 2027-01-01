@@ -171,6 +171,7 @@ public sealed class ControlPlaneOverwatchEndpointsTests
         builder.Services.AddSingleton(Mock.Of<IWorkflowPipelineProvider>());
         builder.Services.AddSingleton(Mock.Of<IControlPlaneQueryService>());
         builder.Services.AddScoped<IControlPlaneMutationService, ControlPlaneMutationService>();
+        builder.Services.AddSingleton(Mock.Of<NightCodeForge.Core.Interfaces.IContainerStackImageMaintenanceService>());
         builder.Services.AddSingleton(Mock.Of<IWorkspaceProvisioningService>());
         builder.Services.AddSingleton(Mock.Of<IWorkspaceLifecycleService>());
         builder.Services.AddSingleton(Mock.Of<ILlmConfigurationWriter>());

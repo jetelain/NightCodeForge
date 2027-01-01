@@ -123,6 +123,9 @@ public static class ControlPlaneOutputFormatter
     public static string FormatJson(RecreateContainerResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.RecreateContainerResponseDto);
 
+    public static string FormatJson(PruneStackImagesResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.PruneStackImagesResponseDto);
+
     public static string FormatJson(ResetRouterAffinityResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.ResetRouterAffinityResponseDto);
 
@@ -234,6 +237,46 @@ public static class ControlPlaneOutputFormatter
 
     public static string FormatRecreateContainer(RecreateContainerResponseDto dto) =>
         $"Recreated container ({dto.ScopeKind}, workspace={dto.WorkspaceId?.ToString() ?? "system"}, task={dto.TaskId?.ToString() ?? "-"}): name={dto.ContainerName ?? "-"} running={dto.IsContainerRunning?.ToString() ?? "unknown"}";
+
+    public static string FormatPruneStackImages(PruneStackImagesResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        var mode = dto.DryRun ? "Dry-run preview" : "Prune completed";
+        sb.AppendLine($"{mode}: total={dto.TotalStackImages} kept={dto.KeptCount} candidates={dto.CandidateCount} removed={dto.RemovedCount}");
+        sb.AppendLine(dto.DryRun
+            ? $"Reclaimable space: {FormatByteSize(dto.ReclaimableBytes)}"
+            : $"Reclaimed space: {FormatByteSize(dto.ReclaimedBytes)} (of {FormatByteSize(dto.ReclaimableBytes)} reclaimable)");
+
+        if (dto.Candidates.Count > 0)
+        {
+            sb.AppendLine(dto.DryRun ? "Candidates for removal:" : "Removed candidates:");
+            foreach (var candidate in dto.Candidates)
+            {
+                sb.AppendLine($"  - {candidate.ImageTag} ({candidate.ImageId}, {FormatByteSize(candidate.SizeBytes)})");
+            }
+        }
+
+        if (dto.Kept.Count > 0)
+        {
+            sb.AppendLine("Kept (protected):");
+            foreach (var kept in dto.Kept)
+            {
+                var reason = string.IsNullOrWhiteSpace(kept.ProtectionReason) ? "protected" : kept.ProtectionReason;
+                sb.AppendLine($"  - {kept.ImageTag} ({kept.ImageId}, {FormatByteSize(kept.SizeBytes)}) [{reason}]");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string FormatByteSize(long bytes)
+    {
+        const double k = 1024d;
+        if (bytes >= k * k * k) return $"{bytes / (k * k * k):F2} GiB";
+        if (bytes >= k * k) return $"{bytes / (k * k):F1} MiB";
+        if (bytes >= k) return $"{bytes / k:F1} KiB";
+        return $"{bytes} B";
+    }
 
     public static string FormatResetRouterAffinity(ResetRouterAffinityResponseDto dto) =>
         $"Router session affinity for '{dto.SessionId}': {(dto.Released ? "released" : "not found / already released")}.";

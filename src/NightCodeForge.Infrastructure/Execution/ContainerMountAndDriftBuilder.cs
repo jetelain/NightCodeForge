@@ -30,6 +30,14 @@ public readonly record struct ContainerImageInspectionResult(
     string? DiagnosticOutput = null,
     int? ExitCode = null);
 
+public readonly record struct ContainerImageDriftResult(
+    bool HasDrift,
+    string? ActualImageTag,
+    string TargetImageTag,
+    string? ActualImageId,
+    string? TargetImageId,
+    string? Reason);
+
 public sealed class DockerUnavailableException : InvalidOperationException
 {
     public DockerUnavailableException(string message) : base(message) { }
@@ -92,7 +100,7 @@ public partial class ContainerMountAndDriftBuilder
     private const string ContainerIdInspectFormat = "{{.Id}}";
     private const string TargetImageIdInspectFormat = "{{.Id}}";
     private const string UserInspectFormat = "{{.Config.User}}";
-    private const string RunningInspectFormat = "{{.State.Running}}";
+    internal const string RunningInspectFormat = "{{.State.Running}}";
     // codecondenser:ignore-string
     private const string NoSuchFileOrDirectoryMarker = "no such file or directory";
     private const int InspectTimeoutSeconds = 5;
@@ -943,6 +951,112 @@ public partial class ContainerMountAndDriftBuilder
         return vt.IsCompletedSuccessfully ? vt.Result : vt.AsTask().GetAwaiter().GetResult();
     }
 
+    /// <summary>
+    /// Compares an existing container's image tag and image ID against the expected target image in <paramref name="options"/>.
+    /// Shared single source of truth used by both lazy <see cref="DetectContainerDriftAsync"/> and eager startup recovery.
+    /// </summary>
+    public static ValueTask<ContainerImageDriftResult> InspectContainerImageDriftAsync(
+        IProcessRunner processRunner,
+        ContainerExecutorOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(processRunner);
+        ArgumentNullException.ThrowIfNull(options);
+
+        return InspectContainerImageDriftCoreAsync(
+            spec => new ValueTask<ProcessExecutionResult>(processRunner.RunAsync(spec, cancellationToken)),
+            options);
+    }
+
+    private static async ValueTask<ContainerImageDriftResult> InspectContainerImageDriftCoreAsync(
+        Func<ProcessStartSpec, ValueTask<ProcessExecutionResult>> runInspect,
+        ContainerExecutorOptions options)
+    {
+        var expectedImage = !string.IsNullOrWhiteSpace(options.ContainerImage)
+            ? options.ContainerImage
+            : ContainerExecutorOptions.DefaultAgentBaseImage;
+
+        var imageResult = await runInspect(BuildDockerProcessSpec(
+            options,
+            ["inspect", "-f", ImageInspectFormat, options.ContainerNameOrId],
+            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+        if (imageResult == null || imageResult.ExitCode != 0)
+        {
+            return new ContainerImageDriftResult(
+                HasDrift: true,
+                ActualImageTag: null,
+                TargetImageTag: expectedImage,
+                ActualImageId: null,
+                TargetImageId: null,
+                Reason: $"Failed to inspect image of container (exit code {imageResult?.ExitCode ?? -1}): {imageResult?.StandardError}");
+        }
+
+        var actualImage = imageResult.StandardOutput.Trim();
+        if (!IsMatchingImage(actualImage, expectedImage))
+        {
+            return new ContainerImageDriftResult(
+                HasDrift: true,
+                ActualImageTag: actualImage,
+                TargetImageTag: expectedImage,
+                ActualImageId: null,
+                TargetImageId: null,
+                Reason: $"Image mismatch: '{actualImage}' vs '{expectedImage}'");
+        }
+
+        var containerImageIdResult = await runInspect(BuildDockerProcessSpec(
+            options,
+            ["inspect", "-f", ContainerImageIdInspectFormat, options.ContainerNameOrId],
+            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+        if (containerImageIdResult == null || containerImageIdResult.ExitCode != 0)
+        {
+            return new ContainerImageDriftResult(
+                HasDrift: true,
+                ActualImageTag: actualImage,
+                TargetImageTag: expectedImage,
+                ActualImageId: null,
+                TargetImageId: null,
+                Reason: $"Failed to inspect image ID of container (exit code {containerImageIdResult?.ExitCode ?? -1}): {containerImageIdResult?.StandardError}");
+        }
+
+        var targetImageIdResult = await runInspect(BuildDockerProcessSpec(
+            options,
+            ["image", "inspect", "-f", TargetImageIdInspectFormat, expectedImage],
+            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
+        if (targetImageIdResult == null || targetImageIdResult.ExitCode != 0)
+        {
+            return new ContainerImageDriftResult(
+                HasDrift: true,
+                ActualImageTag: actualImage,
+                TargetImageTag: expectedImage,
+                ActualImageId: containerImageIdResult.StandardOutput.Trim(),
+                TargetImageId: null,
+                Reason: $"Failed to inspect target image '{expectedImage}' ID (exit code {targetImageIdResult?.ExitCode ?? -1}): {targetImageIdResult?.StandardError}");
+        }
+
+        var actualContainerImageId = containerImageIdResult.StandardOutput.Trim();
+        var expectedTargetImageId = targetImageIdResult.StandardOutput.Trim();
+        if (string.IsNullOrEmpty(actualContainerImageId) ||
+            string.IsNullOrEmpty(expectedTargetImageId) ||
+            !string.Equals(actualContainerImageId, expectedTargetImageId, StringComparison.OrdinalIgnoreCase))
+        {
+            return new ContainerImageDriftResult(
+                HasDrift: true,
+                ActualImageTag: actualImage,
+                TargetImageTag: expectedImage,
+                ActualImageId: actualContainerImageId,
+                TargetImageId: expectedTargetImageId,
+                Reason: $"Image mismatch: container image ID '{actualContainerImageId}' vs '{expectedTargetImageId}'");
+        }
+
+        return new ContainerImageDriftResult(
+            HasDrift: false,
+            ActualImageTag: actualImage,
+            TargetImageTag: expectedImage,
+            ActualImageId: actualContainerImageId,
+            TargetImageId: expectedTargetImageId,
+            Reason: null);
+    }
+
     private static async ValueTask<string?> DetectContainerDriftCoreAsync(
         Func<ProcessStartSpec, ValueTask<ProcessExecutionResult>> runInspect,
         ContainerExecutorOptions options)
@@ -993,49 +1107,10 @@ public partial class ContainerMountAndDriftBuilder
             }
         }
 
-        var expectedImage = !string.IsNullOrWhiteSpace(options.ContainerImage)
-            ? options.ContainerImage
-            : ContainerExecutorOptions.DefaultAgentBaseImage;
-        var imageResult = await runInspect(BuildDockerProcessSpec(
-            options,
-            ["inspect", "-f", ImageInspectFormat, options.ContainerNameOrId],
-            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
-        if (imageResult == null || imageResult.ExitCode != 0)
+        var imageDrift = await InspectContainerImageDriftCoreAsync(runInspect, options).ConfigureAwait(false);
+        if (imageDrift.HasDrift)
         {
-            return $"Failed to inspect image of container (exit code {imageResult?.ExitCode ?? -1}): {imageResult?.StandardError}";
-        }
-
-        var actualImage = imageResult.StandardOutput.Trim();
-        if (!IsMatchingImage(actualImage, expectedImage))
-        {
-            return $"Image mismatch: '{actualImage}' vs '{expectedImage}'";
-        }
-
-        var containerImageIdResult = await runInspect(BuildDockerProcessSpec(
-            options,
-            ["inspect", "-f", ContainerImageIdInspectFormat, options.ContainerNameOrId],
-            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
-        if (containerImageIdResult == null || containerImageIdResult.ExitCode != 0)
-        {
-            return $"Failed to inspect image ID of container (exit code {containerImageIdResult?.ExitCode ?? -1}): {containerImageIdResult?.StandardError}";
-        }
-
-        var targetImageIdResult = await runInspect(BuildDockerProcessSpec(
-            options,
-            ["image", "inspect", "-f", TargetImageIdInspectFormat, expectedImage],
-            timeoutSeconds: InspectTimeoutSeconds)).ConfigureAwait(false);
-        if (targetImageIdResult == null || targetImageIdResult.ExitCode != 0)
-        {
-            return $"Failed to inspect target image '{expectedImage}' ID (exit code {targetImageIdResult?.ExitCode ?? -1}): {targetImageIdResult?.StandardError}";
-        }
-
-        var actualContainerImageId = containerImageIdResult.StandardOutput.Trim();
-        var expectedTargetImageId = targetImageIdResult.StandardOutput.Trim();
-        if (string.IsNullOrEmpty(actualContainerImageId) ||
-            string.IsNullOrEmpty(expectedTargetImageId) ||
-            !string.Equals(actualContainerImageId, expectedTargetImageId, StringComparison.OrdinalIgnoreCase))
-        {
-            return $"Image mismatch: container image ID '{actualContainerImageId}' vs '{expectedTargetImageId}'";
+            return imageDrift.Reason;
         }
 
         var expectedUser = ResolveEffectiveUser(options);

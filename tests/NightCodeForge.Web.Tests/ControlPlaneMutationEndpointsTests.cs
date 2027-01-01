@@ -441,6 +441,7 @@ public sealed class ControlPlaneMutationEndpointsTests : IDisposable
         builder.Services.AddSingleton<IWorkflowPipelineProvider>(pipelineProvider.Object);
         builder.Services.AddSingleton<IControlPlaneQueryService>(Mock.Of<IControlPlaneQueryService>());
         builder.Services.AddScoped<IControlPlaneMutationService, ControlPlaneMutationService>();
+        builder.Services.AddSingleton(Mock.Of<NightCodeForge.Core.Interfaces.IContainerStackImageMaintenanceService>());
 
         var app = builder.Build();
         app.Services.GetRequiredService<IApiKeyStore>().GetDefaultKey();

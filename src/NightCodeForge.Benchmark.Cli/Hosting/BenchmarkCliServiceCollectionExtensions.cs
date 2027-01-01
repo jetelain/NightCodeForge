@@ -95,6 +95,7 @@ public static class BenchmarkCliServiceCollectionExtensions
         services.TryAddSingleton<ITaskAttachmentRepository>(sp =>
             new InMemoryTaskAttachmentRepository(sp.GetRequiredService<ITaskRepository>()));
         services.TryAddSingleton<IWorkflowRepository, InMemoryBenchmarkWorkflowRepository>();
+        services.TryAddScoped<IContainerStackImageMaintenanceService, NightCodeForge.Infrastructure.Execution.ContainerStackImageMaintenanceService>();
         services.TryAddSingleton<ITaskCancellationManager, TaskCancellationManager>();
         services.TryAddSingleton<IMachineRoutingOverrideProvider>(NoOpMachineRoutingOverrideProvider.Instance);
         services.TryAddSingleton<IInstanceOwnershipStore>(StaticActiveInstanceOwnershipStore.Instance);

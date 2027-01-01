@@ -18,6 +18,30 @@ public record CommandResult(
 }
 
 /// <summary>
+/// Outcome of eager container image-tag drift reconciliation during startup or task recovery.
+/// </summary>
+public enum ContainerImageDriftOutcome
+{
+    NotApplicable = 0,
+    NoContainer = 1,
+    UpToDate = 2,
+    Recreated = 3,
+    SkippedExecuting = 4
+}
+
+/// <summary>
+/// Result of checking and optionally recreating a task sandbox container when its image tag or ID drifts.
+/// </summary>
+public sealed record ContainerImageDriftRecoveryResult(
+    int WorkspaceId,
+    int TaskId,
+    string ContainerName,
+    ContainerImageDriftOutcome Outcome,
+    string? PreviousImageTag,
+    string? TargetImageTag,
+    string? Reason);
+
+/// <summary>
 /// Execution environment abstraction supporting BareHost, WslDirect, and ContainerSandbox.
 /// </summary>
 public interface IExecutionEnvironment
@@ -102,5 +126,16 @@ public interface IExecutionEnvironmentProvider
     /// without forcibly removing containers so drift detection decides whether to recreate on next use.
     /// </summary>
     Task InvalidateAllEnvironmentsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Checks an existing recoverable task sandbox container for image-tag or image-ID drift against the currently
+    /// computed target stack image and recreates it cleanly (preserving worktree mounts, toolchain named volumes,
+    /// and sandbox configuration) when drift is detected and the container is not actively executing.
+    /// Fails fast on image build or container recreation errors.
+    /// </summary>
+    Task<ContainerImageDriftRecoveryResult> ReconcileTaskContainerImageAsync(
+        NightCodeForge.Core.Domain.Workspace workspace,
+        int taskId,
+        CancellationToken cancellationToken = default);
 }
 

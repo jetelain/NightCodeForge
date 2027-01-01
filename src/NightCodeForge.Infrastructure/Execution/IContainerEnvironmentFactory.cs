@@ -4,6 +4,17 @@ using NightCodeForge.Core.Interfaces;
 namespace NightCodeForge.Infrastructure.Execution;
 
 /// <summary>
+/// Result of inspecting an existing container's image tag/ID drift and ensuring the target stack image is ready.
+/// </summary>
+public sealed record ContainerImageDriftInspection(
+    bool ContainerExists,
+    bool NeedsRecreation,
+    string ContainerName,
+    string? PreviousImageTag,
+    string? TargetImageTag,
+    string? Reason);
+
+/// <summary>
 /// Factory for creating and managing container sandbox execution environments for workspaces, tasks, and declarative sandbox scopes.
 /// </summary>
 public interface IContainerEnvironmentFactory
@@ -64,5 +75,13 @@ public interface IContainerEnvironmentFactory
     /// </summary>
     Task<IReadOnlyList<int>> ListTaskContainerIdsAsync(
         Workspace workspace,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Inspects whether an existing container for <paramref name="scope"/> has image-tag or image-ID drift against
+    /// the computed target stack image, and ensures the target image is built/ready before signalling recreation.
+    /// </summary>
+    Task<ContainerImageDriftInspection> InspectAndPrepareImageDriftAsync(
+        SandboxScopeDescriptor scope,
         CancellationToken cancellationToken = default);
 }

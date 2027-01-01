@@ -23,6 +23,7 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
     public const string BaseImageTag = "ncf-agent-base:v7";
     public const string DotnetImageTag = "ncf-agent-dotnet:v7";
     public const string AlternateBaseImageTag = "nightcodeforge-agent:v7";
+    public const string StackImagePrefix = "ncf-stack-";
     public const string StackImageVersionTag = "v7";
     public const string DockerfileHashLabelName = "ncf.dockerfile.sha12";
     public const string DotnetWorkloadsLabelName = "ncf.dotnet.workloads";
@@ -89,11 +90,30 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
         "Pmad.CodeCondenser"
     ];
 
+    private const string StackImageListFormat = "{{.Repository}}:{{.Tag}},{{.ID}},{{.Size}},{{.CreatedAt}}";
+    private const string ContainerIdAndImageFormat = "{{.ID}},{{.Image}}";
+    private const string ContainerImageAndConfigFormat = "{{.Image}},{{.Config.Image}}";
+    private const string Sha256DigestPrefix = "sha256:";
+    private const string NoneImageToken = "<none>";
+    private const string ProtectedByContainerReason = "Referenced by container";
+    private const string ProtectedByTargetReason = "Active workspace or task target";
+    private const int PruneListTimeoutSeconds = 30;
+    private const int PruneRemoveTimeoutSeconds = 60;
+    private const long BytesPerKiloDecimal = 1_000L;
+    private const long BytesPerMegaDecimal = 1_000_000L;
+    private const long BytesPerGigaDecimal = 1_000_000_000L;
+    private const long BytesPerTeraDecimal = 1_000_000_000_000L;
+    private const long BytesPerKibiBinary = 1_024L;
+    private const long BytesPerMebiBinary = 1_024L * 1_024L;
+    private const long BytesPerGibiBinary = 1_024L * 1_024L * 1_024L;
+    private const long BytesPerTebiBinary = 1_024L * 1_024L * 1_024L * 1_024L;
+    private const int MinimumImageIdPrefixLength = 12;
+
     private static readonly string[] ManagedImagePrefixes =
     [
         "ncf-agent-base",
         "ncf-agent-",
-        "ncf-stack-",
+        StackImagePrefix,
         WorkspaceContainerConfigStore.ManagedAlternateBaseImagePrefix
     ];
 
@@ -1567,5 +1587,408 @@ public sealed partial class ContainerStackImageBuilder : IContainerStackImageBui
     {
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
         return Convert.ToHexStringLower(bytes)[..12];
+    }
+
+    /// <inheritdoc />
+    public async Task<StackImagePruneResult> PruneOrphanedStackImagesAsync(
+        IReadOnlySet<string> protectedImageTags,
+        bool dryRun,
+        bool useWsl,
+        string? wslDistribution,
+        string? wslExecutable,
+        string containerCliExecutable,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(protectedImageTags);
+        ArgumentException.ThrowIfNullOrWhiteSpace(containerCliExecutable);
+
+        var targetOptions = new ContainerExecutorOptions
+        {
+            UseWsl = useWsl,
+            WslDistribution = wslDistribution,
+            WslExecutable = string.IsNullOrWhiteSpace(wslExecutable) ? ContainerRuntimeDetector.DefaultWslExecutable : wslExecutable.Trim(),
+            ShellExecutable = containerCliExecutable.Trim()
+        };
+
+        var stackImages = await ListLocalStackImagesAsync(targetOptions, cancellationToken).ConfigureAwait(false);
+        var (referencedTags, referencedIds) = await ListContainerImageReferencesAsync(targetOptions, cancellationToken)
+            .ConfigureAwait(false);
+
+        var normalizedProtected = new HashSet<string>(
+            protectedImageTags.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var kept = new List<StackImageEntry>();
+        var candidates = new List<StackImageEntry>();
+        long reclaimableBytes = 0;
+
+        foreach (var image in stackImages)
+        {
+            var isReferencedByContainer =
+                referencedTags.Contains(image.ImageTag) ||
+                referencedIds.Any(refId => MatchesImageId(image.ImageId, refId));
+
+            var isProtectedTarget = normalizedProtected.Contains(image.ImageTag);
+
+            if (isReferencedByContainer || isProtectedTarget)
+            {
+                var reason = isReferencedByContainer && isProtectedTarget
+                    ? $"{ProtectedByContainerReason}; {ProtectedByTargetReason}"
+                    : isReferencedByContainer
+                        ? ProtectedByContainerReason
+                        : ProtectedByTargetReason;
+
+                kept.Add(image with
+                {
+                    IsReferencedByContainer = isReferencedByContainer,
+                    IsProtectedTarget = isProtectedTarget,
+                    ProtectionReason = reason
+                });
+            }
+            else
+            {
+                candidates.Add(image);
+                reclaimableBytes += image.SizeBytes;
+            }
+        }
+
+        var removedTags = new List<string>();
+        long reclaimedBytes = 0;
+
+        if (!dryRun)
+        {
+            foreach (var candidate in candidates)
+            {
+                var rmiSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                    targetOptions,
+                    ["rmi", candidate.ImageTag],
+                    timeoutSeconds: PruneRemoveTimeoutSeconds);
+
+                var rmiResult = await _processRunner.RunAsync(rmiSpec, cancellationToken).ConfigureAwait(false);
+                if (rmiResult == null)
+                {
+                    throw new DockerUnavailableException(
+                        $"Container CLI '{targetOptions.ShellExecutable}' returned no result while removing image '{candidate.ImageTag}'.");
+                }
+
+                if (rmiResult.ExitCode != 0)
+                {
+                    if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                            rmiResult.ExitCode,
+                            rmiResult.StandardOutput,
+                            rmiResult.StandardError,
+                            targetOptions,
+                            out var dockerDiagnostic))
+                    {
+                        throw new DockerUnavailableException(dockerDiagnostic);
+                    }
+
+                    throw new InvalidOperationException(
+                        $"Failed to remove orphaned stack image '{candidate.ImageTag}' (exit code {rmiResult.ExitCode}): {CombineOutput(rmiResult.StandardError, rmiResult.StandardOutput)}");
+                }
+
+                removedTags.Add(candidate.ImageTag);
+                reclaimedBytes += candidate.SizeBytes;
+                _logger.LogInformation(
+                    "Pruned orphaned stack image {ImageTag} ({ImageId}, {SizeBytes} bytes).",
+                    candidate.ImageTag,
+                    candidate.ImageId,
+                    candidate.SizeBytes);
+            }
+        }
+
+        return new StackImagePruneResult(
+            DryRun: dryRun,
+            TotalStackImages: stackImages.Count,
+            KeptCount: kept.Count,
+            CandidateCount: candidates.Count,
+            RemovedCount: removedTags.Count,
+            ReclaimableBytes: reclaimableBytes,
+            ReclaimedBytes: reclaimedBytes,
+            Candidates: candidates,
+            Kept: kept,
+            RemovedImageTags: removedTags);
+    }
+
+    private async Task<List<StackImageEntry>> ListLocalStackImagesAsync(
+        ContainerExecutorOptions targetOptions,
+        CancellationToken cancellationToken)
+    {
+        // Quote-free, pipe-free format for WSL2 safety.
+        var listSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+            targetOptions,
+            ["image", "ls", "--format", StackImageListFormat],
+            timeoutSeconds: PruneListTimeoutSeconds);
+
+        var listResult = await _processRunner.RunAsync(listSpec, cancellationToken).ConfigureAwait(false);
+        if (listResult == null)
+        {
+            throw new DockerUnavailableException(
+                $"Container CLI '{targetOptions.ShellExecutable}' returned no result while listing images.");
+        }
+
+        if (listResult.ExitCode != 0)
+        {
+            if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                    listResult.ExitCode,
+                    listResult.StandardOutput,
+                    listResult.StandardError,
+                    targetOptions,
+                    out var dockerDiagnostic))
+            {
+                throw new DockerUnavailableException(dockerDiagnostic);
+            }
+
+            throw new InvalidOperationException(
+                $"Failed to list local container images (exit code {listResult.ExitCode}): {CombineOutput(listResult.StandardError, listResult.StandardOutput)}");
+        }
+
+        var entries = new List<StackImageEntry>();
+        var seenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var rawLine in (listResult.StandardOutput ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = rawLine.Split(',', 4);
+            if (parts.Length < 3)
+            {
+                continue;
+            }
+
+            var imageTag = parts[0].Trim();
+            var imageId = parts[1].Trim();
+            var sizeRaw = parts[2].Trim();
+            var createdAt = parts.Length >= 4 ? parts[3].Trim() : null;
+
+            if (string.IsNullOrEmpty(imageTag) ||
+                imageTag.Contains(NoneImageToken, StringComparison.OrdinalIgnoreCase) ||
+                !imageTag.StartsWith(StackImagePrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!seenTags.Add(imageTag))
+            {
+                continue;
+            }
+
+            entries.Add(new StackImageEntry(
+                ImageTag: imageTag,
+                ImageId: imageId,
+                SizeBytes: ParseDockerSizeToBytes(sizeRaw),
+                CreatedAt: string.IsNullOrWhiteSpace(createdAt) ? null : createdAt,
+                IsReferencedByContainer: false,
+                IsProtectedTarget: false,
+                ProtectionReason: null));
+        }
+
+        return entries;
+    }
+
+    private async Task<(HashSet<string> ReferencedTags, HashSet<string> ReferencedIds)> ListContainerImageReferencesAsync(
+        ContainerExecutorOptions targetOptions,
+        CancellationToken cancellationToken)
+    {
+        var referencedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var referencedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var containerIds = new List<string>();
+        var seenContainerIds = new HashSet<string>(StringComparer.Ordinal);
+
+        // Single quote-free, pipe-free ps call to avoid race windows and extra subprocess overhead.
+        var psSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+            targetOptions,
+            ["ps", "-a", "--format", ContainerIdAndImageFormat],
+            timeoutSeconds: PruneListTimeoutSeconds);
+
+        var psResult = await _processRunner.RunAsync(psSpec, cancellationToken).ConfigureAwait(false);
+        if (psResult == null)
+        {
+            throw new DockerUnavailableException(
+                $"Container CLI '{targetOptions.ShellExecutable}' returned no result while listing containers.");
+        }
+
+        if (psResult.ExitCode != 0)
+        {
+            if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                    psResult.ExitCode,
+                    psResult.StandardOutput,
+                    psResult.StandardError,
+                    targetOptions,
+                    out var dockerDiagnostic))
+            {
+                throw new DockerUnavailableException(dockerDiagnostic);
+            }
+
+            throw new InvalidOperationException(
+                $"Failed to list containers for image reference check (exit code {psResult.ExitCode}): {CombineOutput(psResult.StandardError, psResult.StandardOutput)}");
+        }
+
+        foreach (var rawLine in (psResult.StandardOutput ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = rawLine.Split(',', 2);
+            if (parts.Length < 2)
+            {
+                continue;
+            }
+
+            var containerId = parts[0].Trim();
+            var imageRef = parts[1].Trim();
+
+            if (!string.IsNullOrEmpty(containerId) && seenContainerIds.Add(containerId))
+            {
+                containerIds.Add(containerId);
+            }
+
+            if (!string.IsNullOrEmpty(imageRef))
+            {
+                referencedTags.Add(imageRef);
+                var normalizedId = NormalizeImageId(imageRef);
+                if (!string.IsNullOrEmpty(normalizedId))
+                {
+                    referencedIds.Add(normalizedId);
+                }
+            }
+        }
+
+        if (containerIds.Count > 0)
+        {
+            var inspectArgs = new List<string>(3 + containerIds.Count)
+            {
+                "inspect",
+                "-f",
+                ContainerImageAndConfigFormat
+            };
+            inspectArgs.AddRange(containerIds);
+
+            var inspectSpec = ContainerMountAndDriftBuilder.BuildDockerProcessSpec(
+                targetOptions,
+                inspectArgs,
+                timeoutSeconds: PruneListTimeoutSeconds);
+
+            var inspectResult = await _processRunner.RunAsync(inspectSpec, cancellationToken).ConfigureAwait(false);
+            if (inspectResult == null)
+            {
+                throw new DockerUnavailableException(
+                    $"Container CLI '{targetOptions.ShellExecutable}' returned no result while inspecting container images.");
+            }
+
+            if (inspectResult.ExitCode != 0)
+            {
+                if (ContainerMountAndDriftBuilder.TryDiagnoseDockerAvailabilityFailure(
+                        inspectResult.ExitCode,
+                        inspectResult.StandardOutput,
+                        inspectResult.StandardError,
+                        targetOptions,
+                        out var dockerDiagnostic))
+                {
+                    throw new DockerUnavailableException(dockerDiagnostic);
+                }
+
+                throw new InvalidOperationException(
+                    $"Failed to inspect container images for pruning protection (exit code {inspectResult.ExitCode}): {CombineOutput(inspectResult.StandardError, inspectResult.StandardOutput)}");
+            }
+
+            foreach (var line in (inspectResult.StandardOutput ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var parts = line.Split(',', 2);
+                var imageId = parts[0].Trim();
+                var configImage = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+
+                var normalizedId = NormalizeImageId(imageId);
+                if (!string.IsNullOrEmpty(normalizedId))
+                {
+                    referencedIds.Add(normalizedId);
+                }
+
+                if (!string.IsNullOrEmpty(configImage))
+                {
+                    referencedTags.Add(configImage);
+                }
+            }
+        }
+
+        return (referencedTags, referencedIds);
+    }
+
+    private static string NormalizeImageId(string? rawId)
+    {
+        if (string.IsNullOrWhiteSpace(rawId))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = rawId.Trim();
+        return trimmed.StartsWith(Sha256DigestPrefix, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[Sha256DigestPrefix.Length..]
+            : trimmed;
+    }
+
+    private static bool MatchesImageId(string candidateId, string referenceId)
+    {
+        var left = NormalizeImageId(candidateId);
+        var right = NormalizeImageId(referenceId);
+        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+        {
+            return false;
+        }
+
+        if (string.Equals(left, right, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (left.Length < MinimumImageIdPrefixLength || right.Length < MinimumImageIdPrefixLength)
+        {
+            return false;
+        }
+
+        return left.StartsWith(right, StringComparison.OrdinalIgnoreCase) ||
+               right.StartsWith(left, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static long ParseDockerSizeToBytes(string? rawSize)
+    {
+        if (string.IsNullOrWhiteSpace(rawSize))
+        {
+            return 0L;
+        }
+
+        var trimmed = rawSize.Trim();
+        var unitStart = 0;
+        while (unitStart < trimmed.Length && (char.IsDigit(trimmed[unitStart]) || trimmed[unitStart] == '.'))
+        {
+            unitStart++;
+        }
+
+        if (unitStart == 0)
+        {
+            return 0L;
+        }
+
+        if (!double.TryParse(
+                trimmed[..unitStart],
+                NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,
+                out var value) ||
+            value < 0)
+        {
+            return 0L;
+        }
+
+        var unit = trimmed[unitStart..].Trim().ToUpperInvariant();
+        var multiplier = unit switch
+        {
+            "" or "B" => 1L,
+            "KB" => BytesPerKiloDecimal,
+            "MB" => BytesPerMegaDecimal,
+            "GB" => BytesPerGigaDecimal,
+            "TB" => BytesPerTeraDecimal,
+            "KIB" => BytesPerKibiBinary,
+            "MIB" => BytesPerMebiBinary,
+            "GIB" => BytesPerGibiBinary,
+            "TIB" => BytesPerTebiBinary,
+            _ => 0L
+        };
+
+        return multiplier == 0L ? 0L : (long)Math.Round(value * multiplier, MidpointRounding.AwayFromZero);
     }
 }

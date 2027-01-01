@@ -28,6 +28,13 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
     private const string NightwatchSkillsRelativeDir = "skills";
     private const string NightwatchConfigRootDir = ".nightcodeforge";
     private const string NightwatchWksVirtualSource = "~/.nightcodeforge/wks";
+    private const string OrphanedStackImagesCategory = "Images";
+    private const string OrphanedStackImagesCheckName = "Orphaned Stack Images";
+    private const string PruneImagesDryRunHint = "ncf env prune-images --dry-run";
+    private const string PruneImagesApplyHint = "ncf env prune-images";
+    private const double BytesPerKibibyte = 1024d;
+    private const double BytesPerMebibyte = 1024d * 1024d;
+    private const double BytesPerGibibyte = 1024d * 1024d * 1024d;
 
     private readonly IWorkspaceRepository _workspaceRepository;
     private readonly IExecutionEnvironmentProvider _environmentProvider;
@@ -37,6 +44,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
     private readonly IOperationsTelemetryService _telemetryService;
     private readonly ExecutionEnvironmentProviderOptions _providerOptions;
     private readonly ISecretRedactor _secretRedactor;
+    private readonly IContainerStackImageMaintenanceService _stackImageMaintenanceService;
     private readonly ILogger<EnvironmentDiagnosticShellService> _logger;
 
     public EnvironmentDiagnosticShellService(
@@ -48,6 +56,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         IOperationsTelemetryService telemetryService,
         IOptions<ExecutionEnvironmentProviderOptions> providerOptions,
         ISecretRedactor secretRedactor,
+        IContainerStackImageMaintenanceService stackImageMaintenanceService,
         ILogger<EnvironmentDiagnosticShellService> logger)
     {
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
@@ -59,6 +68,7 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         _providerOptions = (providerOptions ?? throw new ArgumentNullException(nameof(providerOptions))).Value
             ?? new ExecutionEnvironmentProviderOptions();
         _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
+        _stackImageMaintenanceService = stackImageMaintenanceService ?? throw new ArgumentNullException(nameof(stackImageMaintenanceService));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -290,7 +300,80 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         };
 
         var result = await ExecuteCommandAsync(probeTarget, script, cancellationToken);
-        return EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, enrichedScope, env.Tier);
+        var checks = EnvironmentDoctorProbe.ParseOutput(result.Output, result.Error, result.ExitCode, enrichedScope, env.Tier).ToList();
+
+        if (env is NightCodeForgeContainerExecutor ||
+            env.Tier == ExecutionTier.ContainerSandbox ||
+            enrichedScope.ExecutionMode == ExecutionMode.ContainerSandbox)
+        {
+            checks.Add(await BuildOrphanedStackImagesCheckAsync(cancellationToken));
+        }
+
+        return checks;
+    }
+
+    private async Task<EnvironmentDoctorCheckItem> BuildOrphanedStackImagesCheckAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var scan = await _stackImageMaintenanceService.PruneStackImagesAsync(dryRun: true, cancellationToken);
+            if (scan.CandidateCount == 0)
+            {
+                return new EnvironmentDoctorCheckItem(
+                    Category: OrphanedStackImagesCategory,
+                    Name: OrphanedStackImagesCheckName,
+                    Status: DoctorCheckStatus.Passed,
+                    Summary: $"0 orphaned {ContainerStackImageBuilder.StackImagePrefix}* image(s) ({scan.KeptCount} active/referenced kept).",
+                    DiagnosticOutput: null);
+            }
+
+            var reclaimableFormatted = FormatByteSize(scan.ReclaimableBytes);
+            var detailBuilder = new StringBuilder();
+            detailBuilder.AppendLine($"Found {scan.CandidateCount} orphaned {ContainerStackImageBuilder.StackImagePrefix}* image(s) (~{reclaimableFormatted} reclaimable):");
+            foreach (var candidate in scan.Candidates)
+            {
+                detailBuilder.AppendLine($"  - {candidate.ImageTag} ({candidate.ImageId}, {FormatByteSize(candidate.SizeBytes)})");
+            }
+            detailBuilder.Append($"Preview with: {PruneImagesDryRunHint} | Prune with: {PruneImagesApplyHint}");
+
+            return new EnvironmentDoctorCheckItem(
+                Category: OrphanedStackImagesCategory,
+                Name: OrphanedStackImagesCheckName,
+                Status: DoctorCheckStatus.Warning,
+                Summary: $"{scan.CandidateCount} orphaned {ContainerStackImageBuilder.StackImagePrefix}* image(s) (~{reclaimableFormatted} reclaimable). Run '{PruneImagesDryRunHint}' to preview.",
+                DiagnosticOutput: detailBuilder.ToString());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Host-side orphaned stack image scan failed during Environment Doctor.");
+            var redacted = _secretRedactor.Redact(ex.Message) ?? ex.GetType().Name;
+            return new EnvironmentDoctorCheckItem(
+                Category: OrphanedStackImagesCategory,
+                Name: OrphanedStackImagesCheckName,
+                Status: DoctorCheckStatus.Warning,
+                Summary: $"Unable to inspect orphaned {ContainerStackImageBuilder.StackImagePrefix}* images on host.",
+                DiagnosticOutput: redacted);
+        }
+    }
+
+    private static string FormatByteSize(long bytes)
+    {
+        if (bytes >= BytesPerGibibyte)
+        {
+            return $"{bytes / BytesPerGibibyte:F2} GiB";
+        }
+
+        if (bytes >= BytesPerMebibyte)
+        {
+            return $"{bytes / BytesPerMebibyte:F1} MiB";
+        }
+
+        if (bytes >= BytesPerKibibyte)
+        {
+            return $"{bytes / BytesPerKibibyte:F1} KiB";
+        }
+
+        return $"{bytes} B";
     }
 
     private static SandboxScopeDescriptor ResolveEnrichedScope(
