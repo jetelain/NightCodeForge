@@ -63,4 +63,64 @@ public class QualityGateMetricsExtractorTests
         Assert.Equal(99, metrics.PassedTests);
         Assert.Equal(1, metrics.FailedTests);
     }
+
+    [Fact]
+    public void Extract_NormalizesNegativeZeroToPositiveZero_ForTinyNegativeDelta()
+    {
+        var bag = new PipelineDataBag();
+        bag.Set(PipelineDataBagKeys.CoverageBaselineLineRate, 0.854701);
+        bag.Set(PipelineDataBagKeys.CoverageCurrentLineRate, 0.854699);
+        bag.Set(PipelineDataBagKeys.CoverageDelta, -0.000002);
+
+        var metrics = QualityGateMetricsExtractor.Extract(bag);
+
+        Assert.Equal(85.47, metrics.BaselineCoverage);
+        Assert.Equal(85.47, metrics.CurrentCoverage);
+        Assert.Equal(0.0, metrics.CoverageDelta);
+        Assert.False(double.IsNegative(metrics.CoverageDelta));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(metrics.CoverageDelta));
+    }
+
+    [Fact]
+    public void Extract_NormalizesNegativeZeroToPositiveZero_ForAllRoundedCoverageFields()
+    {
+        var bag = new PipelineDataBag();
+        bag.Set(PipelineDataBagKeys.CoverageBaseline, -0.0001);
+        bag.Set(PipelineDataBagKeys.CoverageCurrent, -0.0002);
+        bag.Set(PipelineDataBagKeys.CoverageDelta, -0.000001);
+
+        var metrics = QualityGateMetricsExtractor.Extract(bag);
+
+        Assert.False(double.IsNegative(metrics.BaselineCoverage));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(metrics.BaselineCoverage));
+        Assert.False(double.IsNegative(metrics.CurrentCoverage));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(metrics.CurrentCoverage));
+        Assert.False(double.IsNegative(metrics.CoverageDelta));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(metrics.CoverageDelta));
+    }
+
+    [Fact]
+    public void ExtractDetailed_PreservesRawNegativeDelta_WhileNormalizingDeltaPercent()
+    {
+        const double baseline = 0.854701;
+        const double current = 0.854699;
+        const double rawDelta = -0.000002;
+
+        var bag = new PipelineDataBag();
+        bag.Set(PipelineDataBagKeys.CoverageBaselineLineRate, baseline);
+        bag.Set(PipelineDataBagKeys.CoverageCurrentLineRate, current);
+        bag.Set(PipelineDataBagKeys.CoverageDelta, rawDelta);
+
+        var detailed = QualityGateMetricsExtractor.ExtractDetailed(bag);
+
+        Assert.Equal(baseline, detailed.Coverage.BaselineLineRate);
+        Assert.Equal(current, detailed.Coverage.CurrentLineRate);
+        Assert.Equal(rawDelta, detailed.Coverage.Delta);
+        Assert.True(detailed.Coverage.Delta < 0.0);
+        Assert.Equal(85.47, detailed.Coverage.BaselinePercent);
+        Assert.Equal(85.47, detailed.Coverage.CurrentPercent);
+        Assert.Equal(0.0, detailed.Coverage.DeltaPercent);
+        Assert.False(double.IsNegative(detailed.Coverage.DeltaPercent));
+        Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(detailed.Coverage.DeltaPercent));
+    }
 }

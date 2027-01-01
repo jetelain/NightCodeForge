@@ -55,6 +55,9 @@ public sealed record QualityGateFailureReasons(
 /// </summary>
 public static class QualityGateMetricsExtractor
 {
+    private const int CoveragePercentageDecimals = 2;
+    private const double ZeroValue = 0.0;
+
     public static QualityGateMetrics Extract(ForgeTask task)
     {
         ArgumentNullException.ThrowIfNull(task);
@@ -107,9 +110,9 @@ public static class QualityGateMetricsExtractor
             (bag.TryGet<int>(PipelineDataBagKeys.TestsDurationMs, out dm) ? dm : 0);
 
         return new QualityGateMetrics(
-            BaselineCoverage: Math.Round(baseCov, 2),
-            CurrentCoverage: Math.Round(currentCov, 2),
-            CoverageDelta: Math.Round(covDelta, 2),
+            BaselineCoverage: RoundPercentage(baseCov),
+            CurrentCoverage: RoundPercentage(currentCov),
+            CoverageDelta: RoundPercentage(covDelta),
             BaselineWarnings: baseWarns,
             CurrentWarnings: currentWarns,
             WarningDelta: warnDelta,
@@ -189,6 +192,12 @@ public static class QualityGateMetricsExtractor
                 BlockingCount: blockingCount,
                 AdvisoryCount: advisoryCount),
             FailureReasons: failureReasons);
+    }
+
+    private static double RoundPercentage(double value)
+    {
+        var rounded = Math.Round(value, CoveragePercentageDecimals);
+        return rounded == ZeroValue ? ZeroValue : rounded;
     }
 
     private static double? TryGetDouble(PipelineDataBag bag, string key) =>

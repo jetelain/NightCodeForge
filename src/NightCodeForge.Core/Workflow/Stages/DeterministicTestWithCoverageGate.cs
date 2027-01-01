@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using NightCodeForge.Core.Domain;
 using NightCodeForge.Core.Interfaces;
@@ -12,6 +13,12 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
 {
     public const string DefaultStageId = StageImplementationTypes.DeterministicTestWithCoverage;
     public const string FallbackLoopBackStageId = StandardStageIds.Implementation;
+    public const decimal CoverageRoundingToleranceLineRate = 0.0001m;
+    private const string StandardPercentageFormat = "P2";
+    private const string HighPrecisionPercentageFormat = "P4";
+    private const int CompactPercentPattern = 1; // n% / -n% without locale whitespace
+    private const double ZeroRate = 0.0;
+    private static readonly NumberFormatInfo InvariantPercentFormat = CreateInvariantPercentFormat();
 
     private readonly IExecutionEnvironmentProvider _envProvider;
     private readonly IWorkspacePathResolver _pathResolver;
@@ -132,7 +139,8 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
         {
             if (hasBaseline)
             {
-                var error = $"Coverage gate failure: baseline coverage was established at {baselineLineRate:P2}, but current code coverage could not be extracted from test runner output or coverage reports. Ensure coverage collection remains enabled.";
+                var formattedBaseline = FormatPercentage(baselineLineRate, StandardPercentageFormat);
+                var error = $"Coverage gate failure: baseline coverage was established at {formattedBaseline}, but current code coverage could not be extracted from test runner output or coverage reports. Ensure coverage collection remains enabled.";
                 bag.Set(PipelineDataBagKeys.CoverageFailureReason, error);
                 _logger?.LogError("{Error}", error);
                 RecordEvaluationStageMetadataIfMissing(bag, StageId, error);
@@ -150,17 +158,20 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
         // 3. Code coverage regression check
         if (hasBaseline)
         {
-            if (currentLineRate < baselineLineRate)
+            var delta = currentLineRate - baselineLineRate;
+            bag.Set(PipelineDataBagKeys.CoverageDelta, delta);
+
+            if (IsCoverageRegression(baselineLineRate, currentLineRate))
             {
-                var delta = currentLineRate - baselineLineRate;
-                bag.Set(PipelineDataBagKeys.CoverageDelta, delta);
-                var error = $"Coverage regression detected: line coverage decreased from {baselineLineRate:P2} to {currentLineRate:P2} (Delta: {delta:P2}). Quality gate requires Delta >= 0.0%.";
+                var format = ResolveFailurePercentageFormat(baselineLineRate, currentLineRate, delta);
+                var formattedBaseline = FormatPercentage(baselineLineRate, format);
+                var formattedCurrent = FormatPercentage(currentLineRate, format);
+                var formattedDelta = FormatPercentage(delta, format);
+                var error = $"Coverage regression detected: line coverage decreased from {formattedBaseline} to {formattedCurrent} (Delta: {formattedDelta}). Quality gate requires Delta >= 0.0%.";
                 bag.Set(PipelineDataBagKeys.CoverageFailureReason, error);
                 RecordEvaluationStageMetadataIfMissing(bag, StageId, error);
                 return StageExecutionResult.Failure(error, targetStage);
             }
-
-            bag.Set(PipelineDataBagKeys.CoverageDelta, currentLineRate - baselineLineRate);
         }
         else
         {
@@ -168,11 +179,52 @@ public class DeterministicTestWithCoverageGate : IWorkflowStage
             bag.Set(PipelineDataBagKeys.CoverageBaselineLineRate, currentLineRate);
         }
 
-        var summary = $"Code coverage verified: {currentLineRate:P2} line coverage." +
-            (bag.TryGet<double>(PipelineDataBagKeys.CoverageBaselineLineRate, out var b) ? $" (Baseline: {b:P2})" : "");
+        var summaryCurrent = FormatPercentage(currentLineRate, StandardPercentageFormat);
+        var summary = $"Code coverage verified: {summaryCurrent} line coverage." +
+            (bag.TryGet<double>(PipelineDataBagKeys.CoverageBaselineLineRate, out var b)
+                ? $" (Baseline: {FormatPercentage(b, StandardPercentageFormat)})"
+                : string.Empty);
         RecordEvaluationStageMetadataIfMissing(bag, StageId, summary);
 
         return StageExecutionResult.Success();
+    }
+
+    private static bool IsCoverageRegression(double baselineLineRate, double currentLineRate) =>
+        (decimal)baselineLineRate - (decimal)currentLineRate >= CoverageRoundingToleranceLineRate;
+
+    private static string ResolveFailurePercentageFormat(double baselineLineRate, double currentLineRate, double delta)
+    {
+        var formattedBaseline = FormatPercentage(baselineLineRate, StandardPercentageFormat);
+        var formattedCurrent = FormatPercentage(currentLineRate, StandardPercentageFormat);
+        var formattedDelta = FormatPercentage(delta, StandardPercentageFormat);
+        var formattedZero = FormatPercentage(ZeroRate, StandardPercentageFormat);
+
+        if (string.Equals(formattedBaseline, formattedCurrent, StringComparison.Ordinal) ||
+            string.Equals(formattedDelta, formattedZero, StringComparison.Ordinal))
+        {
+            return HighPrecisionPercentageFormat;
+        }
+
+        return StandardPercentageFormat;
+    }
+
+    private static NumberFormatInfo CreateInvariantPercentFormat()
+    {
+        var format = (NumberFormatInfo)CultureInfo.InvariantCulture.NumberFormat.Clone();
+        format.PercentPositivePattern = CompactPercentPattern;
+        format.PercentNegativePattern = CompactPercentPattern;
+        return NumberFormatInfo.ReadOnly(format);
+    }
+
+    private static string FormatPercentage(double lineRate, string format)
+    {
+        var formatted = lineRate.ToString(format, InvariantPercentFormat);
+        var zeroFormatted = ZeroRate.ToString(format, InvariantPercentFormat);
+        var negativeZeroFormatted = "-" + zeroFormatted;
+
+        return string.Equals(formatted, negativeZeroFormatted, StringComparison.Ordinal)
+            ? zeroFormatted
+            : formatted;
     }
 
     private static void RecordEvaluationStageMetadataIfMissing(PipelineDataBag bag, string stageId, string output)

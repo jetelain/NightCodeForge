@@ -24,7 +24,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **11.102** | [📊 Step 11.102: Coverage Gate Rounding-Noise Tolerance & Invariant Culture Formatting](STEP_11_102_COVERAGE_GATE_ROUNDING_TOLERANCE_AND_INVARIANT_FORMATTING.md) | Ignore sub-`0.01%` floating-point jitter in `DeterministicTestWithCoverageGate`, normalize `-0.0` in `QualityGateMetricsExtractor`, prevent contradictory `"85.47% to 85.47% (Delta: -0.00%)"` failures, and format all gate percentages with `CultureInfo.InvariantCulture`. | Planned (`v0.2`) |
 | **11.103** | [🛡️ Step 11.103: DevSkim Sanitized Command & In-Container Reproducibility](STEP_11_103_DEVSKIM_SANITIZED_COMMAND_AND_CONTAINER_REPRODUCIBILITY.md) | Sanitize DevSkim `ExecutedCommand` (`-I .`, container-safe `-O`, scrub host/temp paths from output/errors) and bake `Microsoft.CST.DevSkim.CLI` into `.NET` and non-`.NET` stack containers (`DOTNET_ROLL_FORWARD=LatestMajor`, offline parity) while keeping `ncf-agent-base:v7` base-only. | Planned (`v0.2`) |
 
 ### 🔭 `v0.4+` / Opportunistic Fixes
@@ -37,11 +36,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
 
-- [ ] **Step 11.102 (Coverage Gate Rounding-Noise Tolerance & Invariant Culture Formatting — `v0.2`):**
-  - [ ] Add a named rounding-noise tolerance constant in `DeterministicTestWithCoverageGate` so sub-`0.01%` drops that round to `0.00%` pass cleanly while genuine drops (`>= 0.01%`) continue failing with non-contradictory messages.
-  - [ ] Format all percentage values in `DeterministicTestWithCoverageGate` with `CultureInfo.InvariantCulture` (never host-locale commas/spaces like `85,47 %` or `-0,00 %`).
-  - [ ] Normalize `-0.0` negative zero to `0.0` in `QualityGateMetricsExtractor.Extract` rounded display metrics while keeping raw `CoverageDelta` accurate.
-  - [ ] Add unit tests in `DifferentialGateTests` (noise pass, `0.01%` boundary fail, `fr-FR` culture invariant formatting, `-0.0` normalization) and pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 - [ ] **Step 11.103 (DevSkim Sanitized Command & In-Container Reproducibility — `v0.2`):**
   - [ ] Separate host execution args from sanitized `ExecutedCommand` (`-I .`, omit host temp `-O` or use `/tmp/devskim.sarif`, preserve `-f sarif`/`-g`/`--ignore-rule-ids`) and scrub host/WSL temp paths (including `cliSarifPath`) from `DevSkimScanResult.RawOutput` and exception messages in `DevSkimSastRunner`.
   - [ ] Bake `SecurityConstants.DevSkimPackageId` into `/opt/ncf-dotnet-tools` for both `.NET` (`DotnetCompanionPackages` with `BuildHomePath`/`BuildNuGetPackagesPath` isolation) and non-`.NET` stack images (`ncf-mdfetch-stage` + `ENV DOTNET_ROLL_FORWARD=LatestMajor` + offline NuGet parity), keeping `ncf-agent-base:v7` base-only.
@@ -57,6 +51,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 98 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.101`, excluding `11.43C` listed above) are archived in:
+All 99 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.102`, excluding `11.43C` listed above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)
