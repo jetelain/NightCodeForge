@@ -89,6 +89,27 @@ public sealed class ShowcaseGitWorkspaceManager : IGitWorkspaceManager
     public Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
         throw GuardMutation(nameof(CheckoutVerificationWorktreeAsync), taskId);
 
+    public Task<string> CheckoutWorkspaceVerificationWorktreeAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default) =>
+        throw GuardMutation(nameof(CheckoutWorkspaceVerificationWorktreeAsync), null);
+
+    public Task RemoveWorkspaceVerificationWorktreeAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        throw GuardMutation(nameof(RemoveWorkspaceVerificationWorktreeAsync), null);
+
+    public string GetWorkspaceVerificationWorktreePath(Workspace workspace)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        var root = _pathResolver.GetAgentWorkspaceRootPath(workspace.Id, workspace.WslDistribution);
+        return root.Contains('\\')
+            ? Path.Combine(root, SandboxScopeDescriptor.VerifyWorktreeDirectoryName)
+            : $"{root}/{SandboxScopeDescriptor.VerifyWorktreeDirectoryName}";
+    }
+
+    public Task<string?> GetWorkspaceVerificationWorktreeHeadShaAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
+    public Task<string?> GetBaseBranchHeadShaAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     public Task EnsureWorktreeRelativePathsAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default) =>
         throw GuardMutation(nameof(EnsureWorktreeRelativePathsAsync), taskId);
 

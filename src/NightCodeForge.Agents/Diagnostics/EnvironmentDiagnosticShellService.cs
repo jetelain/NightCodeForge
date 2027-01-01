@@ -287,22 +287,47 @@ public sealed class EnvironmentDiagnosticShellService : IEnvironmentDiagnosticSh
         ArgumentNullException.ThrowIfNull(target);
 
         var (scope, _) = await ResolveTargetScopeAsync(target, cancellationToken);
+        return await RunEnvironmentDoctorCoreAsync(scope, target, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<EnvironmentDoctorCheckItem>> RunEnvironmentDoctorForScopeAsync(
+        SandboxScopeDescriptor scope,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var syntheticTarget = new EnvironmentDiagnosticTarget(
+            WorkspaceId: scope.WorkspaceId,
+            TaskId: scope.TaskId,
+            SecurityTier: scope.SecurityTier,
+            Pipeline: DiagnosticExecutionPipeline.RawExecutionEnvironment,
+            WorkingDirectoryOverride: null,
+            TimeoutSecondsOverride: null,
+            ScopeKindOverride: scope.ScopeKind);
+        return RunEnvironmentDoctorCoreAsync(scope, syntheticTarget, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<EnvironmentDoctorCheckItem>> RunEnvironmentDoctorCoreAsync(
+        SandboxScopeDescriptor scope,
+        EnvironmentDiagnosticTarget target,
+        CancellationToken cancellationToken)
+    {
         var env = await _environmentProvider.GetEnvironmentAsync(scope, cancellationToken);
         var enrichedScope = ResolveEnrichedScope(scope, env);
         var expectedMounts = ResolveConfiguredMounts(enrichedScope, env);
         var doctorContext = await BuildDoctorContextAsync(env, enrichedScope, cancellationToken);
 
         var script = EnvironmentDoctorProbe.BuildScript(enrichedScope, expectedMounts, env.Tier, doctorContext);
-        var probeTarget = target with
-        {
-            Pipeline = DiagnosticExecutionPipeline.RawExecutionEnvironment,
-            WorkingDirectoryOverride = null
-        };
+        var rawWorkDir = enrichedScope.DefaultWorkingDirectory;
+        var result = await env.ExecuteAsync(
+            script,
+            workingDirectory: rawWorkDir,
+            timeoutSeconds: target.TimeoutSecondsOverride,
+            environmentVariables: null,
+            cancellationToken: cancellationToken);
 
-        var result = await ExecuteCommandAsync(probeTarget, script, cancellationToken);
         var checks = EnvironmentDoctorProbe.ParseOutput(
-            result.Output,
-            result.Error,
+            result.StandardOutput,
+            result.StandardError,
             result.ExitCode,
             enrichedScope,
             env.Tier,

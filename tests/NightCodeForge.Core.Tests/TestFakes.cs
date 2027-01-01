@@ -227,6 +227,21 @@ public class FakeGitWorkspaceManager : IGitWorkspaceManager
         return Task.FromResult(GetWorktreePath(workspace, taskId));
     }
 
+    public Task<string> CheckoutWorkspaceVerificationWorktreeAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default) =>
+        Task.FromResult(GetWorkspaceVerificationWorktreePath(workspace));
+
+    public Task RemoveWorkspaceVerificationWorktreeAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public string GetWorkspaceVerificationWorktreePath(Workspace workspace) =>
+        Path.Combine(workspace.RepositoryPath, SandboxScopeDescriptor.VerifyWorktreeDirectoryName);
+
+    public Task<string?> GetWorkspaceVerificationWorktreeHeadShaAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
+    public Task<string?> GetBaseBranchHeadShaAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default) =>
+        Task.FromResult<string?>(null);
+
     public List<int> DeletedTaskBranches { get; } = new();
 
     public Task DeleteTaskBranchAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default)

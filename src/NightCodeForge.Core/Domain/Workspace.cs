@@ -11,6 +11,17 @@ public enum GlobalSkillsInjectionMode
 }
 
 /// <summary>
+/// Outcome status of the latest in-sandbox onboarding build and fast-test verification run.
+/// </summary>
+public enum WorkspaceVerificationStatus
+{
+    Unverified = 0,
+    Passed = 1,
+    PassedWithWarnings = 2,
+    Failed = 3
+}
+
+/// <summary>
 /// Represents a managed repository workspace.
 /// </summary>
 public class Workspace
@@ -33,6 +44,10 @@ public class Workspace
     public GlobalSkillsInjectionMode GlobalSkillsInjectionMode { get; set; } = GlobalSkillsInjectionMode.Inherit;
     public string? DisabledGlobalSkillsJson { get; set; }
     public GitHubIntegrationSettings GitHubSettings { get; set; } = new();
+    public DateTime? LastVerifiedAtUtc { get; set; }
+    public string? LastVerifiedCommitSha { get; set; }
+    public WorkspaceVerificationStatus? LastVerificationStatus { get; set; }
+    public string? LastVerificationSummary { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<ForgeTask> Tasks { get; set; } = new List<ForgeTask>();

@@ -275,13 +275,15 @@ public class ContainerEnvironmentFactoryTests
         await sut.RemoveTaskContainerAsync(containerWorkspace, 42);
         await sut.RemoveBaseContainerAsync(containerWorkspace);
 
-        Assert.Equal(5, executedSpecs.Count);
+        Assert.Equal(6, executedSpecs.Count);
         Assert.Contains(executedSpecs, s => string.Join(" ", s.ArgumentList ?? []).EndsWith("ncf-wks-3-task-42"));
         Assert.Contains(executedSpecs, s => string.Join(" ", s.ArgumentList ?? []).EndsWith("ncf-wks-3-task-42-ro"));
         Assert.Contains(executedSpecs, s => string.Join(" ", s.ArgumentList ?? []).EndsWith("ncf-wks-3"));
         Assert.Contains(executedSpecs, s => string.Join(" ", s.ArgumentList ?? []).EndsWith("ncf-wks-3-ro"));
         // Stage 0 Triage runs in its own isolated read-only container and is torn down with the base container.
         Assert.Contains(executedSpecs, s => string.Join(" ", s.ArgumentList ?? []).EndsWith("ncf-wks-3-triage-ro"));
+        // Step 12.75 workspace verification runs in its own isolated container and is torn down with the base container.
+        Assert.Contains(executedSpecs, s => string.Join(" ", s.ArgumentList ?? []).EndsWith("ncf-wks-3-verify"));
     }
 
     [Fact]

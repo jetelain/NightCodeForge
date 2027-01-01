@@ -1,0 +1,220 @@
+.ws-verify-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 1rem;
+    padding: 0.9rem 1rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+}
+
+.ws-verify-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.ws-verify-title-group {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.6rem;
+    min-width: 0;
+    flex: 1;
+}
+
+.ws-verify-icon {
+    font-size: 1.2rem;
+    line-height: 1.3;
+}
+
+.ws-verify-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.ws-verify-title {
+    font-size: 0.95rem;
+    color: var(--text-primary);
+}
+
+.ws-verify-status-badge,
+.ws-verify-stale-badge,
+.ws-verify-phase-badge {
+    font-size: 0.7rem;
+    padding: 0.15rem 0.45rem;
+}
+
+.ws-verify-subtitle {
+    display: block;
+    margin-top: 0.2rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.ws-verify-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+}
+
+.ws-verify-skip-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+
+.ws-verify-trigger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    white-space: nowrap;
+}
+
+.ws-verify-spinner {
+    width: 0.85rem;
+    height: 0.85rem;
+}
+
+.ws-verify-meta,
+.ws-verify-result-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+}
+
+.ws-verify-meta-summary {
+    color: var(--text-primary);
+}
+
+.ws-verify-error {
+    padding: 0.55rem 0.75rem;
+    background: var(--surface-dark-overlay);
+    border: 1px solid var(--border-crimson);
+    border-radius: var(--radius-sm);
+    color: var(--text-crimson-soft);
+    font-size: 0.8rem;
+}
+
+.ws-verify-results {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.ws-verify-phases {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.ws-verify-phase-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.55rem 0.7rem;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+}
+
+.ws-verify-phase-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.ws-verify-phase-left {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.ws-verify-phase-name {
+    font-size: 0.82rem;
+    color: var(--text-primary);
+}
+
+.ws-verify-phase-duration {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.ws-verify-phase-summary {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.ws-verify-tail {
+    margin: 0.3rem 0 0;
+    padding: 0.5rem 0.6rem;
+    background: var(--bg-terminal);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    color: var(--text-code);
+    font-size: 0.72rem;
+    max-height: 12rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.ws-verify-hints {
+    padding: 0.6rem 0.75rem;
+    background: var(--surface-dark-overlay);
+    border: 1px solid var(--border-amber);
+    border-radius: var(--radius-sm);
+}
+
+.ws-verify-hints-title {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-amber-soft);
+    margin-bottom: 0.3rem;
+}
+
+.ws-verify-hints-list {
+    margin: 0;
+    padding-left: 1.15rem;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+@media (max-width: 1024px) {
+    .ws-verify-header {
+        flex-direction: column;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .ws-verify-actions {
+        width: 100%;
+        justify-content: space-between;
+    }
+}
+
+@media (max-width: 479.98px) {
+    .ws-verify-actions {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .ws-verify-trigger-btn {
+        justify-content: center;
+    }
+}

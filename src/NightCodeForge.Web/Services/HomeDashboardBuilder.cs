@@ -20,7 +20,8 @@ public record RecentWorkspaceSummary(
     string InboxUrl,
     int PendingReviewCount,
     string ReviewUrl,
-    string InspectorUrl);
+    string InspectorUrl,
+    WorkspaceVerificationBadgeModel? VerificationBadge = null);
 
 public record HomePendingReviewItem(
     int TaskId,
@@ -204,7 +205,8 @@ public static class HomeDashboardBuilder
                 InboxUrl: WorkspaceUrlHelper.BuildPath(ws.Id, "inbox"),
                 PendingReviewCount: wsPendingReviewCount,
                 ReviewUrl: WorkspaceUrlHelper.BuildPath(ws.Id, "review"),
-                InspectorUrl: inspectorUrl));
+                InspectorUrl: inspectorUrl,
+                VerificationBadge: WorkspaceVerificationUiHelper.BuildBadge(ws, isStale: false)));
         }
 
         var orderedWorkspaces = workspaceSummaries

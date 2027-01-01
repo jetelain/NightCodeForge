@@ -49,6 +49,7 @@ public class WorkspaceWizardComponentTests : BunitContext
         Services.AddSingleton<IWorkspaceTemplateUiService>(_templateUiService);
         Services.AddSingleton<ILlmModelCatalogService>(_modelCatalogService);
         Services.AddSingleton<IWslMetadataService>(_wslMetadataService);
+        Services.AddSingleton(Moq.Mock.Of<IWorkspaceVerificationUiService>());
         Services.AddSingleton<IConfiguration>(config);
     }
 

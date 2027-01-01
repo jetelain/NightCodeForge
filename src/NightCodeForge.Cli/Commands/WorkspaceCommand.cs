@@ -9,11 +9,15 @@ public enum WorkspaceSubcommand
     Probe,
     Add,
     Update,
-    Remove
+    Remove,
+    Verify
 }
 
 public sealed class WorkspaceCommandOptions
 {
+    public const int MinVerifyTimeoutSeconds = 10;
+    public const int MaxVerifyTimeoutSeconds = 3600;
+
     public WorkspaceSubcommand Subcommand { get; set; }
     public string? Selector { get; set; }
     public string? Path { get; set; }
@@ -26,6 +30,8 @@ public sealed class WorkspaceCommandOptions
     public string? WslDistribution { get; set; }
     public int? BuildTimeoutSeconds { get; set; }
     public int? TestTimeoutSeconds { get; set; }
+    public int? TimeoutSeconds { get; set; }
+    public bool SkipTests { get; set; }
     public bool InitGit { get; set; }
     public bool Confirm { get; set; }
     public ControlPlaneConnectionOptions Connection { get; } = new();
@@ -86,7 +92,7 @@ public sealed class WorkspaceCommand
         error = null;
         if (args.Length == 0)
         {
-            error = "Missing workspace subcommand (expected: list, show, probe, add, update, remove).";
+            error = "Missing workspace subcommand (expected: list, show, probe, add, update, remove, verify).";
             return null;
         }
 
@@ -99,12 +105,13 @@ public sealed class WorkspaceCommand
             "add" => WorkspaceSubcommand.Add,
             "update" => WorkspaceSubcommand.Update,
             "remove" or "rm" => WorkspaceSubcommand.Remove,
+            "verify" => WorkspaceSubcommand.Verify,
             _ => (WorkspaceSubcommand)(-1)
         };
 
         if (!Enum.IsDefined(subcommand))
         {
-            error = $"Unknown workspace subcommand '{args[0]}'. Expected: list, show, probe, add, update, remove.";
+            error = $"Unknown workspace subcommand '{args[0]}'. Expected: list, show, probe, add, update, remove, verify.";
             return null;
         }
 
@@ -197,7 +204,27 @@ public sealed class WorkspaceCommand
                 continue;
             }
 
+            if (ControlPlaneConnectionOptions.TryReadValue(args, ref i, "--timeout", out var timeoutVal, out error))
+            {
+                if (error != null) return null;
+                if (!int.TryParse(timeoutVal, out var timeoutSec) ||
+                    timeoutSec < WorkspaceCommandOptions.MinVerifyTimeoutSeconds ||
+                    timeoutSec > WorkspaceCommandOptions.MaxVerifyTimeoutSeconds)
+                {
+                    error = $"Invalid '--timeout' value '{timeoutVal}'. Expected integer between {WorkspaceCommandOptions.MinVerifyTimeoutSeconds} and {WorkspaceCommandOptions.MaxVerifyTimeoutSeconds}.";
+                    return null;
+                }
+                options.TimeoutSeconds = timeoutSec;
+                continue;
+            }
+
             var arg = args[i].Trim();
+            if (arg.Equals("--skip-tests", StringComparison.OrdinalIgnoreCase))
+            {
+                options.SkipTests = true;
+                continue;
+            }
+
             if (arg.Equals("--init-git", StringComparison.OrdinalIgnoreCase))
             {
                 options.InitGit = true;
@@ -222,7 +249,7 @@ public sealed class WorkspaceCommand
                 continue;
             }
 
-            if (subcommand is WorkspaceSubcommand.Show or WorkspaceSubcommand.Update or WorkspaceSubcommand.Remove &&
+            if (subcommand is WorkspaceSubcommand.Show or WorkspaceSubcommand.Update or WorkspaceSubcommand.Remove or WorkspaceSubcommand.Verify &&
                 string.IsNullOrWhiteSpace(options.Selector))
             {
                 options.Selector = arg;
@@ -414,6 +441,34 @@ public sealed class WorkspaceCommand
                     ? ControlPlaneOutputFormatter.FormatJson(removeResult.Value)
                     : removeResult.Value.Message);
                 return ControlPlaneExitCodes.Success;
+            }
+            case WorkspaceSubcommand.Verify:
+            {
+                var resolved = await ControlPlaneWorkspaceResolver.ResolveAsync(
+                    client, options.Selector, _currentDirectory, cancellationToken, allowMissing: false).ConfigureAwait(false);
+                if (!resolved.Success || !resolved.WorkspaceId.HasValue)
+                {
+                    writeError($"[ncf] Error: {resolved.ErrorMessage}");
+                    return resolved.ExitCode;
+                }
+
+                var verifyResult = await client.VerifyWorkspaceAsync(
+                    resolved.WorkspaceId.Value,
+                    new VerifyWorkspaceRequestDto(options.SkipTests, options.TimeoutSeconds),
+                    cancellationToken).ConfigureAwait(false);
+                if (!verifyResult.IsSuccess || verifyResult.Value is null)
+                {
+                    writeError($"[ncf] Error: {verifyResult.ErrorMessage}");
+                    return ControlPlaneExitCodes.RuntimeError;
+                }
+
+                writeLine(options.Connection.Json
+                    ? ControlPlaneOutputFormatter.FormatJson(verifyResult.Value)
+                    : ControlPlaneOutputFormatter.FormatWorkspaceVerification(verifyResult.Value));
+
+                return string.Equals(verifyResult.Value.Status, "Failed", StringComparison.OrdinalIgnoreCase)
+                    ? ControlPlaneExitCodes.UnhealthyDoctor
+                    : ControlPlaneExitCodes.Success;
             }
             default:
                 return ControlPlaneExitCodes.UsageError;

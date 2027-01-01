@@ -116,6 +116,16 @@ public class PrerequisiteSuspensionTests : IDisposable
         }
         public Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
             _inner.CheckoutVerificationWorktreeAsync(workspace, taskId, baseBranch, cancellationToken);
+        public Task<string> CheckoutWorkspaceVerificationWorktreeAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default) =>
+            _inner.CheckoutWorkspaceVerificationWorktreeAsync(workspace, baseBranch, cancellationToken);
+        public Task RemoveWorkspaceVerificationWorktreeAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+            _inner.RemoveWorkspaceVerificationWorktreeAsync(workspace, cancellationToken);
+        public string GetWorkspaceVerificationWorktreePath(Workspace workspace) =>
+            _inner.GetWorkspaceVerificationWorktreePath(workspace);
+        public Task<string?> GetWorkspaceVerificationWorktreeHeadShaAsync(Workspace workspace, CancellationToken cancellationToken = default) =>
+            _inner.GetWorkspaceVerificationWorktreeHeadShaAsync(workspace, cancellationToken);
+        public Task<string?> GetBaseBranchHeadShaAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default) =>
+            _inner.GetBaseBranchHeadShaAsync(workspace, baseBranch, cancellationToken);
         public Task<string> ResolveEffectiveBaseBranchAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default) =>
             _inner.ResolveEffectiveBaseBranchAsync(workspace, taskId, baseBranch, cancellationToken);
         public Task EnsureWorktreeRelativePathsAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default) =>

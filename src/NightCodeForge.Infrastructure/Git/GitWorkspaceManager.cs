@@ -207,15 +207,37 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     }
 
     /// <inheritdoc />
-    public async Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default)
+    public Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(workspace);
-        var canonicalPath = GetCanonicalWorkingPath(workspace);
+        var worktreeDirName = $"task-{taskId}";
         var worktreePath = GetWorktreePath(workspace, taskId);
+        return CheckoutVerificationWorktreeCoreAsync(workspace, worktreeDirName, worktreePath, taskId, baseBranch, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task<string> CheckoutWorkspaceVerificationWorktreeAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        var worktreeDirName = SandboxScopeDescriptor.VerifyWorktreeDirectoryName;
+        var worktreePath = GetWorkspaceVerificationWorktreePath(workspace);
+        return CheckoutVerificationWorktreeCoreAsync(workspace, worktreeDirName, worktreePath, taskId: null, baseBranch, cancellationToken);
+    }
+
+    private async Task<string> CheckoutVerificationWorktreeCoreAsync(
+        Workspace workspace,
+        string worktreeDirName,
+        string worktreePath,
+        int? taskId,
+        string baseBranch,
+        CancellationToken cancellationToken)
+    {
+        var canonicalPath = GetCanonicalWorkingPath(workspace);
+        var scopeLabel = taskId.HasValue ? $"task #{taskId.Value}" : $"workspace #{workspace.Id} ({worktreeDirName})";
 
         _logger.LogInformation(
-            "Creating clean detached verification worktree for task #{TaskId} at '{WorktreePath}' (base: '{BaseBranch}')",
-            taskId, worktreePath, baseBranch);
+            "Creating clean detached verification worktree for {ScopeLabel} at '{WorktreePath}' (base: '{BaseBranch}')",
+            scopeLabel, worktreePath, baseBranch);
 
         await SanitizeCanonicalWorktreesAsync(canonicalPath, workspace, cancellationToken);
 
@@ -225,12 +247,12 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             var worktreeListResult = await ExecuteGitAsync(canonicalPath, ["worktree", "list", "--porcelain"], workspace.WslDistribution, cancellationToken: cancellationToken);
             if (IsWorktreeActivelyRegistered(worktreeListResult.StandardOutput, worktreePath))
             {
-                await RemoveWorktreeAsync(workspace, taskId, cancellationToken);
+                await RemoveWorktreeCoreAsync(workspace, worktreeDirName, worktreePath, taskId, cancellationToken);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Failed to inspect/remove existing verification worktree for task #{TaskId}; proceeding with clean recreation", taskId);
+            _logger.LogWarning(ex, "Failed to inspect/remove existing verification worktree for {ScopeLabel}; proceeding with clean recreation", scopeLabel);
         }
 
         if (WorktreeDirectoryExists(worktreePath, workspace))
@@ -238,7 +260,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             await DeleteDirectorySafeAsync(worktreePath, workspace.WslDistribution, cancellationToken);
         }
 
-        GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger, workspace.WslDistribution);
+        GitWorktreeMetadataSanitizer.UnlockWorktreesByDirectoryName(canonicalPath, worktreeDirName, _pathResolver, _logger, workspace.WslDistribution);
 
         try
         {
@@ -273,7 +295,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         await EnsureWorktreeExcludedAsync(canonicalPath, workspace.WslDistribution, cancellationToken);
 
-        var effectiveBaseBranch = await ResolveEffectiveBaseBranchCoreAsync(canonicalPath, workspace, taskId, baseBranch, cancellationToken);
+        var effectiveBaseBranch = await ResolveEffectiveBaseBranchCoreAsync(canonicalPath, workspace, taskId ?? 0, baseBranch, cancellationToken);
         var remoteBaseRef = $"refs/remotes/origin/{effectiveBaseBranch}";
         var localBaseRef = $"refs/heads/{effectiveBaseBranch}";
         string targetRef = effectiveBaseBranch;
@@ -331,9 +353,9 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
 
         await HydrateWorktreeSubmodulesAsync(canonicalPath, worktreePath, workspace.WslDistribution, cancellationToken);
-        await EnsureWorktreeRelativePathsAsync(workspace, taskId, cancellationToken);
+        await EnsureWorktreeRelativePathsForDirectoryAsync(workspace, worktreeDirName, worktreePath, cancellationToken);
 
-        _logger.LogInformation("Successfully created detached verification worktree for task #{TaskId} at '{WorktreePath}' pinned to '{TargetRef}'", taskId, worktreePath, targetRef);
+        _logger.LogInformation("Successfully created detached verification worktree for {ScopeLabel} at '{WorktreePath}' pinned to '{TargetRef}'", scopeLabel, worktreePath, targetRef);
         return worktreePath;
     }
 
@@ -885,12 +907,34 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     }
 
     /// <inheritdoc />
-    public async Task RemoveWorktreeAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default)
+    public Task RemoveWorktreeAsync(Workspace workspace, int taskId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        var worktreeDirName = $"task-{taskId}";
+        var worktreePath = GetWorktreePath(workspace, taskId);
+        return RemoveWorktreeCoreAsync(workspace, worktreeDirName, worktreePath, taskId, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public Task RemoveWorkspaceVerificationWorktreeAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        var worktreeDirName = SandboxScopeDescriptor.VerifyWorktreeDirectoryName;
+        var worktreePath = GetWorkspaceVerificationWorktreePath(workspace);
+        return RemoveWorktreeCoreAsync(workspace, worktreeDirName, worktreePath, taskId: null, cancellationToken);
+    }
+
+    private async Task RemoveWorktreeCoreAsync(
+        Workspace workspace,
+        string worktreeDirName,
+        string worktreePath,
+        int? taskId,
+        CancellationToken cancellationToken)
     {
         var canonicalPath = GetCanonicalWorkingPath(workspace);
-        var worktreePath = GetWorktreePath(workspace, taskId);
+        var scopeLabel = taskId.HasValue ? $"ForgeTask #{taskId.Value}" : $"workspace #{workspace.Id} ({worktreeDirName})";
 
-        _logger.LogInformation("Removing worktree for ForgeTask #{TaskId} at '{WorktreePath}'", taskId, worktreePath);
+        _logger.LogInformation("Removing worktree for {ScopeLabel} at '{WorktreePath}'", scopeLabel, worktreePath);
 
         await SanitizeCanonicalWorktreesAsync(canonicalPath, workspace, cancellationToken);
 
@@ -900,7 +944,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Failed to remove worktree cleanly for ForgeTask #{TaskId}; deleting directory and unlocking before prune", taskId);
+            _logger.LogWarning(ex, "Failed to remove worktree cleanly for {ScopeLabel}; deleting directory and unlocking before prune", scopeLabel);
 
             // Delete directory before pruning so `git worktree prune` removes the administrative directory
             try
@@ -917,11 +961,11 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
             try
             {
-                GitWorktreeMetadataSanitizer.UnlockWorktreesForTask(canonicalPath, taskId, _pathResolver, _logger, workspace.WslDistribution);
+                GitWorktreeMetadataSanitizer.UnlockWorktreesByDirectoryName(canonicalPath, worktreeDirName, _pathResolver, _logger, workspace.WslDistribution);
             }
             catch (Exception lex) when (lex is not OperationCanceledException)
             {
-                _logger.LogDebug(lex, "Failed to remove worktree lock file for ForgeTask #{TaskId} before prune", taskId);
+                _logger.LogDebug(lex, "Failed to remove worktree lock file for {ScopeLabel} before prune", scopeLabel);
             }
         }
 
@@ -948,9 +992,17 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     }
 
     /// <inheritdoc />
-    public string GetWorktreePath(Workspace workspace, int taskId)
+    public string GetWorktreePath(Workspace workspace, int taskId) =>
+        GetNamedWorktreePath(workspace, $"task-{taskId}", taskId);
+
+    /// <inheritdoc />
+    public string GetWorkspaceVerificationWorktreePath(Workspace workspace) =>
+        GetNamedWorktreePath(workspace, SandboxScopeDescriptor.VerifyWorktreeDirectoryName, taskId: null);
+
+    private string GetNamedWorktreePath(Workspace workspace, string worktreeDirName, int? taskId)
     {
         ArgumentNullException.ThrowIfNull(workspace);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreeDirName);
 
         if (!string.IsNullOrWhiteSpace(workspace.Ext4MirrorPath))
         {
@@ -960,15 +1012,21 @@ public class GitWorkspaceManager : IGitWorkspaceManager
             if (!string.IsNullOrEmpty(mirrorParent) &&
                 GitWorktreeMetadataSanitizer.IsSiblingCanonicalDirName(mirrorDirName))
             {
-                var wt = Path.Combine(mirrorParent, $"task-{taskId}");
+                var wt = Path.Combine(mirrorParent, worktreeDirName);
                 return workspace.Ext4MirrorPath.Contains('/') && !workspace.Ext4MirrorPath.Contains('\\')
                     ? wt.Replace('\\', '/')
                     : wt;
             }
 
-            return !string.IsNullOrWhiteSpace(workspace.WslDistribution)
-                ? _pathResolver.GetAgentWorktreePath(workspace.Id, taskId, workspace.WslDistribution)
-                : _pathResolver.GetAgentWorktreePath(workspace.Id, taskId);
+            if (taskId.HasValue)
+            {
+                return !string.IsNullOrWhiteSpace(workspace.WslDistribution)
+                    ? _pathResolver.GetAgentWorktreePath(workspace.Id, taskId.Value, workspace.WslDistribution)
+                    : _pathResolver.GetAgentWorktreePath(workspace.Id, taskId.Value);
+            }
+
+            var root = _pathResolver.GetAgentWorkspaceRootPath(workspace.Id, workspace.WslDistribution);
+            return root.Contains('\\') ? Path.Combine(root, worktreeDirName) : $"{root}/{worktreeDirName}";
         }
 
         var canonical = GetCanonicalWorkingPath(workspace);
@@ -979,7 +1037,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
         if (!string.IsNullOrEmpty(parent) &&
             GitWorktreeMetadataSanitizer.IsSiblingCanonicalDirName(dirName))
         {
-            var wt = Path.Combine(parent, $"task-{taskId}");
+            var wt = Path.Combine(parent, worktreeDirName);
             return canonical.Contains('/') && !canonical.Contains('\\')
                 ? wt.Replace('\\', '/')
                 : wt;
@@ -987,10 +1045,88 @@ public class GitWorkspaceManager : IGitWorkspaceManager
 
         if (canonical.StartsWith('/') || canonical.StartsWith('~'))
         {
-            return $"{canonicalTrimmed}/task-{taskId}";
+            return $"{canonicalTrimmed}/{worktreeDirName}";
         }
 
-        return Path.Combine(canonical, $"task-{taskId}").Replace('\\', '/');
+        return Path.Combine(canonical, worktreeDirName).Replace('\\', '/');
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> GetWorkspaceVerificationWorktreeHeadShaAsync(Workspace workspace, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        try
+        {
+            var verifyPath = GetWorkspaceVerificationWorktreePath(workspace);
+            if (string.IsNullOrWhiteSpace(verifyPath))
+            {
+                return null;
+            }
+
+            var result = await ExecuteGitAsync(
+                verifyPath,
+                ["rev-parse", "--verify", "HEAD"],
+                workspace.WslDistribution,
+                timeoutSeconds: 10,
+                cancellationToken: cancellationToken);
+
+            var sha = result.StandardOutput.Trim();
+            return result.ExitCode == 0 && !string.IsNullOrWhiteSpace(sha) ? sha : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Failed to resolve HEAD commit SHA in verification worktree for Workspace #{WorkspaceId}.", workspace.Id);
+            return null;
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> GetBaseBranchHeadShaAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        string canonicalPath;
+        try
+        {
+            canonicalPath = GetCanonicalWorkingPath(workspace);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogDebug(ex, "Failed to resolve canonical repository path for Workspace #{WorkspaceId} when reading base branch HEAD.", workspace.Id);
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(canonicalPath))
+        {
+            return null;
+        }
+
+        var branch = string.IsNullOrWhiteSpace(baseBranch) ? "main" : baseBranch.Trim();
+        var candidates = new[] { $"refs/remotes/host-origin/{branch}", $"refs/heads/{branch}", branch };
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                var result = await ExecuteGitAsync(
+                    canonicalPath,
+                    ["rev-parse", "--verify", $"{candidate}^{{commit}}"],
+                    workspace.WslDistribution,
+                    timeoutSeconds: 10,
+                    cancellationToken: cancellationToken);
+
+                var sha = result.StandardOutput.Trim();
+                if (result.ExitCode == 0 && !string.IsNullOrWhiteSpace(sha))
+                {
+                    return sha;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogDebug(ex, "Failed to resolve commit SHA for ref '{Ref}' in '{CanonicalPath}' (Workspace #{WorkspaceId}).", candidate, canonicalPath, workspace.Id);
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc />
@@ -2033,6 +2169,7 @@ public class GitWorkspaceManager : IGitWorkspaceManager
     private static readonly string[] RequiredWorktreeExcludeEntries =
     [
         "task-*/",
+        $"{SandboxScopeDescriptor.VerifyWorktreeDirectoryName}/",
         "wt/",
         "TestResults/",
         "*.trx",

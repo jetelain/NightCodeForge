@@ -9,6 +9,9 @@ namespace NightCodeForge.Cli.ControlPlane;
 /// </summary>
 public static class ControlPlaneOutputFormatter
 {
+    private const int ShortCommitShaDisplayLength = 8;
+    private const int MaxInlineTailPreviewLength = 240;
+
     public static string FormatJson(StatusResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.StatusResponseDto);
 
@@ -83,6 +86,9 @@ public static class ControlPlaneOutputFormatter
 
     public static string FormatJson(RemoveWorkspaceResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.RemoveWorkspaceResponseDto);
+
+    public static string FormatJson(VerifyWorkspaceResponseDto dto) =>
+        JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.VerifyWorkspaceResponseDto);
 
     public static string FormatJson(SettingsResponseDto dto) =>
         JsonSerializer.Serialize(dto, ControlPlaneJsonContext.Default.SettingsResponseDto);
@@ -365,6 +371,57 @@ public static class ControlPlaneOutputFormatter
         sb.AppendLine($"  Timeouts:    build={dto.BuildTimeoutSeconds?.ToString() ?? "default"}s test={dto.TestTimeoutSeconds?.ToString() ?? "default"}s");
         sb.AppendLine($"  GitHub:      enabled={dto.GitHub.Enabled} repo={dto.GitHub.RepositoryOwner ?? "-"}/{dto.GitHub.RepositoryName ?? "-"} triage={dto.GitHub.IssueTriageEnabled} pr={dto.GitHub.PullRequestDeliveryEnabled} mirror={dto.GitHub.TaskMirroringEnabled}");
         sb.AppendLine($"  Tasks:       in-flight={dto.InFlightCount} review={dto.PendingReviewTaskCount} waiting={dto.WaitingForHumanTaskCount} | {FormatCounts(dto.StatusCounts)}");
+        if (dto.Verification is not null)
+        {
+            var sha = !string.IsNullOrWhiteSpace(dto.Verification.VerifiedCommitSha)
+                ? dto.Verification.VerifiedCommitSha[..Math.Min(ShortCommitShaDisplayLength, dto.Verification.VerifiedCommitSha.Length)]
+                : "-";
+            var stale = dto.Verification.IsVerificationStale == true ? " (stale)" : string.Empty;
+            sb.AppendLine($"  Verified:    {dto.Verification.Status}{stale} | sha={sha} | at={dto.Verification.VerifiedAtUtc?.ToString("u") ?? "-"}");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatWorkspaceVerification(VerifyWorkspaceResponseDto dto)
+    {
+        var sb = new StringBuilder();
+        var sha = !string.IsNullOrWhiteSpace(dto.VerifiedCommitSha)
+            ? dto.VerifiedCommitSha[..Math.Min(ShortCommitShaDisplayLength, dto.VerifiedCommitSha.Length)]
+            : "-";
+        sb.AppendLine($"Workspace #{dto.WorkspaceId} ({dto.WorkspaceName}) Verification: {dto.Status}");
+        sb.AppendLine($"  Branch:    {dto.BaseBranch ?? "-"} | Commit: {sha} | Duration: {dto.TotalDurationMs}ms");
+        sb.AppendLine($"  Sandbox:   {dto.ExecutionMode} | Image: {dto.ContainerImage ?? "default"} | Container: {dto.ContainerName ?? "-"}");
+        sb.AppendLine($"  Summary:   {dto.Summary}");
+        if (dto.TestSummary is not null)
+        {
+            sb.AppendLine($"  Tests:     {dto.TestSummary.Passed}/{dto.TestSummary.Total} passed, {dto.TestSummary.Failed} failed (allowNoTests={dto.TestSummary.AllowNoTests}, fastFilter={dto.TestSummary.UsedFastCategoryFilter})");
+        }
+
+        sb.AppendLine("  Phases:");
+        foreach (var phase in dto.Phases)
+        {
+            var exit = phase.ExitCode.HasValue ? $" exit={phase.ExitCode.Value}" : string.Empty;
+            sb.AppendLine($"    [{phase.Status}] {phase.Name} ({phase.DurationMs}ms{exit}): {phase.Summary}");
+            if (!string.IsNullOrWhiteSpace(phase.StderrTail))
+            {
+                sb.AppendLine($"      stderr: {Truncate(phase.StderrTail.Replace('\n', ' ').Trim(), MaxInlineTailPreviewLength)}");
+            }
+            else if (string.Equals(phase.Status, "Failed", StringComparison.OrdinalIgnoreCase) &&
+                     !string.IsNullOrWhiteSpace(phase.StdoutTail))
+            {
+                sb.AppendLine($"      stdout: {Truncate(phase.StdoutTail.Replace('\n', ' ').Trim(), MaxInlineTailPreviewLength)}");
+            }
+        }
+
+        if (dto.RemediationHints.Count > 0)
+        {
+            sb.AppendLine("  Remediation Hints:");
+            foreach (var hint in dto.RemediationHints)
+            {
+                sb.AppendLine($"    - {hint}");
+            }
+        }
+
         return sb.ToString().TrimEnd();
     }
 

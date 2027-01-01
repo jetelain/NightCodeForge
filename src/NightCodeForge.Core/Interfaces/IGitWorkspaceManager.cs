@@ -69,6 +69,35 @@ public interface IGitWorkspaceManager
     Task<string> CheckoutVerificationWorktreeAsync(Workspace workspace, int taskId, string baseBranch, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Creates a clean detached workspace-level verification worktree under the dedicated non-task <c>verify</c>
+    /// directory name, pinned to the latest <c>origin/&lt;baseBranch&gt;</c> or local <c>&lt;baseBranch&gt;</c> HEAD
+    /// with submodules hydrated and relative worktree pointers normalized.
+    /// </summary>
+    Task<string> CheckoutWorkspaceVerificationWorktreeAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes the dedicated workspace-level <c>verify</c> worktree and prunes worktree metadata.
+    /// </summary>
+    Task RemoveWorkspaceVerificationWorktreeAsync(Workspace workspace, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Resolves the filesystem or UNC path for the workspace's dedicated <c>verify</c> worktree.
+    /// </summary>
+    string GetWorkspaceVerificationWorktreePath(Workspace workspace);
+
+    /// <summary>
+    /// Reads the exact <c>HEAD</c> commit SHA directly inside the checked-out workspace <c>verify</c> worktree.
+    /// Returns <see langword="null"/> if the worktree or <c>HEAD</c> cannot be read (logs internally).
+    /// </summary>
+    Task<string?> GetWorkspaceVerificationWorktreeHeadShaAsync(Workspace workspace, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Best-effort read of the current HEAD commit SHA for <paramref name="baseBranch"/> in the workspace repository.
+    /// Returns <see langword="null"/> if the repository or branch cannot be read (logs internally, never throws for git/IO failures).
+    /// </summary>
+    Task<string?> GetBaseBranchHeadShaAsync(Workspace workspace, string baseBranch, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Resolves the effective base branch for a task in the workspace repository.
     /// If the specified <paramref name="baseBranch"/> does not exist in the repository
     /// and <see cref="Workspace.DefaultBaseBranch"/> exists, falls back to the workspace default base branch.

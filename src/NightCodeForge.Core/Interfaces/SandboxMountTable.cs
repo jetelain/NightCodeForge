@@ -125,6 +125,7 @@ public record VirtualMountEntry
 public sealed class SandboxMountTable
 {
     public const string WorkspaceVirtualRoot = "/workspace";
+    public const string WorkspaceVerifyVirtualPath = $"{WorkspaceVirtualRoot}/{SandboxScopeDescriptor.VerifyWorktreeDirectoryName}";
     public const string NightwatchVirtualRoot = "/nightcodeforge";
     public const string GlobalSkillsDirectoryName = "skills";
     public const string GlobalSkillsVirtualPath = $"{WorkspaceVirtualRoot}/{GlobalSkillsDirectoryName}";
@@ -394,6 +395,116 @@ public sealed class SandboxMountTable
             sandboxTmpMount: tmpMount);
     }
 
+    /// <summary>
+    /// Builds an explicit mount table for workspace onboarding verification (<c>/workspace/verify</c> writable,
+    /// <c>/workspace/clone</c> read-only, <c>/workspace/skills</c> and <c>/workspace/attachments</c> read-only,
+    /// and optional <c>/tmp</c> scratch mount).
+    /// </summary>
+    public static SandboxMountTable ForWorkspaceVerification(
+        string hostVerifyDirectory,
+        string? wslVerifyDirectory = null,
+        string? hostCloneDirectory = null,
+        string? wslCloneDirectory = null,
+        string? hostTmpDirectory = null,
+        string? wslTmpDirectory = null,
+        string? hostSkillsDirectory = null,
+        string? wslSkillsDirectory = null,
+        string? hostAttachmentsDirectory = null,
+        string? wslAttachmentsDirectory = null,
+        IEnumerable<VirtualMountEntry>? additionalEntries = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostVerifyDirectory);
+
+        var effectiveWslVerify = !string.IsNullOrWhiteSpace(wslVerifyDirectory)
+            ? wslVerifyDirectory
+            : VirtualMountEntry.ToDefaultWslPath(hostVerifyDirectory);
+
+        var entries = new List<VirtualMountEntry>
+        {
+            new(
+                virtualSubPath: SandboxScopeDescriptor.VerifyWorktreeDirectoryName,
+                virtualMountPath: WorkspaceVerifyVirtualPath,
+                hostDirectoryPath: hostVerifyDirectory,
+                wslTargetDirectoryPath: effectiveWslVerify,
+                isReadOnly: false)
+        };
+
+        if (!string.IsNullOrWhiteSpace(hostCloneDirectory))
+        {
+            var effectiveWslClone = !string.IsNullOrWhiteSpace(wslCloneDirectory)
+                ? wslCloneDirectory
+                : VirtualMountEntry.ToDefaultWslPath(hostCloneDirectory);
+
+            entries.Add(new VirtualMountEntry(
+                virtualSubPath: "clone",
+                virtualMountPath: $"{WorkspaceVirtualRoot}/clone",
+                hostDirectoryPath: hostCloneDirectory,
+                wslTargetDirectoryPath: effectiveWslClone,
+                isReadOnly: true));
+        }
+
+        if (!string.IsNullOrWhiteSpace(hostSkillsDirectory) || !string.IsNullOrWhiteSpace(wslSkillsDirectory))
+        {
+            entries.Add(new VirtualMountEntry(
+                virtualSubPath: GlobalSkillsDirectoryName,
+                virtualMountPath: GlobalSkillsVirtualPath,
+                hostDirectoryPath: hostSkillsDirectory ?? wslSkillsDirectory!,
+                wslTargetDirectoryPath: wslSkillsDirectory ?? VirtualMountEntry.ToDefaultWslPath(hostSkillsDirectory),
+                isReadOnly: true));
+        }
+
+        if (!string.IsNullOrWhiteSpace(hostAttachmentsDirectory) || !string.IsNullOrWhiteSpace(wslAttachmentsDirectory))
+        {
+            entries.Add(new VirtualMountEntry(
+                virtualSubPath: AttachmentConstants.AttachmentsDirectoryName,
+                virtualMountPath: AttachmentConstants.VirtualAttachmentsMountPath,
+                hostDirectoryPath: hostAttachmentsDirectory ?? wslAttachmentsDirectory!,
+                wslTargetDirectoryPath: wslAttachmentsDirectory ?? VirtualMountEntry.ToDefaultWslPath(hostAttachmentsDirectory),
+                isReadOnly: true));
+        }
+
+        entries.Add(new VirtualMountEntry(
+            virtualSubPath: string.Empty,
+            virtualMountPath: WorkspaceVirtualRoot,
+            hostDirectoryPath: hostVerifyDirectory,
+            wslTargetDirectoryPath: effectiveWslVerify,
+            isReadOnly: false));
+
+        if (additionalEntries != null)
+        {
+            foreach (var entry in additionalEntries)
+            {
+                var normPath = VirtualMountEntry.NormalizeVirtualPath(entry.VirtualMountPath);
+                if (entries.Any(e => string.Equals(VirtualMountEntry.NormalizeVirtualPath(e.VirtualMountPath), normPath, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                entries.Add(entry);
+            }
+        }
+
+        VirtualMountEntry? tmpMount = null;
+        if (!string.IsNullOrWhiteSpace(hostTmpDirectory))
+        {
+            var effectiveWslTmp = !string.IsNullOrWhiteSpace(wslTmpDirectory)
+                ? wslTmpDirectory
+                : VirtualMountEntry.ToDefaultWslPath(hostTmpDirectory);
+
+            tmpMount = new VirtualMountEntry(
+                virtualSubPath: "tmp",
+                virtualMountPath: "/tmp",
+                hostDirectoryPath: hostTmpDirectory,
+                wslTargetDirectoryPath: effectiveWslTmp,
+                isReadOnly: false);
+        }
+
+        return new SandboxMountTable(
+            virtualRootPath: WorkspaceVirtualRoot,
+            entries: entries,
+            sandboxTmpMount: tmpMount);
+    }
+
     public static SandboxMountTable ForNightwatch(
         IEnumerable<VirtualMountEntry> entries,
         string? nonContainerFallbackWorkingDirectory = DefaultNightwatchFallbackWorkingDirectory,
@@ -479,6 +590,9 @@ public sealed record SandboxScopeDescriptor
     public const string NightwatchContainerBaseName = "ncf-nightwatch";
     public const string ReadOnlyContainerSuffix = "-ro";
     public const string TriageContainerSuffix = "-triage";
+    public const string VerifyWorktreeDirectoryName = "verify";
+    public const string VerifyContainerSuffix = "-verify";
+    public const string DefaultContainerNamePrefix = "ncf-sandbox-";
 
     /// <summary>
     /// Builds the dedicated Stage 0 Triage container base name (<c>{base}-triage</c>, which becomes <c>{base}-triage-ro</c>),
@@ -491,6 +605,19 @@ public sealed record SandboxScopeDescriptor
         return trimmed.EndsWith(TriageContainerSuffix, StringComparison.OrdinalIgnoreCase)
             ? trimmed
             : trimmed + TriageContainerSuffix;
+    }
+
+    /// <summary>
+    /// Builds the dedicated workspace verification container base name (<c>{base}-verify</c>),
+    /// keeping onboarding smoke checks isolated from both the base clone container and <c>-task-{id}</c> containers.
+    /// </summary>
+    public static string BuildVerifyContainerBaseName(string baseContainerName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(baseContainerName);
+        var trimmed = baseContainerName.Trim();
+        return trimmed.EndsWith(VerifyContainerSuffix, StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : trimmed + VerifyContainerSuffix;
     }
 
     public SandboxScopeKind ScopeKind { get; init; }
@@ -639,6 +766,11 @@ public sealed record SandboxScopeDescriptor
         int? workspaceId,
         SandboxSecurityTier securityTier = SandboxSecurityTier.RestrictedReadOnly) =>
         $"ws:{workspaceId ?? 0}:triage:tier:{securityTier}";
+
+    public static string BuildVerifyCacheKey(
+        int? workspaceId,
+        SandboxSecurityTier securityTier = SandboxSecurityTier.Standard) =>
+        $"ws:{workspaceId ?? 0}:verify:tier:{securityTier}";
 
     public static SandboxScopeDescriptor ForWorkspace(
         Workspace workspace,

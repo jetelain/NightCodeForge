@@ -137,6 +137,14 @@
                                         </a>
                                     }
                                     <span class="forge-badge badge-teal home-badge-xs">@ws.DefaultBaseBranch</span>
+                                    @if (item.VerificationBadge is not null)
+                                    {
+                                        <span class="forge-badge @item.VerificationBadge.BadgeCssClass home-badge-xs"
+                                              id="home-ws-verify-@ws.Id"
+                                              title="@(item.VerificationBadge.Summary ?? item.VerificationBadge.Label)">
+                                            @item.VerificationBadge.Icon @item.VerificationBadge.Label
+                                        </span>
+                                    }
                                 </div>
                             </div>
 

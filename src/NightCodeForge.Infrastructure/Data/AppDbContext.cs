@@ -158,6 +158,13 @@ public class AppDbContext : DbContext
             b.Property(w => w.ColorCode).HasMaxLength(32);
             b.Property(w => w.DisabledGlobalSkillsJson)
                 .HasMaxLength(4096);
+            b.Property(w => w.LastVerifiedAtUtc);
+            b.Property(w => w.LastVerifiedCommitSha)
+                .HasMaxLength(WorkspaceVerificationConstants.MaxVerifiedCommitShaLength);
+            b.Property(w => w.LastVerificationStatus)
+                .HasConversion<int>();
+            b.Property(w => w.LastVerificationSummary)
+                .HasMaxLength(WorkspaceVerificationConstants.MaxVerificationSummaryLength);
             b.Property(w => w.GitHubSettings)
                 .HasConversion(gitHubSettingsConverter)
                 .Metadata.SetValueComparer(gitHubSettingsComparer);
@@ -865,6 +872,11 @@ public class AppDbContext : DbContext
     public const string AddTaskKindAndParentHierarchyMigrationId = "20261231071900_AddTaskKindAndParentHierarchy";
 
     /// <summary>
+    /// Migration ID for adding nullable sandbox verification metadata columns to Workspaces (Step 12.75).
+    /// </summary>
+    public const string AddWorkspaceVerificationFieldsMigrationId = "20270101110000_AddWorkspaceVerificationFields";
+
+    /// <summary>
     /// Ensures database migrations are applied and enables SQLite Write-Ahead Logging (WAL) and optimal concurrency pragmas.
     /// Also applies the workspace ID seed if configured via environment variables.
     /// </summary>
@@ -1170,6 +1182,17 @@ VALUES ('" + AddWorkflowCapabilitiesAndExecutionModeMigrationId + @"', '10.0.12'
                 {
                     cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
 VALUES ('" + AddTaskKindAndParentHierarchyMigrationId + @"', '10.0.12');";
+                    await cmd.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                cmd.Parameters.Clear();
+                cmd.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Workspaces') WHERE name IN ('LastVerifiedAtUtc', 'LastVerifiedCommitSha', 'LastVerificationStatus', 'LastVerificationSummary');";
+                var workspaceVerificationColumnsCount = Convert.ToInt64(await cmd.ExecuteScalarAsync(cancellationToken));
+
+                if (workspaceVerificationColumnsCount == 4)
+                {
+                    cmd.CommandText = @"INSERT OR IGNORE INTO ""__EFMigrationsHistory"" (""MigrationId"", ""ProductVersion"")
+VALUES ('" + AddWorkspaceVerificationFieldsMigrationId + @"', '10.0.12');";
                     await cmd.ExecuteNonQueryAsync(cancellationToken);
                 }
             }

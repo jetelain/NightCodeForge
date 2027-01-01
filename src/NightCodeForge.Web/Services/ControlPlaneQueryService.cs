@@ -93,6 +93,7 @@ public sealed class ControlPlaneQueryService : IControlPlaneQueryService
     private readonly IOptionsMonitor<SecurityOptions> _securityOptionsMonitor;
     private readonly ISecretRedactor _secretRedactor;
     private readonly IControlPlaneQueueProbe _queueProbe;
+    private readonly IGitWorkspaceManager _gitWorkspaceManager;
 
     public ControlPlaneQueryService(
         IWorkspaceRepository workspaceRepository,
@@ -103,7 +104,8 @@ public sealed class ControlPlaneQueryService : IControlPlaneQueryService
         IOperationsControlService operationsControlService,
         IOptionsMonitor<SecurityOptions> securityOptionsMonitor,
         ISecretRedactor secretRedactor,
-        IControlPlaneQueueProbe queueProbe)
+        IControlPlaneQueueProbe queueProbe,
+        IGitWorkspaceManager gitWorkspaceManager)
     {
         _workspaceRepository = workspaceRepository ?? throw new ArgumentNullException(nameof(workspaceRepository));
         _taskRepository = taskRepository ?? throw new ArgumentNullException(nameof(taskRepository));
@@ -114,6 +116,7 @@ public sealed class ControlPlaneQueryService : IControlPlaneQueryService
         _securityOptionsMonitor = securityOptionsMonitor ?? throw new ArgumentNullException(nameof(securityOptionsMonitor));
         _secretRedactor = secretRedactor ?? throw new ArgumentNullException(nameof(secretRedactor));
         _queueProbe = queueProbe ?? throw new ArgumentNullException(nameof(queueProbe));
+        _gitWorkspaceManager = gitWorkspaceManager ?? throw new ArgumentNullException(nameof(gitWorkspaceManager));
     }
 
     public async Task<ControlPlaneStatusResponse> GetStatusAsync(string listeningUrl, CancellationToken cancellationToken)
@@ -172,7 +175,8 @@ public sealed class ControlPlaneQueryService : IControlPlaneQueryService
                 StatusCounts: statusCounts,
                 InFlightCount: tasks.Count(IsInFlight),
                 PendingReviewTaskCount: tasks.Count(TaskBadgeCounter.IsPendingHumanReview),
-                WaitingForHumanTaskCount: tasks.Count(IsWaitingForHuman)));
+                WaitingForHumanTaskCount: tasks.Count(IsWaitingForHuman),
+                Verification: MapVerificationSummary(ws, isVerificationStale: null)));
         }
 
         return new ControlPlaneWorkspacesResponse(summaries);
@@ -189,6 +193,18 @@ public sealed class ControlPlaneQueryService : IControlPlaneQueryService
         var tasks = await _taskRepository.GetByWorkspaceIdAsync(ws.Id, cancellationToken);
         var (statusCounts, internalCounts) = BuildStatusCounts(tasks);
         var gh = ws.GitHubSettings ?? new GitHubIntegrationSettings();
+        bool? isVerificationStale = null;
+        if (!string.IsNullOrWhiteSpace(ws.LastVerifiedCommitSha))
+        {
+            var currentHeadSha = await _gitWorkspaceManager.GetBaseBranchHeadShaAsync(ws, ws.DefaultBaseBranch, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(currentHeadSha))
+            {
+                isVerificationStale = !string.Equals(
+                    ws.LastVerifiedCommitSha.Trim(),
+                    currentHeadSha.Trim(),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+        }
 
         return new ControlPlaneWorkspaceDetailDto(
             Id: ws.Id,
@@ -220,8 +236,17 @@ public sealed class ControlPlaneQueryService : IControlPlaneQueryService
             InFlightCount: tasks.Count(IsInFlight),
             PendingReviewTaskCount: tasks.Count(TaskBadgeCounter.IsPendingHumanReview),
             WaitingForHumanTaskCount: tasks.Count(IsWaitingForHuman),
-            CreatedAt: ws.CreatedAt);
+            CreatedAt: ws.CreatedAt,
+            Verification: MapVerificationSummary(ws, isVerificationStale));
     }
+
+    private ControlPlaneWorkspaceVerificationSummaryDto MapVerificationSummary(Workspace ws, bool? isVerificationStale) =>
+        new(
+            Status: (ws.LastVerificationStatus ?? WorkspaceVerificationStatus.Unverified).ToString(),
+            VerifiedAtUtc: ws.LastVerifiedAtUtc,
+            VerifiedCommitSha: ws.LastVerifiedCommitSha,
+            Summary: _secretRedactor.Redact(ws.LastVerificationSummary),
+            IsVerificationStale: isVerificationStale);
 
     public async Task<ControlPlaneTasksResponse> GetTasksAsync(ControlPlaneTaskQuery query, CancellationToken cancellationToken)
     {

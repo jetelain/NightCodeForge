@@ -76,6 +76,7 @@ public sealed class ControlPlaneSseStreamResult : IDisposable
 public sealed class ControlPlaneApiClient : IDisposable
 {
     private const string JsonMediaType = "application/json";
+    private const int VerifyHttpTimeoutMarginSeconds = 120;
     private static readonly TimeSpan MaxCancelAfterTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
@@ -533,6 +534,33 @@ public sealed class ControlPlaneApiClient : IDisposable
             ControlPlaneJsonContext.Default.RemoveWorkspaceResponseDto,
             cancellationToken);
 
+    public Task<ControlPlaneApiResult<VerifyWorkspaceResponseDto>> VerifyWorkspaceAsync(
+        int workspaceId,
+        VerifyWorkspaceRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var body = System.Text.Json.JsonSerializer.Serialize(
+            request,
+            ControlPlaneJsonContext.Default.VerifyWorkspaceRequestDto);
+        TimeSpan? timeoutOverride = null;
+        if (request.TimeoutSeconds.HasValue && LongOperationTimeoutOverride == LongOperationTimeout)
+        {
+            var computed = TimeSpan.FromSeconds((request.TimeoutSeconds.Value * 2L) + VerifyHttpTimeoutMarginSeconds);
+            if (computed > LongOperationTimeoutOverride)
+            {
+                timeoutOverride = computed;
+            }
+        }
+
+        return SendLongOperationAsync(
+            HttpMethod.Post,
+            $"/api/v1/workspaces/{workspaceId}/verify",
+            jsonBody: body,
+            ControlPlaneJsonContext.Default.VerifyWorkspaceResponseDto,
+            cancellationToken,
+            timeoutOverride);
+    }
+
     public Task<ControlPlaneApiResult<SettingsResponseDto>> GetSettingsAsync(
         string section,
         int? workspaceId,
@@ -709,7 +737,8 @@ public sealed class ControlPlaneApiClient : IDisposable
         string relativePath,
         string? jsonBody,
         JsonTypeInfo<TResponse> responseTypeInfo,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeoutOverride = null)
     {
         var url = $"{_baseUrl}{relativePath}";
         using var request = new HttpRequestMessage(method, url);
@@ -724,7 +753,7 @@ public sealed class ControlPlaneApiClient : IDisposable
             request.Headers.TryAddWithoutValidation(ControlPlaneHeaders.Actor, _actorHeader);
         }
 
-        var timeout = LongOperationTimeoutOverride;
+        var timeout = timeoutOverride ?? LongOperationTimeoutOverride;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(timeout);
 

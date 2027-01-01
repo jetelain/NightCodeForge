@@ -49,6 +49,13 @@ public sealed record ControlPlaneCompactTaskDto(
 public sealed record ControlPlaneWorkspacesResponse(
     [property: JsonPropertyName("workspaces")] IReadOnlyList<ControlPlaneWorkspaceSummaryDto> Workspaces);
 
+public sealed record ControlPlaneWorkspaceVerificationSummaryDto(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("verifiedAtUtc")] DateTime? VerifiedAtUtc,
+    [property: JsonPropertyName("verifiedCommitSha")] string? VerifiedCommitSha,
+    [property: JsonPropertyName("summary")] string? Summary,
+    [property: JsonPropertyName("isVerificationStale")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? IsVerificationStale = null);
+
 public sealed record ControlPlaneWorkspaceSummaryDto(
     [property: JsonPropertyName("id")] int Id,
     [property: JsonPropertyName("name")] string Name,
@@ -61,7 +68,8 @@ public sealed record ControlPlaneWorkspaceSummaryDto(
     [property: JsonPropertyName("statusCounts")] IReadOnlyDictionary<string, int> StatusCounts,
     [property: JsonPropertyName("inFlightCount")] int InFlightCount,
     [property: JsonPropertyName("pendingReviewTaskCount")] int PendingReviewTaskCount,
-    [property: JsonPropertyName("waitingForHumanTaskCount")] int WaitingForHumanTaskCount);
+    [property: JsonPropertyName("waitingForHumanTaskCount")] int WaitingForHumanTaskCount,
+    [property: JsonPropertyName("verification")] ControlPlaneWorkspaceVerificationSummaryDto? Verification = null);
 
 public sealed record ControlPlaneWorkspaceDetailDto(
     [property: JsonPropertyName("id")] int Id,
@@ -86,7 +94,8 @@ public sealed record ControlPlaneWorkspaceDetailDto(
     [property: JsonPropertyName("inFlightCount")] int InFlightCount,
     [property: JsonPropertyName("pendingReviewTaskCount")] int PendingReviewTaskCount,
     [property: JsonPropertyName("waitingForHumanTaskCount")] int WaitingForHumanTaskCount,
-    [property: JsonPropertyName("createdAt")] DateTime CreatedAt);
+    [property: JsonPropertyName("createdAt")] DateTime CreatedAt,
+    [property: JsonPropertyName("verification")] ControlPlaneWorkspaceVerificationSummaryDto? Verification = null);
 
 public sealed record ControlPlaneWorkspaceGitHubSummaryDto(
     [property: JsonPropertyName("enabled")] bool Enabled,

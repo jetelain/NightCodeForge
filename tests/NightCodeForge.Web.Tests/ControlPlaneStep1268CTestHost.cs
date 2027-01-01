@@ -35,6 +35,7 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
     public Mock<ITaskRepository> TaskRepo { get; } = new();
     public Mock<IWorkspaceProvisioningService> ProvisioningService { get; } = new();
     public Mock<IWorkspaceLifecycleService> LifecycleService { get; } = new();
+    public Mock<IWorkspaceVerificationService> VerificationService { get; } = new();
     public Mock<IControlPlaneQueryService> QueryService { get; } = new();
     public Mock<ILlmConfigurationWriter> LlmConfigWriter { get; } = new();
     public Mock<ILlmWorkerConcurrencyManager> ConcurrencyManager { get; } = new();
@@ -112,6 +113,7 @@ internal sealed class ControlPlaneStep1268CTestHost : IAsyncDisposable
 
         builder.Services.AddSingleton(ctx.ProvisioningService.Object);
         builder.Services.AddSingleton(ctx.LifecycleService.Object);
+        builder.Services.AddSingleton(ctx.VerificationService.Object);
         builder.Services.AddSingleton(ctx.LlmConfigWriter.Object);
         builder.Services.AddSingleton(ctx.ConcurrencyManager.Object);
         builder.Services.AddSingleton(ctx.SecurityOptionsWriter.Object);

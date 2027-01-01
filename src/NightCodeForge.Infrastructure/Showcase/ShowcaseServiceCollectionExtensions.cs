@@ -88,6 +88,9 @@ public static class ShowcaseServiceCollectionExtensions
         services.RemoveAll<IGitWorkspaceManager>();
         services.AddSingleton<IGitWorkspaceManager, ShowcaseGitWorkspaceManager>();
 
+        services.RemoveAll<IWorkspaceVerificationService>();
+        services.AddScoped<IWorkspaceVerificationService, ShowcaseWorkspaceVerificationService>();
+
         services.RemoveAll<IGitHubPullRequestDeliveryService>();
         services.AddScoped<IGitHubPullRequestDeliveryService, ShowcaseGitHubPullRequestDeliveryService>();
 

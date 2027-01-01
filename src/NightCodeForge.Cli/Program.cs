@@ -1499,7 +1499,7 @@ USAGE:
 
 COMMANDS:
   status [options]                 Show live orchestrator, queue & task snapshot via /api/v1/status
-  workspace <subcommand> [options] List, show, probe, add, update, or remove workspaces via /api/v1/workspaces
+  workspace <subcommand> [options] List, show, probe, add, update, remove, or verify workspaces via /api/v1/workspaces
   config <subcommand> [options]    Show, set, export, or declaratively apply settings via /api/v1/settings
   memory <subcommand> [options]    List, show, set, or delete workspace memory via /api/v1/workspaces/{id}/memory
   triage [options]                 Run or cancel Stage 0 untrusted triage via /api/v1/workspaces/{id}/triage
@@ -1730,6 +1730,7 @@ CONNECTION OPTIONS:
   ncf workspace add <path> [--name <name>] [--branch <branch>] [--mode container|wsl|host] [--emoji <emoji>] [--color <hex>] [--build-timeout <sec>] [--test-timeout <sec>] [--init-git] [--json]
   ncf workspace update <id|name> [--name ...] [--path ...] [--branch ...] [--mode ...] [--emoji ...] [--color ...] [--build-timeout ...] [--test-timeout ...] [--container-image ...] [--json]
   ncf workspace remove <id|name> --confirm [--json]
+  ncf workspace verify [<id|name>] [--skip-tests] [--timeout <sec>] [--json] [connection options]
 
 CONNECTION OPTIONS:
   --install-dir <path>             Explicit NightCodeForge installation directory

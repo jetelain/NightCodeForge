@@ -1,0 +1,223 @@
+@namespace NightCodeForge.Web.Components.Workspaces
+@using NightCodeForge.Core.Domain
+@using NightCodeForge.Core.Interfaces
+@using NightCodeForge.Web.Services
+@inject IWorkspaceVerificationUiService VerificationUiService
+@inject ToastService ToastService
+
+<div class="ws-verify-panel" id="@(IsPostProvisioning ? "wizard-verify-panel" : "ws-verify-panel")">
+    <div class="ws-verify-header">
+        <div class="ws-verify-title-group">
+            <span class="ws-verify-icon">🧪</span>
+            <div>
+                <div class="ws-verify-title-row">
+                    <strong class="ws-verify-title">Sandbox Build &amp; Test Verification</strong>
+                    <span class="forge-badge @Badge.BadgeCssClass ws-verify-status-badge" id="@StatusBadgeId">
+                        @Badge.Icon @Badge.Label
+                    </span>
+                    @if (Badge.IsStale)
+                    {
+                        <span class="forge-badge badge-amber ws-verify-stale-badge" id="ws-verify-stale-badge" title="Base branch HEAD has moved since the last verification run.">
+                            Stale
+                        </span>
+                    }
+                </div>
+                <span class="ws-verify-subtitle">
+                    Non-destructive 4-phase smoke check inside an isolated throwaway <code>verify</code> worktree and <code>-verify</code> container.
+                </span>
+            </div>
+        </div>
+        <div class="ws-verify-actions">
+            <label class="ws-verify-skip-label">
+                <input type="checkbox" id="@SkipTestsCheckboxId" @bind="_skipTests" disabled="@_isRunning" />
+                <span>Skip tests</span>
+            </label>
+            <button type="button"
+                    id="@TriggerButtonId"
+                    class="forge-btn forge-btn-outline ws-verify-trigger-btn"
+                    @onclick="RunVerificationAsync"
+                    disabled="@(_isRunning || Workspace == null)">
+                @if (_isRunning)
+                {
+                    <span class="forge-spinner ws-verify-spinner" aria-hidden="true"></span>
+                    <span>Verifying...</span>
+                }
+                else
+                {
+                    <span>@(IsPostProvisioning ? "🧪 Verify Build & Tests Now" : "🧪 Verify Sandbox Build & Tests")</span>
+                }
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Badge.TimestampText) || !string.IsNullOrWhiteSpace(Badge.ShortCommitSha))
+    {
+        <div class="ws-verify-meta font-mono" id="ws-verify-meta">
+            @if (!string.IsNullOrWhiteSpace(Badge.ShortCommitSha))
+            {
+                <span>Commit: @Badge.ShortCommitSha</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(Badge.TimestampText))
+            {
+                <span>Verified: @Badge.TimestampText</span>
+            }
+            @if (!string.IsNullOrWhiteSpace(Badge.Summary))
+            {
+                <span class="ws-verify-meta-summary">@Badge.Summary</span>
+            }
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(_errorMessage))
+    {
+        <div class="ws-verify-error" id="ws-verify-error" role="alert">
+            ⚠️ @_errorMessage
+        </div>
+    }
+
+    @if (_latestResult != null)
+    {
+        <div class="ws-verify-results" id="ws-verify-results">
+            <div class="ws-verify-result-meta font-mono">
+                <span>Duration: @WorkspaceVerificationUiHelper.FormatDuration(_latestResult.TotalDurationMs)</span>
+                @if (!string.IsNullOrWhiteSpace(_latestResult.ContainerImage))
+                {
+                    <span>Image: @_latestResult.ContainerImage</span>
+                }
+                @if (_latestResult.TestSummary != null)
+                {
+                    <span>Tests: @_latestResult.TestSummary.Passed/@_latestResult.TestSummary.Total passed</span>
+                }
+            </div>
+
+            <div class="ws-verify-phases">
+                @foreach (var phase in _latestResult.Phases)
+                {
+                    <div class="ws-verify-phase-row">
+                        <div class="ws-verify-phase-header">
+                            <div class="ws-verify-phase-left">
+                                <span class="forge-badge @WorkspaceVerificationUiHelper.GetPhaseBadgeClass(phase.Status) ws-verify-phase-badge">
+                                    @WorkspaceVerificationUiHelper.GetPhaseIcon(phase.Status) @phase.Status
+                                </span>
+                                <strong class="ws-verify-phase-name">@phase.Name</strong>
+                            </div>
+                            <span class="font-mono ws-verify-phase-duration">
+                                @WorkspaceVerificationUiHelper.FormatDuration(phase.DurationMs)
+                                @if (phase.ExitCode.HasValue)
+                                {
+                                    <span> · exit @phase.ExitCode.Value</span>
+                                }
+                            </span>
+                        </div>
+                        <div class="ws-verify-phase-summary">@phase.Summary</div>
+                        @if (!string.IsNullOrWhiteSpace(phase.StderrTail))
+                        {
+                            <pre class="ws-verify-tail font-mono">@phase.StderrTail</pre>
+                        }
+                        else if (phase.Status == WorkspaceVerificationPhaseStatus.Failed && !string.IsNullOrWhiteSpace(phase.StdoutTail))
+                        {
+                            <pre class="ws-verify-tail font-mono">@phase.StdoutTail</pre>
+                        }
+                    </div>
+                }
+            </div>
+
+            @if (_latestResult.RemediationHints.Count > 0)
+            {
+                <div class="ws-verify-hints" id="ws-verify-hints">
+                    <strong class="ws-verify-hints-title">Remediation Hints</strong>
+                    <ul class="ws-verify-hints-list">
+                        @foreach (var hint in _latestResult.RemediationHints)
+                        {
+                            <li>@hint</li>
+                        }
+                    </ul>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public Workspace? Workspace { get; set; }
+    [Parameter] public bool IsPostProvisioning { get; set; }
+    [Parameter] public bool CheckStalenessOnLoad { get; set; }
+
+    private bool _isRunning;
+    private bool _skipTests;
+    private bool _isStale;
+    private string? _errorMessage;
+    private int _lastCheckedWorkspaceId;
+    private WorkspaceVerificationResult? _latestResult;
+
+    private string StatusBadgeId => IsPostProvisioning ? "wizard-verify-status-badge" : "ws-verify-status-badge";
+    private string TriggerButtonId => IsPostProvisioning ? "wizard-verify-btn" : "ws-verify-btn";
+    private string SkipTestsCheckboxId => IsPostProvisioning ? "wizard-verify-skip-tests" : "ws-verify-skip-tests";
+
+    private WorkspaceVerificationBadgeModel Badge =>
+        _latestResult != null
+            ? WorkspaceVerificationUiHelper.BuildBadge(
+                _latestResult.Status,
+                _latestResult.VerifiedAtUtc,
+                _latestResult.VerifiedCommitSha,
+                _latestResult.Summary,
+                isStale: false)
+            : Workspace != null
+                ? WorkspaceVerificationUiHelper.BuildBadge(Workspace, _isStale)
+                : WorkspaceVerificationUiHelper.BuildBadge(null, null, null, null);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var currentWorkspaceId = Workspace?.Id ?? 0;
+        if (currentWorkspaceId != _lastCheckedWorkspaceId)
+        {
+            _lastCheckedWorkspaceId = currentWorkspaceId;
+            _latestResult = null;
+            _errorMessage = null;
+            _isStale = false;
+
+            if (CheckStalenessOnLoad && Workspace != null)
+            {
+                var capturedId = currentWorkspaceId;
+                var stale = await VerificationUiService.CheckIsStaleAsync(Workspace);
+                if ((Workspace?.Id ?? 0) == capturedId)
+                {
+                    _isStale = stale == true;
+                }
+            }
+        }
+    }
+
+    private async Task RunVerificationAsync()
+    {
+        if (Workspace == null || _isRunning)
+        {
+            return;
+        }
+
+        _isRunning = true;
+        _errorMessage = null;
+
+        try
+        {
+            _latestResult = await VerificationUiService.VerifyAsync(Workspace.Id, _skipTests);
+            _isStale = false;
+            var level = _latestResult.Status switch
+            {
+                WorkspaceVerificationStatus.Passed => ToastLevel.Success,
+                WorkspaceVerificationStatus.PassedWithWarnings => ToastLevel.Warning,
+                _ => ToastLevel.Error
+            };
+            ToastService.Show($"Verification {_latestResult.Status}", _latestResult.Summary, level);
+        }
+        catch (Exception ex)
+        {
+            _errorMessage = ex.Message;
+            ToastService.Show("Verification Error", ex.Message, ToastLevel.Error);
+        }
+        finally
+        {
+            _isRunning = false;
+        }
+    }
+}

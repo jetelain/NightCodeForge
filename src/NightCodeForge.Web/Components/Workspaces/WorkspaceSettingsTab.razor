@@ -408,6 +408,8 @@
                 @(ws.Ext4MirrorPath ?? "Standard Ext4 Clone Mirror (auto-provisioned)")
             </div>
         </div>
+
+        <WorkspaceVerificationPanel Workspace="@ws" CheckStalenessOnLoad="true" />
     }
     else
     {

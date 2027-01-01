@@ -40,6 +40,7 @@ public class WorkspaceSettingsTabVisualIdentityTests : BunitContext, IDisposable
         var bundledProvider = new BundledSkillsProvider();
         var factory = new WorkspaceSkillsServiceFactory(skillsService, bundledProvider, NullLogger<WorkspaceSkillsService>.Instance);
         Services.AddSingleton<IWorkspaceSkillsServiceFactory>(factory);
+        Services.AddSingleton(Mock.Of<IWorkspaceVerificationUiService>());
     }
 
     public new void Dispose()

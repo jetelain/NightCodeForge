@@ -134,6 +134,7 @@ public class SettingsComponentTests : BunitContext, IDisposable
         Services.AddSingleton<ILlmGatewayService>(_gatewayService);
         Services.AddSingleton<IWslMetadataService>(_wslService);
         Services.AddSingleton<IGitMirrorSyncService>(_mirrorService);
+        Services.AddSingleton(Mock.Of<IWorkspaceVerificationUiService>());
         Services.AddMemoryCache();
         Services.AddSingleton<ILlmContextWindowCache, NightCodeForge.Infrastructure.Inference.LlmContextWindowCache>();
         Services.AddSingleton<ILlmConfigurationWriter>(_configWriter);

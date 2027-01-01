@@ -123,6 +123,7 @@ try
     builder.Services.AddScoped<IWorkspaceProvisioningService, WorkspaceProvisioningService>();
     builder.Services.AddScoped<IWorkspaceIntakeUiService, WorkspaceIntakeUiService>();
     builder.Services.AddScoped<IWorkspaceTemplateUiService, WorkspaceTemplateUiService>();
+    builder.Services.AddScoped<IWorkspaceVerificationUiService, WorkspaceVerificationUiService>();
     builder.Services.AddScoped<ReviewCommentStateService>();
     builder.Services.AddScoped<ReviewViewedStateService>();
     builder.Services.AddScoped<ITaskReviewService, TaskReviewService>();

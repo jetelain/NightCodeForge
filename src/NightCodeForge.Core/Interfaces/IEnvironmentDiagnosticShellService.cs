@@ -104,6 +104,10 @@ public interface IEnvironmentDiagnosticShellService
         EnvironmentDiagnosticTarget target,
         CancellationToken cancellationToken = default);
 
+    Task<IReadOnlyList<EnvironmentDoctorCheckItem>> RunEnvironmentDoctorForScopeAsync(
+        SandboxScopeDescriptor scope,
+        CancellationToken cancellationToken = default);
+
     Task RecreateEnvironmentContainerAsync(
         EnvironmentDiagnosticTarget target,
         CancellationToken cancellationToken = default);

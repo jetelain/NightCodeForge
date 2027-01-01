@@ -131,9 +131,22 @@ public static partial class GitWorktreeMetadataSanitizer
         int taskId,
         IWorkspacePathResolver pathResolver,
         ILogger logger,
+        string? wslDistribution = null) =>
+        UnlockWorktreesByDirectoryName(canonicalRepoPath, $"task-{taskId}", pathResolver, logger, wslDistribution);
+
+    /// <summary>
+    /// Removes the <c>locked</c> guard file from administrative worktree metadata matching <paramref name="worktreeDirName"/>.
+    /// </summary>
+    /// <returns>The number of lock files removed.</returns>
+    public static int UnlockWorktreesByDirectoryName(
+        string canonicalRepoPath,
+        string worktreeDirName,
+        IWorkspacePathResolver pathResolver,
+        ILogger logger,
         string? wslDistribution = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(canonicalRepoPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(worktreeDirName);
         ArgumentNullException.ThrowIfNull(pathResolver);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -150,13 +163,13 @@ public static partial class GitWorktreeMetadataSanitizer
             return 0;
         }
 
-        var taskDirName = $"task-{taskId}";
+        var targetDirName = worktreeDirName.Trim();
         var unlockedCount = 0;
 
         foreach (var subDir in Directory.EnumerateDirectories(worktreesDir))
         {
             var entryName = Path.GetFileName(subDir);
-            var isMatch = string.Equals(entryName, taskDirName, StringComparison.OrdinalIgnoreCase);
+            var isMatch = string.Equals(entryName, targetDirName, StringComparison.OrdinalIgnoreCase);
 
             if (!isMatch)
             {
@@ -164,8 +177,8 @@ public static partial class GitWorktreeMetadataSanitizer
                 if (!string.IsNullOrEmpty(currentGitDir))
                 {
                     var normalizedGitDir = currentGitDir.Replace('\\', '/').TrimEnd('/');
-                    isMatch = normalizedGitDir.EndsWith($"/{taskDirName}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase) ||
-                              normalizedGitDir.Equals($"{taskDirName}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase);
+                    isMatch = normalizedGitDir.EndsWith($"/{targetDirName}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase) ||
+                              normalizedGitDir.Equals($"{targetDirName}/{GitDirectoryName}", StringComparison.OrdinalIgnoreCase);
                 }
             }
 
@@ -191,7 +204,7 @@ public static partial class GitWorktreeMetadataSanitizer
 
             File.Delete(lockFilePath);
             unlockedCount++;
-            logger.LogDebug("Removed worktree lock file '{LockFilePath}' for task #{TaskId}.", lockFilePath, taskId);
+            logger.LogDebug("Removed worktree lock file '{LockFilePath}' for worktree '{WorktreeDirName}'.", lockFilePath, targetDirName);
         }
 
         return unlockedCount;

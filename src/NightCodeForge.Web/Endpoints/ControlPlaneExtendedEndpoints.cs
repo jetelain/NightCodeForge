@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using NightCodeForge.Core.Concurrency;
 using NightCodeForge.Core.Exceptions;
+using NightCodeForge.Core.Interfaces;
 using NightCodeForge.Core.Memory;
 using NightCodeForge.Core.Security;
 using NightCodeForge.Web.Services;
@@ -37,6 +38,7 @@ public static class ControlPlaneExtendedEndpoints
         adminMutatingGroup.MapPost("/workspaces", CreateWorkspaceAsync);
         adminMutatingGroup.MapPatch("/workspaces/{id:int}", UpdateWorkspaceAsync);
         adminMutatingGroup.MapDelete("/workspaces/{id:int}", RemoveWorkspaceAsync);
+        adminMutatingGroup.MapPost("/workspaces/{id:int}/verify", VerifyWorkspaceAsync);
 
         // Settings routes (GET: Read; PATCH: Admin + Standby 409).
         readGroup.MapGet("/settings/{section}", GetGlobalSettingsAsync);
@@ -94,6 +96,58 @@ public static class ControlPlaneExtendedEndpoints
         CancellationToken cancellationToken) =>
         ExecuteAsync(secretRedactor, async () =>
             Results.Ok(await workspaceService.RemoveAsync(id, cancellationToken)));
+
+    private static Task<IResult> VerifyWorkspaceAsync(
+        int id,
+        ControlPlaneVerifyWorkspaceRequest? request,
+        [FromServices] IWorkspaceVerificationService verificationService,
+        [FromServices] ISecretRedactor secretRedactor,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(secretRedactor, async () =>
+        {
+            var effective = request ?? new ControlPlaneVerifyWorkspaceRequest();
+            var result = await verificationService.VerifyWorkspaceAsync(
+                id,
+                new WorkspaceVerificationRequest(effective.SkipTests, effective.TimeoutSeconds),
+                cancellationToken);
+
+            var response = new ControlPlaneVerifyWorkspaceResponse(
+                WorkspaceId: result.WorkspaceId,
+                WorkspaceName: secretRedactor.Redact(result.WorkspaceName) ?? string.Empty,
+                Status: result.Status.ToString(),
+                VerifiedAtUtc: result.VerifiedAtUtc,
+                BaseBranch: result.BaseBranch,
+                VerifiedCommitSha: result.VerifiedCommitSha,
+                ContainerImage: secretRedactor.Redact(result.ContainerImage),
+                ContainerName: secretRedactor.Redact(result.ContainerName),
+                ExecutionMode: result.ExecutionMode,
+                SkipTests: result.SkipTests,
+                TotalDurationMs: result.TotalDurationMs,
+                Summary: secretRedactor.Redact(result.Summary) ?? string.Empty,
+                Phases: result.Phases.Select(p => new ControlPlaneVerificationPhaseDto(
+                    Phase: p.Phase.ToString(),
+                    Name: p.Name,
+                    Status: p.Status.ToString(),
+                    ExitCode: p.ExitCode,
+                    DurationMs: p.DurationMs,
+                    Command: secretRedactor.Redact(p.Command),
+                    Summary: secretRedactor.Redact(p.Summary) ?? string.Empty,
+                    StdoutTail: secretRedactor.Redact(p.StdoutTail),
+                    StderrTail: secretRedactor.Redact(p.StderrTail))).ToList(),
+                TestSummary: result.TestSummary == null
+                    ? null
+                    : new ControlPlaneVerificationTestSummaryDto(
+                        Total: result.TestSummary.Total,
+                        Passed: result.TestSummary.Passed,
+                        Failed: result.TestSummary.Failed,
+                        AllowNoTests: result.TestSummary.AllowNoTests,
+                        UsedFastCategoryFilter: result.TestSummary.UsedFastCategoryFilter),
+                RemediationHints: result.RemediationHints
+                    .Select(h => secretRedactor.Redact(h) ?? string.Empty)
+                    .ToList());
+
+            return Results.Ok(response);
+        });
 
     // ---- Settings ----
 

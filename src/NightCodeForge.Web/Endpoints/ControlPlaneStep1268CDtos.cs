@@ -61,6 +61,47 @@ public sealed record ControlPlaneRemoveWorkspaceResponse(
     [property: JsonPropertyName("removed")] bool Removed,
     [property: JsonPropertyName("message")] string Message);
 
+// ---- Workspace Sandbox Verification DTOs (Step 12.75) ----
+
+public sealed record ControlPlaneVerifyWorkspaceRequest(
+    [property: JsonPropertyName("skipTests")] bool SkipTests = false,
+    [property: JsonPropertyName("timeoutSeconds")] int? TimeoutSeconds = null);
+
+public sealed record ControlPlaneVerificationTestSummaryDto(
+    [property: JsonPropertyName("total")] int Total,
+    [property: JsonPropertyName("passed")] int Passed,
+    [property: JsonPropertyName("failed")] int Failed,
+    [property: JsonPropertyName("allowNoTests")] bool AllowNoTests,
+    [property: JsonPropertyName("usedFastCategoryFilter")] bool UsedFastCategoryFilter);
+
+public sealed record ControlPlaneVerificationPhaseDto(
+    [property: JsonPropertyName("phase")] string Phase,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("exitCode")] int? ExitCode,
+    [property: JsonPropertyName("durationMs")] long DurationMs,
+    [property: JsonPropertyName("command")] string? Command,
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("stdoutTail")] string? StdoutTail,
+    [property: JsonPropertyName("stderrTail")] string? StderrTail);
+
+public sealed record ControlPlaneVerifyWorkspaceResponse(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("workspaceName")] string WorkspaceName,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("verifiedAtUtc")] DateTime VerifiedAtUtc,
+    [property: JsonPropertyName("baseBranch")] string? BaseBranch,
+    [property: JsonPropertyName("verifiedCommitSha")] string? VerifiedCommitSha,
+    [property: JsonPropertyName("containerImage")] string? ContainerImage,
+    [property: JsonPropertyName("containerName")] string? ContainerName,
+    [property: JsonPropertyName("executionMode")] string ExecutionMode,
+    [property: JsonPropertyName("skipTests")] bool SkipTests,
+    [property: JsonPropertyName("totalDurationMs")] long TotalDurationMs,
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("phases")] IReadOnlyList<ControlPlaneVerificationPhaseDto> Phases,
+    [property: JsonPropertyName("testSummary")] ControlPlaneVerificationTestSummaryDto? TestSummary,
+    [property: JsonPropertyName("remediationHints")] IReadOnlyList<string> RemediationHints);
+
 // ---- Secret-Safe Settings DTOs ----
 
 public static class ControlPlaneSettingsSections

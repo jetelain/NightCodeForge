@@ -151,7 +151,9 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
                             continue;
                         }
 
-                        if (!string.IsNullOrEmpty(path) && !worktrees.Contains(path, StringComparer.OrdinalIgnoreCase))
+                        if (!string.IsNullOrEmpty(path) &&
+                            !IsVerificationWorktreePath(path) &&
+                            !worktrees.Contains(path, StringComparer.OrdinalIgnoreCase))
                         {
                             worktrees.Add(path);
                         }
@@ -351,6 +353,13 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         var leaf = trimmed[(trimmed.LastIndexOf('/') + 1)..];
         var match = System.Text.RegularExpressions.Regex.Match(leaf, TaskWorktreeDirectoryPattern);
         return match.Success && int.TryParse(match.Groups[1].Value, out taskId);
+    }
+
+    private static bool IsVerificationWorktreePath(string worktreePath)
+    {
+        var trimmed = worktreePath.Replace('\\', '/').TrimEnd('/');
+        var leaf = trimmed[(trimmed.LastIndexOf('/') + 1)..];
+        return string.Equals(leaf, SandboxScopeDescriptor.VerifyWorktreeDirectoryName, StringComparison.OrdinalIgnoreCase);
     }
 }
 

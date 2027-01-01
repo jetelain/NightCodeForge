@@ -129,6 +129,7 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IConflictResolutionVerifier, ConflictResolutionVerifier>();
         services.TryAddScoped<ITaskWorkspacePreparer, TaskWorkspacePreparer>();
         services.TryAddScoped<IEnvironmentRemediationService, EnvironmentRemediationService>();
+        services.TryAddScoped<IWorkspaceVerificationService, Services.WorkspaceVerificationService>();
         services.TryAddScoped<ITaskPullRequestService, TaskPullRequestService>();
         services.TryAddScoped<ITaskDiskSyncCoordinator, TaskDiskSyncCoordinator>();
         services.TryAddScoped<ITaskMergeAndCascadeCoordinator, TaskMergeAndCascadeCoordinator>();

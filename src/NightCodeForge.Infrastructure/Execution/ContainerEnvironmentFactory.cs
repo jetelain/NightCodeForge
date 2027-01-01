@@ -597,6 +597,10 @@ public class ContainerEnvironmentFactory : IContainerEnvironmentFactory
             SandboxScopeDescriptor.BuildTriageContainerBaseName(baseContainerName),
             SandboxSecurityTier.RestrictedReadOnly);
         await RemoveContainerAsync(workspace, triageContainerName, cancellationToken);
+
+        var verifyContainerName = SandboxScopeDescriptor.BuildVerifyContainerBaseName(baseContainerName);
+        await RemoveContainerAsync(workspace, verifyContainerName, cancellationToken);
+
         await TeardownEgressSidecarIfNeededAsync(BuildDockerTargetOptions(workspace), baseContainerName, taskId: null, SandboxSecurityTier.Standard, cancellationToken);
     }
 

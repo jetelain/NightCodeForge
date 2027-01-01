@@ -46,6 +46,52 @@ public sealed record CompactTaskDto(
 public sealed record WorkspacesResponseDto(
     [property: JsonPropertyName("workspaces")] IReadOnlyList<WorkspaceSummaryDto> Workspaces);
 
+public sealed record WorkspaceVerificationSummaryDto(
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("verifiedAtUtc")] DateTime? VerifiedAtUtc,
+    [property: JsonPropertyName("verifiedCommitSha")] string? VerifiedCommitSha,
+    [property: JsonPropertyName("summary")] string? Summary,
+    [property: JsonPropertyName("isVerificationStale")] bool? IsVerificationStale = null);
+
+public sealed record VerifyWorkspaceRequestDto(
+    [property: JsonPropertyName("skipTests")] bool SkipTests = false,
+    [property: JsonPropertyName("timeoutSeconds")] int? TimeoutSeconds = null);
+
+public sealed record VerificationTestSummaryDto(
+    [property: JsonPropertyName("total")] int Total,
+    [property: JsonPropertyName("passed")] int Passed,
+    [property: JsonPropertyName("failed")] int Failed,
+    [property: JsonPropertyName("allowNoTests")] bool AllowNoTests,
+    [property: JsonPropertyName("usedFastCategoryFilter")] bool UsedFastCategoryFilter);
+
+public sealed record VerificationPhaseDto(
+    [property: JsonPropertyName("phase")] string Phase,
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("exitCode")] int? ExitCode,
+    [property: JsonPropertyName("durationMs")] long DurationMs,
+    [property: JsonPropertyName("command")] string? Command,
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("stdoutTail")] string? StdoutTail,
+    [property: JsonPropertyName("stderrTail")] string? StderrTail);
+
+public sealed record VerifyWorkspaceResponseDto(
+    [property: JsonPropertyName("workspaceId")] int WorkspaceId,
+    [property: JsonPropertyName("workspaceName")] string WorkspaceName,
+    [property: JsonPropertyName("status")] string Status,
+    [property: JsonPropertyName("verifiedAtUtc")] DateTime VerifiedAtUtc,
+    [property: JsonPropertyName("baseBranch")] string? BaseBranch,
+    [property: JsonPropertyName("verifiedCommitSha")] string? VerifiedCommitSha,
+    [property: JsonPropertyName("containerImage")] string? ContainerImage,
+    [property: JsonPropertyName("containerName")] string? ContainerName,
+    [property: JsonPropertyName("executionMode")] string ExecutionMode,
+    [property: JsonPropertyName("skipTests")] bool SkipTests,
+    [property: JsonPropertyName("totalDurationMs")] long TotalDurationMs,
+    [property: JsonPropertyName("summary")] string Summary,
+    [property: JsonPropertyName("phases")] IReadOnlyList<VerificationPhaseDto> Phases,
+    [property: JsonPropertyName("testSummary")] VerificationTestSummaryDto? TestSummary,
+    [property: JsonPropertyName("remediationHints")] IReadOnlyList<string> RemediationHints);
+
 public sealed record WorkspaceSummaryDto(
     [property: JsonPropertyName("id")] int Id,
     [property: JsonPropertyName("name")] string Name,
@@ -58,7 +104,8 @@ public sealed record WorkspaceSummaryDto(
     [property: JsonPropertyName("statusCounts")] IReadOnlyDictionary<string, int> StatusCounts,
     [property: JsonPropertyName("inFlightCount")] int InFlightCount,
     [property: JsonPropertyName("pendingReviewTaskCount")] int PendingReviewTaskCount,
-    [property: JsonPropertyName("waitingForHumanTaskCount")] int WaitingForHumanTaskCount);
+    [property: JsonPropertyName("waitingForHumanTaskCount")] int WaitingForHumanTaskCount,
+    [property: JsonPropertyName("verification")] WorkspaceVerificationSummaryDto? Verification = null);
 
 public sealed record WorkspaceDetailDto(
     [property: JsonPropertyName("id")] int Id,
@@ -83,7 +130,8 @@ public sealed record WorkspaceDetailDto(
     [property: JsonPropertyName("inFlightCount")] int InFlightCount,
     [property: JsonPropertyName("pendingReviewTaskCount")] int PendingReviewTaskCount,
     [property: JsonPropertyName("waitingForHumanTaskCount")] int WaitingForHumanTaskCount,
-    [property: JsonPropertyName("createdAt")] DateTime CreatedAt);
+    [property: JsonPropertyName("createdAt")] DateTime CreatedAt,
+    [property: JsonPropertyName("verification")] WorkspaceVerificationSummaryDto? Verification = null);
 
 public sealed record WorkspaceGitHubSummaryDto(
     [property: JsonPropertyName("enabled")] bool Enabled,
