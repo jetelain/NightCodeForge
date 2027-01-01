@@ -20,6 +20,8 @@ public class GitMirrorSyncService : IGitMirrorSyncService
     private const string HostHygieneCommitMessage = "chore: configure cross-platform Git hygiene for NightCodeForge";
     private const string WslExecutable = "wsl.exe";
     private const string WslRootUser = "root";
+    private const string LocalHeadsRefPrefix = "refs/heads/";
+    private const string ForEachRefFormatArg = "--format=%(refname:short)";
     private const int WslDirectoryProbeTimeoutSeconds = 5;
     private const int WslDirectoryDeleteTimeoutSeconds = 30;
 
@@ -812,6 +814,20 @@ public class GitMirrorSyncService : IGitMirrorSyncService
         ArgumentException.ThrowIfNullOrWhiteSpace(mirrorRepoPath);
 
         var branchName = $"feature/task-{taskId}";
+        if (!await LocalBranchExistsAsync(mirrorRepoPath, branchName, wslDistribution, cancellationToken))
+        {
+            _logger.LogDebug(
+                "Skipping push of '{BranchName}' from mirror '{MirrorRepoPath}' to host-origin because the local branch does not exist yet.",
+                branchName,
+                mirrorRepoPath);
+
+            return new GitSyncResult(
+                Success: true,
+                FallbackUsed: false,
+                BranchPushed: string.Empty,
+                WarningMessage: null);
+        }
+
         _logger.LogInformation("Pushing branch '{BranchName}' from mirror to host-origin", branchName);
 
         try
@@ -960,6 +976,34 @@ public class GitMirrorSyncService : IGitMirrorSyncService
                     $"Primary push failed: {ex.StandardError}\nFallback push failed: {fallbackEx.Message}");
             }
         }
+    }
+
+    private async Task<bool> LocalBranchExistsAsync(
+        string mirrorRepoPath,
+        string branchName,
+        string? wslDistribution,
+        CancellationToken cancellationToken)
+    {
+        string[] args = ["for-each-ref", ForEachRefFormatArg, $"{LocalHeadsRefPrefix}{branchName}"];
+        var result = await ExecuteGitAsync(
+            mirrorRepoPath,
+            args,
+            wslDistribution,
+            cancellationToken: cancellationToken);
+
+        if (result.ExitCode != 0)
+        {
+            throw new GitCommandException(
+                mirrorRepoPath,
+                args,
+                result.ExitCode,
+                result.StandardOutput,
+                result.StandardError);
+        }
+
+        return result.StandardOutput
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(line => string.Equals(line, branchName, StringComparison.Ordinal));
     }
 
     private int ResolveCloneTimeoutSeconds() =>

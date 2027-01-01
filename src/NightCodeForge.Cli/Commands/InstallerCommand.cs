@@ -139,10 +139,15 @@ public sealed class InstallerCommand
             return await _processController.RunAttachedAsync(executable, installRoot, cancellationToken).ConfigureAwait(false);
         }
 
-        if (!_processController.TryStartDetached(executable, installRoot, out var pid, out var error))
+        if (!_processController.TryStartDetached(executable, installRoot, out var pid, out var warning, out var error))
         {
             writeError($"[ncf] {error ?? "Failed to launch NightCodeForge Installer."}");
             return ServerConstants.ExitCodeFailure;
+        }
+
+        if (!string.IsNullOrWhiteSpace(warning))
+        {
+            writeError($"[ncf] Warning: {warning}");
         }
 
         writeLine($"Launched NightCodeForge Installer (PID {pid?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown"}).");

@@ -117,7 +117,9 @@ public class DiffGuardEndpointResolver : IDiffGuardEndpointResolver
         {
             var family = ModelFamilyNormalizer.ExtractFamily(selectedJudgeModel);
             familyWarning =
-                $"DiffGuard LLM judge model '{selectedJudgeModel}' shares base model family '{family}' with implementation model '{implementationModelId}'. Consider configuring a distinct model family for cross-model review.";
+                $"DiffGuard LLM judge model '{selectedJudgeModel}' shares base model family '{family}' with implementation model '{implementationModelId}'. " +
+                "To restore cross-family review independence, update Guardrail.ExplicitJudgeModelId or Guardrail.PreferredJudgeModels in Security Settings, " +
+                $"or switch the {StandardStageIds.Implementation} stage agent profile to a model from a different family.";
             _logger.LogWarning("{Warning}", familyWarning);
         }
 

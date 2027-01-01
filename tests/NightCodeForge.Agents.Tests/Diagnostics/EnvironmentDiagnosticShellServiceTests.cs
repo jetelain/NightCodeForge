@@ -914,6 +914,48 @@ public class EnvironmentDiagnosticShellServiceTests
         Assert.Contains("sdkmanager missing", tools.Summary);
     }
 
+    [Theory]
+    [InlineData("RO", "RW", "RW", "RW", DoctorCheckStatus.Passed, "/cache/pnpm=RO (fallback /tmp/ncf-pnpm-store=RW ready)")]
+    [InlineData("RW", "RW", "RO", "RW", DoctorCheckStatus.Passed, "/cache/npm=RO (fallback /tmp/ncf-npm-cache=RW ready)")]
+    [InlineData("RO", "RO", "RW", "RW", DoctorCheckStatus.Warning, "/cache/pnpm=RO")]
+    [InlineData("RW", "RW", "RO", "MISSING", DoctorCheckStatus.Warning, "/cache/npm=RO")]
+    public void EnvironmentDoctorProbe_ParseStorage_HandlesReadOnlyCacheFallbacks(
+        string pnpmState,
+        string pnpmFallbackState,
+        string npmState,
+        string npmFallbackState,
+        DoctorCheckStatus expectedStatus,
+        string expectedSummaryFragment)
+    {
+        var table = new SandboxMountTable(
+            "/workspace",
+            [new VirtualMountEntry("workspace", "/workspace", "/repo", "/repo", isReadOnly: false)]);
+        var scope = new SandboxScopeDescriptor(
+            SandboxScopeKind.WorkspaceClone,
+            ExecutionMode.ContainerSandbox,
+            SandboxSecurityTier.Standard,
+            table,
+            workspaceId: 7);
+
+        var output = $"""
+            ===NCF_DOC:TMP_CACHES===
+            DIR|/tmp|RW
+            DIR|/cache/nuget|RW
+            DIR|/cache/npm|{npmState}
+            DIR|/tmp/ncf-npm-cache|{npmFallbackState}
+            DIR|/cache/pnpm|{pnpmState}
+            DIR|/tmp/ncf-pnpm-store|{pnpmFallbackState}
+            DIR|/cache/cargo|RW
+            DIR|/cache/ms-playwright|RW
+            """;
+
+        var items = EnvironmentDoctorProbe.ParseOutput(output, string.Empty, 0, scope, ExecutionTier.ContainerSandbox);
+        var storage = Assert.Single(items, c => c.Category == "Storage");
+
+        Assert.Equal(expectedStatus, storage.Status);
+        Assert.Contains(expectedSummaryFragment, storage.Summary, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task RunEnvironmentDoctorAsync_WslSingleBinaryAcpWithoutGemini_AndImageFreshnessAndCargoAndWorkloads()
     {

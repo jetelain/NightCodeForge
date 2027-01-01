@@ -129,6 +129,7 @@ public sealed class CliServerAndWebTests : IDisposable
         public List<ServerProcessInfo> WebProcesses { get; } = [];
         public bool StartDetachedResult { get; set; } = true;
         public int? SpawnedPid { get; set; } = 9001;
+        public string? StartWarning { get; set; }
         public string? StartError { get; set; }
         public bool SpawnedProcessExited { get; set; }
         public int AttachedExitCode { get; set; }
@@ -158,10 +159,11 @@ public sealed class CliServerAndWebTests : IDisposable
             return info is not null;
         }
 
-        public bool TryStartDetached(ResolvedExecutable executable, string workingDirectory, out int? processId, out string? error)
+        public bool TryStartDetached(ResolvedExecutable executable, string workingDirectory, out int? processId, out string? warning, out string? error)
         {
             DetachedCalls.Add(executable);
             processId = SpawnedPid;
+            warning = StartWarning;
             error = StartError;
             return StartDetachedResult;
         }
@@ -609,6 +611,54 @@ public sealed class CliServerAndWebTests : IDisposable
         stdout.Clear();
         Assert.Equal(0, await liveCmd.ExecuteAsync(new ServerOptions { Subcommand = ServerSubcommand.Start, InstallDir = root, TimeoutSeconds = 5 }, stdout.Add, stderr.Add, CancellationToken.None));
         Assert.Contains("http://localhost:5333", health.ProbedUrls);
+    }
+
+    [Fact]
+    public async Task ServerCommand_Start_EmitsDetachedWarningInBothNoWaitAndWaitForHealthyPaths_WithoutFailingStartup()
+    {
+        var root = CreateInstallRoot("srv-start-warning");
+        File.WriteAllText(Path.Combine(root, "NightCodeForge.Web.dll"), "stub");
+
+        var health = new FakeHealthClient();
+        health.ProbeQueue.Enqueue(new(false, false, null, "not started"));
+
+        var procs = new FakeProcessController
+        {
+            StartDetachedResult = true,
+            SpawnedPid = 7777,
+            StartWarning = WindowsDetachedProcessLauncher.JobBreakawayWarningMessage
+        };
+
+        var cmd = new ServerCommand(new StubLivenessChecker(_ => false), health, procs, new ServerLogTailer(), TimeProvider.System, _ => null, root, null);
+        var stdout = new List<string>();
+        var stderr = new List<string>();
+
+        // 1. --no-wait path emits warning to stderr and exits 0
+        var noWaitExit = await cmd.ExecuteAsync(
+            new ServerOptions { Subcommand = ServerSubcommand.Start, InstallDir = root, NoWait = true },
+            stdout.Add,
+            stderr.Add,
+            CancellationToken.None);
+
+        Assert.Equal(0, noWaitExit);
+        Assert.Contains(stderr, l => l.StartsWith("[ncf] Warning: ", StringComparison.Ordinal) && l.Contains("--foreground", StringComparison.Ordinal));
+        Assert.Contains(stdout, l => l.Contains("PID 7777", StringComparison.Ordinal));
+
+        // 2. wait-for-healthy path emits warning to stderr and exits 0 once healthy
+        stdout.Clear();
+        stderr.Clear();
+        health.ProbeQueue.Enqueue(new(false, false, null, "not started"));
+        health.ProbeQueue.Enqueue(new(true, true, new ServerHealthResponse(true, "Active", "boot-warn"), null));
+
+        var waitExit = await cmd.ExecuteAsync(
+            new ServerOptions { Subcommand = ServerSubcommand.Start, InstallDir = root, TimeoutSeconds = 5 },
+            stdout.Add,
+            stderr.Add,
+            CancellationToken.None);
+
+        Assert.Equal(0, waitExit);
+        Assert.Contains(stderr, l => l.StartsWith("[ncf] Warning: ", StringComparison.Ordinal) && l.Contains("JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE", StringComparison.Ordinal));
+        Assert.Contains(stdout, l => l.Contains("running and healthy", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

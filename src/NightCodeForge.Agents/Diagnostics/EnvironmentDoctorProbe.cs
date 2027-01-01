@@ -730,6 +730,7 @@ internal static partial class EnvironmentDoctorProbe
 
         var tmpState = entries.GetValueOrDefault("/tmp", "MISSING");
         var warnings = new List<string>();
+        var infoNotes = new List<string>();
         var failures = new List<string>();
 
         if (tmpState == "MISSING")
@@ -779,6 +780,12 @@ internal static partial class EnvironmentDoctorProbe
                     entries.TryGetValue(fallbackPath, out var fbState) &&
                     fbState == "RW")
                 {
+                    if (state == "RO")
+                    {
+                        infoNotes.Add($"{path}={state} (fallback {fallbackPath}=RW ready)");
+                        return;
+                    }
+
                     warnings.Add($"{path}={state} (fallback {fallbackPath}=RW ready)");
                     return;
                 }
@@ -800,9 +807,13 @@ internal static partial class EnvironmentDoctorProbe
         var summary = status switch
         {
             DoctorCheckStatus.Passed => effectiveTier == ExecutionTier.ContainerSandbox
-                ? "/tmp and package caches (/cache/nuget, /cache/npm, /cache/pnpm, /cache/cargo, /cache/ms-playwright) are writable."
+                ? (infoNotes.Count > 0
+                    ? $"/tmp and package caches are writable (fallback active: {string.Join(", ", infoNotes)})."
+                    : "/tmp and package caches (/cache/nuget, /cache/npm, /cache/pnpm, /cache/cargo, /cache/ms-playwright) are writable.")
                 : "Temporary storage is writable.",
-            DoctorCheckStatus.Warning => $"Storage warnings: {string.Join(", ", warnings)}.",
+            DoctorCheckStatus.Warning => infoNotes.Count > 0
+                ? $"Storage warnings: {string.Join(", ", warnings)}; fallback active: {string.Join(", ", infoNotes)}."
+                : $"Storage warnings: {string.Join(", ", warnings)}.",
             _ => $"Storage failures: {string.Join(", ", failures.Concat(warnings))}."
         };
 

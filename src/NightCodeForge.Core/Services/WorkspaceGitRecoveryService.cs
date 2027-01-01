@@ -82,10 +82,11 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
         if (workspace.Id > 0)
         {
             var workspaceTasks = await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken);
-            foreach (var task in workspaceTasks.Where(t => t.Status is TaskOverallStatus.Open
-                                                            or TaskOverallStatus.Reviewed
-                                                            or TaskOverallStatus.Implemented
-                                                            or TaskOverallStatus.Ready))
+            foreach (var task in workspaceTasks.Where(t => t.HasExecutionRun &&
+                                                            t.Status is TaskOverallStatus.Open
+                                                                or TaskOverallStatus.Reviewed
+                                                                or TaskOverallStatus.Implemented
+                                                                or TaskOverallStatus.Ready))
             {
                 taskIdsToNormalize.Add(task.Id);
             }
@@ -169,9 +170,10 @@ public class WorkspaceGitRecoveryService : IWorkspaceGitRecoveryService
             try
             {
                 var activeTasks = await _taskRepository.GetByWorkspaceIdAsync(workspace.Id, cancellationToken);
-                foreach (var task in activeTasks.Where(t => t.Status == TaskOverallStatus.Open ||
-                                                           t.Status == TaskOverallStatus.Reviewed ||
-                                                           t.Status == TaskOverallStatus.Implemented))
+                foreach (var task in activeTasks.Where(t => t.HasExecutionRun &&
+                                                            t.Status is TaskOverallStatus.Open
+                                                                or TaskOverallStatus.Reviewed
+                                                                or TaskOverallStatus.Implemented))
                 {
                     var taskWorktree = !string.IsNullOrWhiteSpace(workspace.WslDistribution)
                         ? _pathResolver.GetAgentWorktreePath(workspace.Id, task.Id, workspace.WslDistribution)

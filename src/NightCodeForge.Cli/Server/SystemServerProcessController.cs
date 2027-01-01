@@ -202,12 +202,24 @@ public sealed class SystemServerProcessController : IServerProcessController
         ResolvedExecutable executable,
         string workingDirectory,
         out int? processId,
+        out string? warning,
         out string? error)
     {
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
 
+        if (OperatingSystem.IsWindows())
+        {
+            return WindowsDetachedProcessLauncher.TryStartDetached(
+                executable,
+                workingDirectory,
+                out processId,
+                out warning,
+                out error);
+        }
+
         processId = null;
+        warning = null;
         error = null;
 
         try

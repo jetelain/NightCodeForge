@@ -183,10 +183,15 @@ public sealed class ServerCommand
                 return await _processController.RunAttachedAsync(executable, instance.InstallRoot, cancellationToken).ConfigureAwait(false);
             }
 
-            if (!_processController.TryStartDetached(executable, instance.InstallRoot, out spawnedPid, out var startError))
+            if (!_processController.TryStartDetached(executable, instance.InstallRoot, out spawnedPid, out var startWarning, out var startError))
             {
                 writeError($"[ncf] {startError ?? "Failed to spawn NightCodeForge server process."}");
                 return ServerConstants.ExitCodeFailure;
+            }
+
+            if (!string.IsNullOrWhiteSpace(startWarning))
+            {
+                writeError($"[ncf] Warning: {startWarning}");
             }
 
             modeLabel = executable.IsLauncher ? "launcher" : "web host";

@@ -446,6 +446,102 @@ public class GitMirrorSyncServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task PushToHostAsync_WhenLocalBranchDoesNotExist_SkipsCleanlyWithoutFallbackAlertOrWarningLogs()
+    {
+        // Arrange
+        await _syncService.InitializeMirrorAsync(_workspace, _mirrorDir);
+        var recordingLogger = new RecordingLogger<GitMirrorSyncService>();
+        var wslMetadata = new Mock<IWslMetadataService>().Object;
+        var pathResolver = new WorkspacePathResolver(wslMetadata, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var sut = new GitMirrorSyncService(
+            _runner,
+            _alertNotifier,
+            pathResolver,
+            wslMetadata,
+            Options.Create(new GitMirrorOptions()),
+            new SystemProcessRunner(NullLogger<SystemProcessRunner>.Instance),
+            recordingLogger);
+
+        // Act: branch feature/task-323 does not exist locally yet
+        var result = await sut.PushToHostAsync(_mirrorDir, 323);
+
+        // Assert
+        Assert.True(result.Success);
+        Assert.False(result.FallbackUsed);
+        Assert.Equal(string.Empty, result.BranchPushed);
+        Assert.Null(result.WarningMessage);
+        Assert.Empty(_alertNotifier.Alerts);
+        Assert.DoesNotContain(recordingLogger.Entries, e => e.Level >= Microsoft.Extensions.Logging.LogLevel.Warning);
+        Assert.Contains(recordingLogger.Entries, e =>
+            e.Level == Microsoft.Extensions.Logging.LogLevel.Debug &&
+            e.Message.Contains("feature/task-323", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task PushToHostAsync_WhenBranchExistenceCheckThrowsUnexpectedError_PropagatesException()
+    {
+        // Arrange
+        var cliMock = new Mock<IGitCliRunner>();
+        cliMock.Setup(c => c.ExecuteAsync(
+                _mirrorDir,
+                It.Is<IEnumerable<string>>(a => a.Contains("for-each-ref")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new GitCommandException(
+                _mirrorDir,
+                ["for-each-ref", "--format=%(refname:short)", "refs/heads/feature/task-404"],
+                128,
+                string.Empty,
+                "fatal: not a git repository"));
+
+        var wslMetadata = new Mock<IWslMetadataService>().Object;
+        var pathResolver = new WorkspacePathResolver(wslMetadata, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var sut = new GitMirrorSyncService(
+            cliMock.Object,
+            _alertNotifier,
+            pathResolver,
+            wslMetadata,
+            Options.Create(new GitMirrorOptions()),
+            Mock.Of<IProcessRunner>(),
+            NullLogger<GitMirrorSyncService>.Instance);
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<GitCommandException>(() => sut.PushToHostAsync(_mirrorDir, 404));
+        Assert.Contains("not a git repository", ex.StandardError, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_alertNotifier.Alerts);
+    }
+
+    [Fact]
+    public async Task PushToHostAsync_WhenBranchExistenceCheckReturnsNonZeroExitCode_ThrowsGitCommandException()
+    {
+        // Arrange
+        var cliMock = new Mock<IGitCliRunner>();
+        cliMock.Setup(c => c.ExecuteAsync(
+                _mirrorDir,
+                It.Is<IEnumerable<string>>(a => a.Contains("for-each-ref")),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GitCommandResult(128, string.Empty, "fatal: corrupt refs", TimeSpan.Zero));
+
+        var wslMetadata = new Mock<IWslMetadataService>().Object;
+        var pathResolver = new WorkspacePathResolver(wslMetadata, Options.Create(new ExecutionEnvironmentProviderOptions()));
+        var sut = new GitMirrorSyncService(
+            cliMock.Object,
+            _alertNotifier,
+            pathResolver,
+            wslMetadata,
+            Options.Create(new GitMirrorOptions()),
+            Mock.Of<IProcessRunner>(),
+            NullLogger<GitMirrorSyncService>.Instance);
+
+        // Act & Assert
+        var ex = await Assert.ThrowsAsync<GitCommandException>(() => sut.PushToHostAsync(_mirrorDir, 405));
+        Assert.Equal(128, ex.ExitCode);
+        Assert.Contains("corrupt refs", ex.StandardError, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(_alertNotifier.Alerts);
+    }
+
+    [Fact]
     public async Task PushBaseBranchToHostAsync_CleanWorkingTree_PushesBaseBranchDirectly()
     {
         // Arrange
@@ -570,6 +666,25 @@ public class GitMirrorSyncServiceTests : IDisposable
         {
             Alerts.Add((title, message));
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<T>
+    {
+        public List<(Microsoft.Extensions.Logging.LogLevel Level, string Message)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            Microsoft.Extensions.Logging.LogLevel logLevel,
+            Microsoft.Extensions.Logging.EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Entries.Add((logLevel, formatter(state, exception)));
         }
     }
 }

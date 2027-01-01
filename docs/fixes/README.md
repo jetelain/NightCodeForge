@@ -24,7 +24,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 | Step | Specification | Focus & Key Deliverables | Status |
 | :--- | :--- | :--- | :--- |
-| **11.100** | [🧹 Step 11.100: Git Sync Promotion Errors, Windows Daemon Detachment & Doctor/DiffGuard Hygiene](STEP_11_100_GIT_SYNC_PROMOTION_ERRORS_WINDOWS_DAEMON_DETACH_AND_DOCTOR_HYGIENE.md) | Guard premature `feature/task-<id>` push on promotion, suppress missing-worktree warnings for unstarted (`HasExecutionRun == false`) blocked tasks, harden/warn on Windows Job-Object termination for detached `ncf server start`, and clean up `/cache/npm` + `/cache/pnpm` writable-fallback & DiffGuard overlap diagnostics. | Planned (`v0.2`) |
 | **11.101** | [🩺 Step 11.101: Environment Doctor Scope Awareness for System Nightwatch & Read-Only Workspace Clones](STEP_11_101_DOCTOR_SCOPE_AWARENESS_FOR_NIGHTWATCH_AND_CLONE.md) | Avoid requiring `.NET` / companion tools or failing `dotnet` probes on base-only `SystemNightwatch` containers (`ncf-agent-base:v7`), and treat intentionally read-only `/workspace` mounts (`WorkspaceClone`, `SystemNightwatch`) as `Passed` while keeping writable `TaskWorktree` failures fatal. | Planned (`v0.2`) |
 | **11.102** | [📊 Step 11.102: Coverage Gate Rounding-Noise Tolerance & Invariant Culture Formatting](STEP_11_102_COVERAGE_GATE_ROUNDING_TOLERANCE_AND_INVARIANT_FORMATTING.md) | Ignore sub-`0.01%` floating-point jitter in `DeterministicTestWithCoverageGate`, normalize `-0.0` in `QualityGateMetricsExtractor`, prevent contradictory `"85.47% to 85.47% (Delta: -0.00%)"` failures, and format all gate percentages with `CultureInfo.InvariantCulture`. | Planned (`v0.2`) |
 | **11.103** | [🛡️ Step 11.103: DevSkim Sanitized Command & In-Container Reproducibility](STEP_11_103_DEVSKIM_SANITIZED_COMMAND_AND_CONTAINER_REPRODUCIBILITY.md) | Sanitize DevSkim `ExecutedCommand` (`-I .`, container-safe `-O`, scrub host/temp paths from output/errors) and bake `Microsoft.CST.DevSkim.CLI` into `.NET` and non-`.NET` stack containers (`DOTNET_ROLL_FORWARD=LatestMajor`, offline parity) while keeping `ncf-agent-base:v7` base-only. | Planned (`v0.2`) |
@@ -39,12 +38,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 3. Definition of Done (DoD) Checklist for Remaining Fixes
 
-- [ ] **Step 11.100 (Git Sync Promotion Errors, Windows Daemon Detachment & Doctor/DiffGuard Hygiene — `v0.2`):**
-  - [ ] Guard `TaskWorkspacePreparer` mirror push (staying at 10/10 ctor params) so missing `feature/task-<id>` branches are skipped cleanly on promotion while real failures on existing branches still surface.
-  - [ ] Suppress missing-worktree startup warnings in `WorkspaceGitRecoveryService` for tasks with `HasExecutionRun == false` while preserving warnings for previously started tasks.
-  - [ ] Attempt Windows Job-Object breakaway for detached `ncf server start` when allowed and emit an explicit actionable warning via `IServerProcessController` when disallowed.
-  - [ ] Treat `/cache/npm=RO` and `/cache/pnpm=RO` with healthy writable `/tmp` fallbacks as non-degraded in `EnvironmentDoctorProbe`, and add actionable remediation guidance to `DiffGuardEndpointResolver` model-family overlap warnings.
-  - [ ] Add targeted unit tests and pass `dotnet test --filter "Category!=Acceptance&Category!=E2E"`.
 - [ ] **Step 11.101 (Environment Doctor Scope Awareness for System Nightwatch & Read-Only Workspace Clones — `v0.2`):**
   - [ ] Propagate explicit base-image / `SystemNightwatch` scope context into `EnvironmentDoctorProbe` so `ncf-agent-base:v7` does not fail on missing `dotnet`/companion tools or exit `127`.
   - [ ] Treat intentionally read-only `/workspace` mounts (`WorkspaceClone`, `SystemNightwatch`) as `Passed` while keeping read-only writable `TaskWorktree` and unwritable `$HOME` failing.
@@ -69,6 +62,6 @@ Once a step is implemented and all unit, integration, and end-to-end tests pass,
 
 ## 4. Completed Fixes Archive
 
-All 96 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.99`, excluding `11.43C` listed above) are archived in:
+All 97 completed Phase 11 onboarding, hardening, and bug-fix steps (`11.2` through `11.100`, excluding `11.43C` listed above) are archived in:
 - **Summary & DoD Record:** [`docs/archive/11_EXTEND_FEATURES.md`](../archive/11_EXTEND_FEATURES.md)
 - **Step Specifications:** [`docs/archive/phase-11/`](../archive/phase-11/)

@@ -112,6 +112,7 @@ public interface IServerProcessController
         ResolvedExecutable executable,
         string workingDirectory,
         out int? processId,
+        out string? warning,
         out string? error);
 
     Task<int> RunAttachedAsync(

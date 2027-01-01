@@ -230,6 +230,9 @@ public class DiffGuardEndpointResolverTests
         Assert.Equal("jetelain/Gemma-4-26B-A4B", res.LlmModel);
         Assert.NotNull(res.ModelFamilyWarningNotice);
         Assert.Contains("gemma", res.ModelFamilyWarningNotice, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Guardrail.ExplicitJudgeModelId", res.ModelFamilyWarningNotice, StringComparison.Ordinal);
+        Assert.Contains("Guardrail.PreferredJudgeModels", res.ModelFamilyWarningNotice, StringComparison.Ordinal);
+        Assert.Contains(StandardStageIds.Implementation, res.ModelFamilyWarningNotice, StringComparison.Ordinal);
     }
 
     [Fact]

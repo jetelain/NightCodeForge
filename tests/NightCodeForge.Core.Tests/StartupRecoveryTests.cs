@@ -240,8 +240,8 @@ public class StartupRecoveryTests : IDisposable
     public async Task ReconcileWorkspacesAsync_NormalizesRelativePathsOncePerEligibleTask()
     {
         await _workspaceRepo.CreateAsync(new Workspace { Id = 7, Name = "Norm", RepositoryPath = _tempDir });
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 701, WorkspaceId = 7, Status = TaskOverallStatus.Open });
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 702, WorkspaceId = 7, Status = TaskOverallStatus.Ready });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 701, WorkspaceId = 7, Status = TaskOverallStatus.Open, HasExecutionRun = true });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 702, WorkspaceId = 7, Status = TaskOverallStatus.Ready, HasExecutionRun = true });
         await _taskRepo.CreateAsync(new ForgeTask { Id = 703, WorkspaceId = 7, Status = TaskOverallStatus.Closed });
 
         await CreateRecoveryService().ReconcileWorkspacesAsync();
@@ -255,7 +255,7 @@ public class StartupRecoveryTests : IDisposable
     public async Task ReconcileWorkspacesAsync_NormalizationFailure_DoesNotAbortRecovery()
     {
         await _workspaceRepo.CreateAsync(new Workspace { Id = 8, Name = "Fail", RepositoryPath = _tempDir });
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 801, WorkspaceId = 8, Status = TaskOverallStatus.Open });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 801, WorkspaceId = 8, Status = TaskOverallStatus.Open, HasExecutionRun = true });
         _gitWorkspaceManager.NormalizeFailure = new IOException("boom");
 
         var exception = await Record.ExceptionAsync(() => CreateRecoveryService().ReconcileWorkspacesAsync());

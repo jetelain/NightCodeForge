@@ -129,8 +129,8 @@ public class WorkspaceGitRecoveryServiceTests : IDisposable
             Ext4MirrorPath = "/wks/3/clone"
         };
 
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 101, WorkspaceId = 3, Status = TaskOverallStatus.Open });
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 102, WorkspaceId = 3, Status = TaskOverallStatus.Closed });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 101, WorkspaceId = 3, Status = TaskOverallStatus.Open, HasExecutionRun = true });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 102, WorkspaceId = 3, Status = TaskOverallStatus.Closed, HasExecutionRun = true });
 
         _pathResolverMock.Setup(p => p.GetAgentWorktreePath(3, 101)).Returns("/wks/3/task-101");
 
@@ -212,7 +212,7 @@ public class WorkspaceGitRecoveryServiceTests : IDisposable
             Ext4MirrorPath = "/wks/5/clone"
         };
 
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 202, WorkspaceId = 5, Status = TaskOverallStatus.Ready });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 202, WorkspaceId = 5, Status = TaskOverallStatus.Ready, HasExecutionRun = true });
 
         _gitCliRunner.Handler = (_, args) =>
         {
@@ -350,7 +350,7 @@ public class WorkspaceGitRecoveryServiceTests : IDisposable
             WslDistribution = "  Debian-Dev  "
         };
 
-        await _taskRepo.CreateAsync(new ForgeTask { Id = 44, WorkspaceId = 18, Status = TaskOverallStatus.Open });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 44, WorkspaceId = 18, Status = TaskOverallStatus.Open, HasExecutionRun = true });
         _pathResolverMock.Setup(p => p.GetAgentWorktreePath(18, 44, "  Debian-Dev  "))
             .Returns("/home/dev/.nightcodeforge/wks/18/task-44");
         _gitCliRunner.Handler = (_, args) =>
@@ -374,5 +374,57 @@ public class WorkspaceGitRecoveryServiceTests : IDisposable
         _pathResolverMock.Verify(p => p.GetAgentWorktreePath(18, 44, "  Debian-Dev  "), Times.Once);
         Assert.NotEmpty(_gitCliRunner.ExecutedCommands);
         Assert.All(_gitCliRunner.ExecutedCommands, cmd => Assert.Equal("Debian-Dev", cmd.WslDistribution));
+    }
+
+    [Fact]
+    public async Task GetWorktreesToRescueAsync_And_RecoverWorkspaceAsync_IgnoreUnstartedTasksWithoutRegisteredWorktree_ButPreserveStartedAndRegistered()
+    {
+        var sut = CreateSut();
+        var workspace = new Workspace
+        {
+            Id = 308,
+            Name = "Unstarted Filter WS",
+            RepositoryPath = _tempDir,
+            Ext4MirrorPath = "/wks/308/clone"
+        };
+
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 10, WorkspaceId = 308, Status = TaskOverallStatus.Open, HasExecutionRun = false });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 11, WorkspaceId = 308, Status = TaskOverallStatus.Ready, HasExecutionRun = false });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 12, WorkspaceId = 308, Status = TaskOverallStatus.Open, HasExecutionRun = false });
+        await _taskRepo.CreateAsync(new ForgeTask { Id = 13, WorkspaceId = 308, Status = TaskOverallStatus.Open, HasExecutionRun = true });
+
+        _pathResolverMock.Setup(p => p.GetAgentWorktreePath(308, 10)).Returns("/wks/308/task-10");
+        _pathResolverMock.Setup(p => p.GetAgentWorktreePath(308, 11)).Returns("/wks/308/task-11");
+        _pathResolverMock.Setup(p => p.GetAgentWorktreePath(308, 12)).Returns("/wks/308/task-12");
+        _pathResolverMock.Setup(p => p.GetAgentWorktreePath(308, 13)).Returns("/wks/308/task-13");
+
+        _gitCliRunner.Handler = (_, args) =>
+        {
+            if (args.Contains("worktree list --porcelain"))
+            {
+                // Task 12 has HasExecutionRun == false, but IS a registered git worktree — must still be rescued/normalized
+                var porcelain = """
+                    worktree /wks/308/clone
+                    HEAD abcdef
+
+                    worktree /wks/308/task-12
+                    HEAD 123456
+                    """;
+                return new GitCommandResult(0, porcelain, string.Empty, TimeSpan.Zero);
+            }
+            return new GitCommandResult(0, string.Empty, string.Empty, TimeSpan.Zero);
+        };
+
+        var worktrees = await sut.GetWorktreesToRescueAsync(workspace);
+        Assert.DoesNotContain("/wks/308/task-10", worktrees);
+        Assert.DoesNotContain("/wks/308/task-11", worktrees);
+        Assert.Contains("/wks/308/task-12", worktrees);
+        Assert.Contains("/wks/308/task-13", worktrees);
+
+        await sut.RecoverWorkspaceAsync(workspace);
+        Assert.DoesNotContain(10, _gitWorkspaceManager.NormalizedTaskIds);
+        Assert.DoesNotContain(11, _gitWorkspaceManager.NormalizedTaskIds);
+        Assert.Contains(12, _gitWorkspaceManager.NormalizedTaskIds);
+        Assert.Contains(13, _gitWorkspaceManager.NormalizedTaskIds);
     }
 }
