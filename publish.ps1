@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Builds, installs, and configures NightCodeForge Web locally in user AppData.
+    Builds, installs, and configures NightCodeForge Web locally in user AppData and installs the CLI globally.
 .DESCRIPTION
     Publishes NightCodeForge.Web, installs it to the user-local application directory
     (%LOCALAPPDATA%\NightCodeForge), adapts SQLite databases to a persistent data directory,
     configures rolling logging to a dedicated logs directory, sets up web launchers,
-    configures user PATH idempotently, and optionally syncs skills to a target workspace.
-    (Note: CLI tool shim is not required, as the CLI 'ncf' is installed as a global dotnet tool).
+    configures user PATH idempotently, optionally syncs skills to a target workspace,
+    and builds and installs the 'ncf' CLI global dotnet tool via install-cli.ps1 -Force.
 .PARAMETER Configuration
     Build configuration (default: Release).
 .PARAMETER Runtime
@@ -243,12 +243,16 @@ if ($Uninstall) {
 $repoRoot = $PSScriptRoot
 $webProjectPath = Join-Path $repoRoot "src\NightCodeForge.Web\NightCodeForge.Web.csproj"
 $launcherProjectPath = Join-Path $repoRoot "src\NightCodeForge.Launcher\NightCodeForge.Launcher.csproj"
+$installCliScriptPath = Join-Path $repoRoot "install-cli.ps1"
 
 if (-not (Test-Path $webProjectPath)) {
     throw "NightCodeForge.Web project not found: $webProjectPath"
 }
 if (-not (Test-Path $launcherProjectPath)) {
     throw "NightCodeForge.Launcher project not found: $launcherProjectPath"
+}
+if (-not (Test-Path $installCliScriptPath)) {
+    throw "CLI installer script not found: $installCliScriptPath"
 }
 
 [xml]$projXml = Get-Content $webProjectPath
@@ -604,7 +608,15 @@ if (-not [string]::IsNullOrWhiteSpace($WorkspaceDir) -and (Test-Path $WorkspaceD
     Write-Host "Skills deployed to workspace: $workspaceSkillsDir" -ForegroundColor Green
 }
 
-# 10. Summary
+# 10. Install NightCodeForge CLI global tool
+Write-Host "`nInstalling NightCodeForge CLI global tool..." -ForegroundColor Yellow
+$global:LASTEXITCODE = 0
+& $installCliScriptPath -Configuration $Configuration -Force
+if ($LASTEXITCODE -ne 0) {
+    throw "install-cli.ps1 failed with exit code $LASTEXITCODE."
+}
+
+# 11. Summary
 Write-Host "`n==========================================================" -ForegroundColor Green
 Write-Host " NightCodeForge Web Publish & Install Successful!          " -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Green
@@ -614,6 +626,7 @@ Write-Host "Database Folder : $DataDir" -ForegroundColor Green
 Write-Host "Logs Folder     : $LogsDir" -ForegroundColor Green
 Write-Host "Hosting URL     : $Urls" -ForegroundColor Green
 Write-Host "Launch Command  : 'nightcodeforge-web' or 'ncf-web' (Native AOT watchdog; use --no-auto-restart or NCF_NO_AUTO_RESTART=1 to disable auto-restart)" -ForegroundColor Green
+Write-Host "CLI Command     : 'ncf' (installed globally via install-cli.ps1 -Force)" -ForegroundColor Green
 
 if ($pathAdded) {
     Write-Host "`nNote: Added '$BinDir' to your user PATH." -ForegroundColor Yellow
